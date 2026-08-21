@@ -1,0 +1,48 @@
+VIDEO_EXTS = {
+    ".mp4", ".m4v", ".mkv", ".avi", ".webm", ".mov", ".wmv", ".flv",
+    ".mpg", ".mpeg", ".mpe", ".ts", ".m2ts", ".mts", ".vob", ".3gp",
+    ".ogv", ".divx", ".asf", ".rm", ".rmvb", ".f4v", ".mxf",
+}
+
+AUDIO_EXTS = {
+    ".mp3", ".flac", ".wav", ".ogg", ".oga", ".opus", ".m4a", ".aac",
+    ".wma", ".aiff", ".aif", ".ape", ".wv", ".mpc", ".tta", ".ac3",
+    ".dts", ".amr", ".au", ".ra",
+}
+
+GRID_PRESETS = [
+    (1, 1),
+    (1, 2),
+    (2, 2),
+    (2, 3),
+    (3, 3),
+    (3, 4),
+    (4, 4),
+    (4, 5),
+    (5, 6),
+    (6, 8),
+]
+
+THUMB_WIDTH_CHOICES = [256, 384, 512, 768]
+
+RESCAN_INTERVAL_CHOICES = [0, 60, 300, 900, 3600]
+
+MAX_HISTORY_BATCHES = 500
+
+DEFAULTS = {
+    "paths": [],
+    "ignore_case": True,
+    "filter_audio": True,
+    "filter_video": True,
+    "grid_rows": 2,
+    "grid_cols": 3,
+    "half_life_hours": 6.0,
+    "theme": "dark",
+    "thumb_width": 512,
+    "rescan_on_start": True,
+    "rescan_interval_sec": 0,
+    "native_video_thumbs": True,
+    "ffmpeg_path": "",
+    "ffprobe_path": "",
+    "custom_players": [],
+}

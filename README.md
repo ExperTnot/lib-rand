@@ -1,0 +1,122 @@
+# lib·rand
+
+Random media roulette for your local library. Point it at your folders, hit
+**Randomize**, and get a grid of thumbnails picked by a "karmic dice" sampler
+that deprioritizes anything you have seen recently. Cross-platform
+(Windows primary, Linux supported), built with Python + PySide6 (Qt 6).
+
+## Features
+
+- **Library indexing** — add any number of folders; they are scanned
+  recursively for playable audio/video files into a local SQLite index.
+  Scans are incremental (only new/changed files are re-processed), run in a
+  background thread, and stale entries are removed automatically.
+  Optional: rescan on startup and periodic auto-rescan.
+- **Filtering** — live search box, ignore-case toggle, Audio/Video type
+  checkboxes, one-click Reset. The randomizer only rolls from media that
+  matches the current filter.
+- **Dynamic thumbnail grid** — layouts of 1, 2, 4, 6, 9, 12, 16, 20, 30, 48
+  items per page. Cards and titles resize fluidly with the window.
+- **Karmic dice** — recently rolled items get exponentially less weight and
+  cool down over time (configurable half-life). No item repeats within a
+  single batch.
+- **Result pages with history** — every roll appends a page and jumps to it.
+  Cycle back/forward through previous pages (Alt+←/→); each batch re-flows to
+  the current grid layout, with sub-views when a batch is larger than the
+  current capacity. History survives restarts.
+- **Thumbnails that work** — prefers `ffmpeg`/`ffprobe` if available (fast,
+  seeks ~12% into the video); falls back to Qt's native decoder; audio shows
+  embedded cover art (via mutagen) or a generated placeholder. Everything is
+  cached on disk keyed by file identity, plus an in-memory LRU.
+- **Open in your player** — double-click opens the system default player;
+  right-click offers Copy path / Copy file name / Copy file / Show in folder /
+  Remove from library, plus *Open with…* listing auto-detected players:
+  VLC, mpv, MPC-HC, MPC-BE, PotPlayer, SMPlayer, mpv.net (Windows) and
+  VLC, mpv, Celluloid, SMPlayer, Haruna, Totem, MPlayer (Linux). Custom
+  players can be added in Settings.
+
+> Note on the Windows Explorer context menu: showing the real shell context
+> menu from inside a Qt window requires fragile COM interop, so lib·rand ships
+> its own menu covering the common actions instead.
+
+## Install & run
+
+Requires Python 3.10+.
+
+### Windows
+
+Double-click `run_windows.bat` — it creates a `.venv`, installs dependencies,
+and launches the app (console-free).
+
+Or manually:
+
+```bat
+python -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\python -m librand
+```
+
+### Linux
+
+```bash
+./run_linux.sh
+# or
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m librand
+```
+
+On Debian/Ubuntu you may need `python3-venv` installed.
+
+### Recommended extra
+
+Install **ffmpeg** for the best/fastest video thumbnails:
+
+- Windows: `winget install Gyan.FFmpeg` (or download a build and drop
+  `ffmpeg.exe`/`ffprobe.exe` next to the `librand` package, or set the paths
+  in Settings ▸ Interface)
+- Linux: `sudo apt install ffmpeg`
+
+Without ffmpeg the app uses Qt's built-in decoder (slower but automatic).
+
+## Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| Ctrl+F | Focus search |
+| Esc | Clear search |
+| Ctrl+R | Randomize |
+| Alt+← / Alt+→ | Previous / next result batch |
+| F5 | Rescan library |
+| Ctrl+, | Settings |
+| Ctrl+Q | Quit |
+
+## Where is my data?
+
+All under the standard user-config directories:
+
+- Windows: `%APPDATA%\librand\lib-rand\` (settings.json, library.db,
+  history.json), thumbnails under `%LOCALAPPDATA%\librand\lib-rand\cache`
+- Linux: `~/.config/librand/lib-rand/`, thumbnails under `~/.cache/librand/lib-rand/`
+
+Delete `library.db` + thumbs cache to force a full rebuild; delete
+`history.json` to clear result pages.
+
+## Packaging a standalone .exe (optional)
+
+```bat
+pip install pyinstaller
+pyinstaller --noconsole --name librand --collect-submodules PySide6 -p . librand/__main__.py
+```
+
+Drop `ffmpeg.exe`/`ffprobe.exe` next to the produced exe for bundled
+thumbnails.
+
+## Design notes
+
+- Indexing: single background `QThread`, chunked upserts, WAL-mode SQLite,
+  stale-entry reconciliation via a temp table — cheap rescans even for large
+  libraries on network drives.
+- Thumbnails: generated at most 2 concurrent workers; cache key =
+  hash(path + size + mtime + width), so changed files refresh automatically.
+- Karmic dice: logistic freshness weight centered on the configured half-life,
+  plus a small penalty proportional to how often an item has been picked.
