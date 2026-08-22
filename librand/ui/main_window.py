@@ -2,7 +2,7 @@ import math
 import os
 import time
 
-from PySide6.QtCore import QByteArray, QMimeData, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..constants import GRID_PRESETS
+from ..constants import DEFAULTS, GRID_PRESETS
 from ..database import Library
 from ..history import HistoryModel
 from ..karma import KarmicSampler
@@ -18,11 +18,12 @@ from ..players import detect_players, launch, merge_custom_players, reveal_in_fi
 from ..scanner import ScanWorker
 from ..search import matches_query, parse_query
 from ..settings import Settings, data_dir
-from ..thumbs import ThumbManager, resolve_tool
-from ..theme import info_icon as make_info_icon
+from ..theme import apply_theme, info_icon as make_info_icon
 from ..theme import status_icon as make_status_icon
+from ..thumbs import ThumbManager, resolve_tool
 from .batch_info_dialog import BatchInfoDialog
 from .grid_view import GridView
+from .media_card import file_mime_data
 from .settings_dialog import SettingsDialog
 
 
@@ -197,7 +198,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.prev_btn)
 
         self.batch_label = QLabel("")
-        self.batch_label.setStyleSheet("color: #9a9daa;")
+        self.batch_label.setObjectName("MutedLabel")
         lay.addWidget(self.batch_label, 0, Qt.AlignmentFlag.AlignCenter)
 
         self.info_btn = QPushButton()
@@ -224,7 +225,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.chunk_prev)
 
         self.view_label = QLabel("")
-        self.view_label.setStyleSheet("color: #9a9daa;")
+        self.view_label.setObjectName("MutedLabel")
         self.view_label.setVisible(False)
         lay.addWidget(self.view_label, 0, Qt.AlignmentFlag.AlignCenter)
 
@@ -238,7 +239,7 @@ class MainWindow(QMainWindow):
         lay.addStretch(2)
 
         self.pool_label = QLabel("")
-        self.pool_label.setStyleSheet("color: #9a9daa;")
+        self.pool_label.setObjectName("MutedLabel")
         lay.addWidget(self.pool_label, 1, Qt.AlignmentFlag.AlignRight)
         return bar
 
@@ -300,6 +301,15 @@ class MainWindow(QMainWindow):
             value = int(round(total * min(100, max(1, value)) / 100))
         return max(1, value)
 
+    def _randomness_description(self, sampler):
+        if sampler.mode != "pool":
+            hl = float(self.settings.get("half_life_hours") or 6.0)
+            return f"Time cooldown — half-life {hl:g} h"
+        unit = str(self.settings.get("pool_window_unit") or "percent")
+        raw_value = int(self.settings.get("pool_window_value") or 20)
+        unit_txt = "% of library" if unit == "percent" else "picks"
+        return f"Pool window — last {raw_value} {unit_txt} (\u2248{sampler.pool_window} items)"
+
     def randomize(self):
         if not self._active_kinds():
             self.statusBar().showMessage("Select at least one of Audio / Video.", 4000)
@@ -313,30 +323,18 @@ class MainWindow(QMainWindow):
             )
             return
         rows, cols = self._stored_preset()
-        capacity = rows * cols
         sampler = self._make_sampler()
         now = time.time()
-        picks = sampler.sample(pool, capacity, now)
+        picks = sampler.sample(pool, rows * cols, now)
         if not picks:
             return
         self.library.record_picks([p.id for p in picks], now)
-        if sampler.mode == "pool":
-            unit = str(self.settings.get("pool_window_unit") or "percent")
-            raw_value = int(self.settings.get("pool_window_value") or 20)
-            unit_txt = "% of library" if unit == "percent" else "picks"
-            randomness_desc = (
-                f"Pool window — last {raw_value} {unit_txt} "
-                f"(\u2248{sampler.pool_window} items)"
-            )
-        else:
-            hl = float(self.settings.get("half_life_hours") or 6.0)
-            randomness_desc = f"Time cooldown — half-life {hl:g} h"
         info = {
             "query": self.search.text(),
             "ignore_case": self.case_check.isChecked(),
             "audio": self.audio_check.isChecked(),
             "video": self.video_check.isChecked(),
-            "randomness": randomness_desc,
+            "randomness": self._randomness_description(sampler),
             "layout": f"{rows}\u00d7{cols}",
             "rolled": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
             "pool_size": len(pool),
@@ -353,8 +351,10 @@ class MainWindow(QMainWindow):
         rows, cols = batch["rows"], batch["cols"]
         if (rows, cols) == self.grid.layout_size():
             return
-        self.settings.set("grid_rows", rows)
-        self.settings.set("grid_cols", cols)
+        self._set_grid_preset(rows, cols)
+
+    def _set_grid_preset(self, rows, cols):
+        self.settings.set_many({"grid_rows": int(rows), "grid_cols": int(cols)})
         self.grid.set_layout(rows, cols)
         self.grid_combo.blockSignals(True)
         self.grid_combo.setCurrentIndex(GRID_PRESETS.index((rows, cols)))
@@ -407,8 +407,7 @@ class MainWindow(QMainWindow):
         self._set_nav_enabled(has_prev, has_next, multi_chunk)
 
     def _show_batch_info(self):
-        info = getattr(self, "_current_info", None)
-        dlg = BatchInfoDialog(info, self)
+        dlg = BatchInfoDialog(self._current_info, self)
         dlg.apply_requested.connect(self._apply_batch_info)
         dlg.exec()
 
@@ -428,17 +427,18 @@ class MainWindow(QMainWindow):
         self.chunk_next.setVisible(chunk_on)
         self.view_label.setVisible(chunk_on)
 
-    def prev_batch(self):
-        if self.batch_idx > 0:
-            self.batch_idx -= 1
+    def _change_batch(self, delta):
+        target = self.batch_idx + delta
+        if 0 <= target < self.history.count():
+            self.batch_idx = target
             self.chunk_idx = 0
             self.render_current()
 
+    def prev_batch(self):
+        self._change_batch(-1)
+
     def next_batch(self):
-        if self.batch_idx < self.history.count() - 1:
-            self.batch_idx += 1
-            self.chunk_idx = 0
-            self.render_current()
+        self._change_batch(1)
 
     def _shift_chunk(self, delta):
         self.chunk_idx += delta
@@ -449,18 +449,13 @@ class MainWindow(QMainWindow):
         if not data:
             return
         rows, cols = int(data[0]), int(data[1])
-        mode = self.settings.get("layout_memory") or "sticky"
-        if mode == "creation":
-            self.settings.set("grid_rows", rows)
-            self.settings.set("grid_cols", cols)
+        if (self.settings.get("layout_memory") or "sticky") == "creation":
+            self.settings.set_many({"grid_rows": rows, "grid_cols": cols})
             return
-        old_cap = self.grid.capacity()
-        anchor_item = self.chunk_idx * old_cap
-        self.settings.set("grid_rows", rows)
-        self.settings.set("grid_cols", cols)
-        self.grid.set_layout(rows, cols)
+        anchor_item = self.chunk_idx * self.grid.capacity()
         if 0 <= self.batch_idx < self.history.count():
             self.history.set_batch_layout(self.batch_idx, rows, cols)
+        self._set_grid_preset(rows, cols)
         new_cap = rows * cols
         self.chunk_idx = anchor_item // new_cap if new_cap else 0
         self.render_current()
@@ -469,9 +464,9 @@ class MainWindow(QMainWindow):
         self.search.blockSignals(True)
         self.search.clear()
         self.search.blockSignals(False)
-        self.case_check.setChecked(True)
-        self.audio_check.setChecked(True)
-        self.video_check.setChecked(True)
+        self.case_check.setChecked(bool(DEFAULTS["ignore_case"]))
+        self.audio_check.setChecked(bool(DEFAULTS["filter_audio"]))
+        self.video_check.setChecked(bool(DEFAULTS["filter_video"]))
         self.update_pool_label()
         self.statusBar().showMessage("Search and filters reset.", 3000)
 
@@ -557,9 +552,7 @@ class MainWindow(QMainWindow):
             QApplication.clipboard().setText(item.title)
             self.statusBar().showMessage("File name copied.", 2500)
         elif chosen is act_copy_file:
-            mime = QMimeData()
-            mime.setUrls([QUrl.fromLocalFile(item.path)])
-            QApplication.clipboard().setMimeData(mime)
+            QApplication.clipboard().setMimeData(file_mime_data(item.path))
             self.statusBar().showMessage("File copied to clipboard.", 2500)
         elif chosen is act_reveal:
             reveal_in_file_manager(item.path)
@@ -646,7 +639,6 @@ class MainWindow(QMainWindow):
         if key == "theme":
             app = QApplication.instance()
             if app is not None:
-                from ..theme import apply_theme
                 apply_theme(app, self.settings.get("theme"))
         elif key == "rescan_interval_sec":
             self._setup_rescan_timer()

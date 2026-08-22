@@ -1,12 +1,21 @@
 import uuid
 
 from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDrag, QFontMetrics, QPixmap
+from PySide6.QtGui import QDrag, QPixmap
 from PySide6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout
 
 from ..thumbs import placeholder_image
+from .elided_label import ElidedLabel
 
 DRAG_PIXMAP_WIDTH = 160
+
+
+def file_mime_data(path):
+    """Standard file payload for drag & drop and clipboard copies."""
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(path)])
+    mime.setText(path)
+    return mime
 
 
 class ThumbLabel(QLabel):
@@ -41,108 +50,6 @@ class ThumbLabel(QLabel):
         self.setPixmap(QPixmap.fromImage(scaled))
 
 
-def _split_word(word, fm, width):
-    pieces = []
-    cur = ""
-    for ch in word:
-        if cur and fm.horizontalAdvance(cur + ch) > width:
-            pieces.append(cur)
-            cur = ch
-        else:
-            cur += ch
-    if cur:
-        pieces.append(cur)
-    return pieces
-
-
-def _fit_prefix(text, fm, width):
-    lo, hi = 0, len(text)
-    best = ""
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        candidate = text[:mid].rstrip()
-        if fm.horizontalAdvance(candidate) <= width:
-            best = candidate
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return best
-
-
-def _wrap_elided(text, fm, width, max_lines):
-    if width < 24 or not text:
-        return text
-    space_w = fm.horizontalAdvance(" ")
-    min_char_w = max(1, fm.horizontalAdvance("n"))
-    tokens = []
-    for word in text.split():
-        if fm.horizontalAdvance(word) > width:
-            tokens.extend(_split_word(word, fm, width))
-        else:
-            tokens.append(word)
-
-    lines = []
-    i = 0
-    n = len(tokens)
-    while i < n and len(lines) < max_lines:
-        line = tokens[i]
-        i += 1
-        while i < n:
-            candidate = line + " " + tokens[i]
-            if fm.horizontalAdvance(candidate) <= width:
-                line = candidate
-                i += 1
-                continue
-            remaining = width - fm.horizontalAdvance(line) - space_w
-            piece = _fit_prefix(tokens[i], fm, remaining) if remaining >= min_char_w else ""
-            if piece and len(piece) < len(tokens[i]):
-                line = line + " " + piece
-                tokens[i] = tokens[i][len(piece):]
-                i += 1
-            break
-        lines.append(line)
-    if i < n and lines:
-        rest = " ".join(tokens[i:])
-        lines[-1] = fm.elidedText(
-            lines[-1] + " " + rest, Qt.TextElideMode.ElideRight, width
-        )
-    return "\n".join(lines)
-
-
-class ElidedLabel(QLabel):
-    def __init__(self, text="", max_lines=1, parent=None):
-        super().__init__(parent)
-        self._full = text
-        self._max_lines = max(1, int(max_lines))
-        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.setText(text)
-
-    def set_full_text(self, text):
-        self._full = text
-        self.setToolTip(text)
-        self._reflow()
-
-    def full_text(self):
-        return self._full
-
-    def two_line_height(self):
-        fm = QFontMetrics(self.font())
-        return fm.height() * self._max_lines + 2
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._reflow()
-
-    def _reflow(self):
-        fm = QFontMetrics(self.font())
-        width = max(10, self.width())
-        if self._max_lines == 1:
-            shown = fm.elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
-        else:
-            shown = _wrap_elided(self._full, fm, width, self._max_lines)
-        self.setText(shown)
-
-
 class MediaCard(QFrame):
     activated = Signal(object)
     menu_requested = Signal(object, object)
@@ -169,7 +76,7 @@ class MediaCard(QFrame):
         self.thumb.set_image(placeholder_image(item.kind, item.path, QSize(ph_w, ph_h)))
         self.title = ElidedLabel(item.title, max_lines=2)
         self.title.setObjectName("CardTitle")
-        self.title.setFixedHeight(self.title.two_line_height())
+        self.title.setFixedHeight(self.title.line_height())
         layout.addWidget(self.thumb, 50)
         layout.addWidget(self.title, 0)
 
@@ -203,12 +110,6 @@ class MediaCard(QFrame):
         self._press_pos = None
         super().mouseReleaseEvent(event)
 
-    def _make_mime_data(self):
-        mime = QMimeData()
-        mime.setUrls([QUrl.fromLocalFile(self.item.path)])
-        mime.setText(self.item.path)
-        return mime
-
     def _drag_pixmap(self):
         thumb = self.thumb.pixmap()
         if thumb is None or thumb.isNull():
@@ -222,7 +123,7 @@ class MediaCard(QFrame):
 
     def _start_drag(self):
         drag = QDrag(self)
-        drag.setMimeData(self._make_mime_data())
+        drag.setMimeData(file_mime_data(self.item.path))
         preview = self._drag_pixmap()
         if preview is not None:
             drag.setPixmap(preview)

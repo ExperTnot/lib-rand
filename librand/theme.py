@@ -14,6 +14,7 @@ QFrame#MediaCard[selected="true"] { border: 2px solid #4f8cff; background-color:
 QLabel#CardTitle {
     color: #cfd2da; background: transparent; padding: 0px 2px;
 }
+QLabel#MutedLabel { color: #9a9daa; background: transparent; }
 QLineEdit {
     background-color: #20222a; border: 1px solid #33363f; border-radius: 6px;
     padding: 6px 10px; selection-background-color: #4f8cff;
@@ -102,6 +103,7 @@ QFrame#MediaCard {
 QFrame#MediaCard:hover { background-color: #f0f4ff; }
 QFrame#MediaCard[selected="true"] { border: 2px solid #3574f0; background-color: #eef4ff; }
 QLabel#CardTitle { color: #33384a; background: transparent; padding: 0px 2px; }
+QLabel#MutedLabel { color: #6a7080; background: transparent; }
 QLineEdit {
     background-color: #ffffff; border: 1px solid #ccd0da; border-radius: 6px; padding: 6px 10px;
 }

@@ -2,7 +2,9 @@ import sys
 
 from PySide6.QtWidgets import QApplication
 
+from .settings import Settings
 from .theme import apply_theme, make_app_icon
+from .ui.main_window import MainWindow
 
 
 def main():
@@ -13,16 +15,11 @@ def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
     app.setWindowIcon(make_app_icon())
-
-    from .settings import Settings
     apply_theme(app, Settings().get("theme"))
 
-    from .ui.main_window import MainWindow
     window = MainWindow()
     window.show()
-
-    rc = app.exec()
-    return rc
+    return app.exec()
 
 
 if __name__ == "__main__":

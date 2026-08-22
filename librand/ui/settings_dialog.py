@@ -64,13 +64,8 @@ class CommandDialog(QDialog):
         start = os.path.dirname(self.cmd_edit.text().strip().strip('"')) or ""
         exe, _filter = QFileDialog.getOpenFileName(self, "Choose executable", start)
         if exe:
-            existing_args = ""
-            raw = self.cmd_edit.text().strip()
-            if raw.startswith('"'):
-                end = raw.find('"', 1)
-                if end > 0 and end + 1 < len(raw):
-                    existing_args = raw[end + 1:].strip()
-            self.cmd_edit.setText(f'"{exe}"' + ((" " + existing_args) if existing_args else ""))
+            args = parse_command(self.cmd_edit.text())[1:]
+            self.cmd_edit.setText(" ".join([f'"{exe}"'] + args))
 
     def values(self):
         name = self.name_edit.text().strip()
@@ -80,7 +75,6 @@ class CommandDialog(QDialog):
 
 class SettingsDialog(QDialog):
     rescan_requested = Signal()
-    paths_edited = Signal()
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -386,22 +380,22 @@ class SettingsDialog(QDialog):
         self._reload_detected()
 
     def apply(self):
+        """Push all dialog state into settings. Returns True if indexed paths changed."""
         old_paths = set(self.settings.get("paths") or [])
         new_paths = [self.path_list.item(i).text() for i in range(self.path_list.count())]
-        self.settings.set("paths", new_paths)
-        self.settings.set("rescan_on_start", self.startup_check.isChecked())
-        self.settings.set(
-            "rescan_interval_sec", self.interval_combo.currentData()
-        )
-        self.settings.set("karma_mode", self.mode_combo.currentData())
-        self.settings.set("pool_window_value", int(self.pool_spin.value()))
-        self.settings.set("pool_window_unit", str(self.pool_unit_combo.currentData()))
-        self.settings.set("half_life_hours", HALF_LIFE_CHOICES[self.hl_slider.value()])
-        self.settings.set("theme", self.theme_combo.currentData())
-        self.settings.set("layout_memory", str(self.layout_memory_combo.currentData()))
-        self.settings.set("thumb_width", int(self.width_combo.currentData()))
-        self.settings.set("native_video_thumbs", self.native_check.isChecked())
-        self.settings.set("ffmpeg_path", self.ffmpeg_edit.text().strip())
-        self.settings.set("ffprobe_path", self.ffprobe_edit.text().strip())
-        self.paths_edited.emit()
+        self.settings.set_many({
+            "paths": new_paths,
+            "rescan_on_start": self.startup_check.isChecked(),
+            "rescan_interval_sec": int(self.interval_combo.currentData()),
+            "karma_mode": str(self.mode_combo.currentData()),
+            "pool_window_value": int(self.pool_spin.value()),
+            "pool_window_unit": str(self.pool_unit_combo.currentData()),
+            "half_life_hours": HALF_LIFE_CHOICES[self.hl_slider.value()],
+            "theme": str(self.theme_combo.currentData()),
+            "layout_memory": str(self.layout_memory_combo.currentData()),
+            "thumb_width": int(self.width_combo.currentData()),
+            "native_video_thumbs": self.native_check.isChecked(),
+            "ffmpeg_path": self.ffmpeg_edit.text().strip(),
+            "ffprobe_path": self.ffprobe_edit.text().strip(),
+        })
         return set(new_paths) != old_paths

@@ -61,10 +61,22 @@ class Settings(QObject):
             return default
         return self._values[key]
 
-    def set(self, key, value, save=True):
+    def set(self, key, value):
         if self._values.get(key) == value:
             return
         self._values[key] = value
-        if save:
-            self.save()
+        self.save()
         self.changed.emit(key)
+
+    def set_many(self, values):
+        """Apply several keys with one disk write and one save."""
+        changed_keys = [
+            key for key, value in values.items()
+            if self._values.get(key) != value
+        ]
+        if not changed_keys:
+            return
+        self._values.update(values)
+        self.save()
+        for key in changed_keys:
+            self.changed.emit(key)

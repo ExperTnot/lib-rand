@@ -189,16 +189,16 @@ class NativeGrabber(QThread):
                 state["seeked_frame"] = img
 
         def on_status(status):
-            from PySide6.QtMultimedia import QMediaPlayer as QMP
             if state["token"] is None:
                 return
-            if status == QMP.MediaStatus.LoadedMedia:
+            if status == QMediaPlayer.MediaStatus.LoadedMedia:
                 duration = player.duration()
                 if duration > 0:
                     state["target_ms"] = int(max(400, min(duration * 0.12, 240_000)))
                 player.pause()
                 player.setPosition(state["target_ms"])
-            elif status in (QMP.MediaStatus.EndOfMedia, QMP.MediaStatus.InvalidMedia):
+            elif status in (QMediaPlayer.MediaStatus.EndOfMedia,
+                            QMediaPlayer.MediaStatus.InvalidMedia):
                 state["ended"] = True
 
         sink.videoFrameChanged.connect(on_frame)
@@ -326,12 +326,11 @@ class ThumbManager(QObject):
         cached = self.lookup_sync(key)
         if cached is not None:
             self.ready.emit(token, cached)
-            return True
+            return
         if token in self._inflight or token in self._native_pending:
-            return False
+            return
         self._inflight.add(token)
         self._pool.start(ThumbJob(self, token, item, key, self._cache_path(key), int(width)))
-        return False
 
     def enqueue_native(self, token, path, width, dst):
         self._inflight.discard(token)
