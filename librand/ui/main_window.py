@@ -188,23 +188,30 @@ class MainWindow(QMainWindow):
         self.prev_btn.clicked.connect(self.prev_batch)
         lay.addWidget(self.prev_btn)
 
+        self.batch_label = QLabel("")
+        self.batch_label.setStyleSheet("color: #9a9daa;")
+        lay.addWidget(self.batch_label, 0, Qt.AlignmentFlag.AlignCenter)
+
         self.next_btn = QPushButton("Next \u25b6")
         self.next_btn.clicked.connect(self.next_batch)
         lay.addWidget(self.next_btn)
 
-        self.chunk_prev = QPushButton("\u2039")
-        self.chunk_prev.setFixedWidth(28)
+        lay.addStretch(2)
+
+        self.chunk_prev = QPushButton("\u25c0")
+        self.chunk_prev.setFixedWidth(36)
         self.chunk_prev.setToolTip("Previous view within this batch")
         self.chunk_prev.clicked.connect(lambda: self._shift_chunk(-1))
         self.chunk_prev.setVisible(False)
         lay.addWidget(self.chunk_prev)
 
-        self.page_label = QLabel("")
-        self.page_label.setStyleSheet("color: #9a9daa;")
-        lay.addWidget(self.page_label, 0, Qt.AlignmentFlag.AlignCenter)
+        self.view_label = QLabel("")
+        self.view_label.setStyleSheet("color: #9a9daa;")
+        self.view_label.setVisible(False)
+        lay.addWidget(self.view_label, 0, Qt.AlignmentFlag.AlignCenter)
 
-        self.chunk_next = QPushButton("\u203a")
-        self.chunk_next.setFixedWidth(28)
+        self.chunk_next = QPushButton("\u25b6")
+        self.chunk_next.setFixedWidth(36)
         self.chunk_next.setToolTip("Next view within this batch")
         self.chunk_next.clicked.connect(lambda: self._shift_chunk(1))
         self.chunk_next.setVisible(False)
@@ -320,8 +327,8 @@ class MainWindow(QMainWindow):
         if n == 0:
             self.grid.show_items([])
             self.grid.set_empty_message(self._empty_message())
-            self.page_label.setText("")
-            self._set_nav_enabled(False, False, False, False)
+            self.batch_label.setText("")
+            self._set_nav_enabled(False, False, False)
             return
 
         self.batch_idx = min(max(0, self.batch_idx), n - 1)
@@ -341,24 +348,23 @@ class MainWindow(QMainWindow):
         if view:
             self.grid.set_empty_message("")
 
-        label = f"Batch {self.batch_idx + 1}/{n}"
-        if chunks > 1:
-            label += f"   ·   view {self.chunk_idx + 1}/{chunks}"
-        self.page_label.setText(label)
+        self.batch_label.setText(f"Batch {self.batch_idx + 1}/{n}")
+        multi_chunk = chunks > 1
+        if multi_chunk:
+            self.view_label.setText(
+                f"view {self.chunk_idx + 1}/{chunks}"
+            )
 
         has_prev = self.batch_idx > 0
         has_next = self.batch_idx < n - 1
-        multi_chunk = chunks > 1
-        self._set_nav_enabled(has_prev, has_next, multi_chunk, True)
+        self._set_nav_enabled(has_prev, has_next, multi_chunk)
 
-    def _set_nav_enabled(self, prev_on, next_on, chunk_on, page_label_on):
+    def _set_nav_enabled(self, prev_on, next_on, chunk_on):
         self.prev_btn.setEnabled(prev_on)
         self.next_btn.setEnabled(next_on)
         self.chunk_prev.setVisible(chunk_on)
         self.chunk_next.setVisible(chunk_on)
-        self.chunk_prev.setEnabled(chunk_on)
-        self.chunk_next.setEnabled(chunk_on)
-        self.page_label.setVisible(page_label_on)
+        self.view_label.setVisible(chunk_on)
 
     def prev_batch(self):
         if self.batch_idx > 0:

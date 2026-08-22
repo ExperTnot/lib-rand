@@ -57,6 +57,10 @@ class GridView(QWidget):
             self._stack.setCurrentIndex(1)
             return
         self._stack.setCurrentIndex(0)
+        for c in range(64):
+            self._grid.setColumnStretch(c, 0)
+        for r in range(64):
+            self._grid.setRowStretch(r, 0)
         for i, item in enumerate(items):
             card = MediaCard(item)
             card.activated.connect(self.card_activated.emit)
@@ -66,13 +70,13 @@ class GridView(QWidget):
             self._token_cards[card.token] = card
             r, c = divmod(i, self._cols)
             self._grid.addWidget(card, r, c)
-        for c in range(self._cols):
+        used_cols = min(self._cols, max(1, len(items)))
+        for c in range(used_cols):
             self._grid.setColumnStretch(c, 1)
         used_rows = min(self._rows, max(1, (len(items) + self._cols - 1) // self._cols))
         for r in range(used_rows):
             self._grid.setRowStretch(r, 1)
-        for extra in range(used_rows, 40):
-            self._grid.setRowStretch(extra, 0)
+
         for card in self._cards:
             self._thumbs.request(card.token, card.item, self._thumbs.thumb_width_cfg)
 
