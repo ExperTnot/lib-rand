@@ -4,15 +4,13 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
     QLabel, QLineEdit, QListWidget, QPushButton, QSlider, QSpinBox,
-    QTabWidget, QVBoxLayout, QWidget,
+    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from ..constants import RESCAN_INTERVAL_CHOICES, THUMB_WIDTH_CHOICES
+from ..constants import RESCAN_INTERVALS, THUMB_WIDTH_CHOICES
 from ..players import detect_players
 
 HALF_LIFE_CHOICES = [0.25, 0.5, 1.0, 3.0, 6.0, 12.0, 24.0, 48.0, 72.0, 168.0]
-
-INTERVAL_LABELS = ["Off", "Every minute", "Every 5 minutes", "Every 15 minutes", "Every hour"]
 
 
 def humanize_hours(h):
@@ -137,14 +135,11 @@ class SettingsDialog(QDialog):
         interval_row = QHBoxLayout()
         interval_row.addWidget(QLabel("Automatic rescan:"))
         self.interval_combo = QComboBox()
-        for label in INTERVAL_LABELS:
-            self.interval_combo.addItem(label)
+        for label, seconds in RESCAN_INTERVALS:
+            self.interval_combo.addItem(label, seconds)
         current = int(self.settings.get("rescan_interval_sec") or 0)
-        try:
-            idx = RESCAN_INTERVAL_CHOICES.index(current)
-        except ValueError:
-            idx = 0
-        self.interval_combo.setCurrentIndex(idx)
+        idx = self.interval_combo.findData(current)
+        self.interval_combo.setCurrentIndex(idx if idx >= 0 else 0)
         interval_row.addWidget(self.interval_combo, 1)
         lay.addLayout(interval_row)
         return page
@@ -195,7 +190,6 @@ class SettingsDialog(QDialog):
         mode_row.addWidget(self.mode_combo, 1)
         lay.addLayout(mode_row)
 
-        from PySide6.QtWidgets import QStackedWidget
         self.mode_stack = QStackedWidget()
 
         pool_page = QWidget()
@@ -353,12 +347,6 @@ class SettingsDialog(QDialog):
             cmd = " ".join(entry.get("cmd", []))
             self.custom_list.addItem(f"{entry.get('name', '')}  ⇒  {cmd}")
 
-    def _custom_entries_from_ui(self):
-        entries = []
-        for entry in self.settings.get("custom_players") or []:
-            entries.append(dict(entry))
-        return entries
-
     def _add_custom(self):
         dlg = CommandDialog(self)
         if dlg.exec() == QDialog.DialogCode.Accepted:
@@ -402,7 +390,9 @@ class SettingsDialog(QDialog):
         new_paths = [self.path_list.item(i).text() for i in range(self.path_list.count())]
         self.settings.set("paths", new_paths)
         self.settings.set("rescan_on_start", self.startup_check.isChecked())
-        self.settings.set("rescan_interval_sec", RESCAN_INTERVAL_CHOICES[self.interval_combo.currentIndex()])
+        self.settings.set(
+            "rescan_interval_sec", self.interval_combo.currentData()
+        )
         self.settings.set("karma_mode", self.mode_combo.currentData())
         self.settings.set("pool_window_value", int(self.pool_spin.value()))
         self.settings.set("pool_window_unit", str(self.pool_unit_combo.currentData()))

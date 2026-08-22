@@ -11,11 +11,12 @@ from PySide6.QtWidgets import (
 )
 
 from ..constants import GRID_PRESETS
-from ..database import Library, parse_query, text_matches
+from ..database import Library
 from ..history import HistoryModel
 from ..karma import KarmicSampler
-from ..players import Player, detect_players, launch, merge_custom_players, reveal_in_file_manager
+from ..players import detect_players, launch, merge_custom_players, reveal_in_file_manager
 from ..scanner import ScanWorker
+from ..search import matches_query, parse_query
 from ..settings import Settings, data_dir
 from ..thumbs import ThumbManager, resolve_tool
 from ..theme import info_icon as make_info_icon
@@ -165,13 +166,7 @@ class MainWindow(QMainWindow):
         self.grid_combo = QComboBox()
         for r, c in GRID_PRESETS:
             self.grid_combo.addItem(f"{r * c}  ({r}\u00d7{c})", (r, c))
-        rows = int(self.settings.get("grid_rows") or 2)
-        cols = int(self.settings.get("grid_cols") or 3)
-        try:
-            idx = GRID_PRESETS.index((rows, cols))
-        except ValueError:
-            idx = 3
-        self.grid_combo.setCurrentIndex(idx)
+        self.grid_combo.setCurrentIndex(GRID_PRESETS.index(self._stored_preset()))
         self.grid_combo.currentIndexChanged.connect(self._on_grid_changed)
         lay.addWidget(self.grid_combo)
 
@@ -247,6 +242,14 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ filters
 
+    def _stored_preset(self):
+        """The user-selected layout preset, validated against the known list."""
+        try:
+            preset = (int(self.settings.get("grid_rows")), int(self.settings.get("grid_cols")))
+        except (TypeError, ValueError):
+            preset = None
+        return preset if preset in GRID_PRESETS else GRID_PRESETS[3]
+
     def _active_kinds(self):
         kinds = []
         if self.audio_check.isChecked():
@@ -260,10 +263,10 @@ class MainWindow(QMainWindow):
 
     def _filtered_pool(self):
         items = self.library.pool(self._active_kinds())
-        terms = self._search_terms()
-        if terms:
+        groups = self._search_terms()
+        if groups:
             ignore_case = self.case_check.isChecked()
-            items = [it for it in items if text_matches(it.title, it.path, terms, ignore_case)]
+            items = [it for it in items if matches_query(it.title, it.path, groups, ignore_case)]
         return items
 
     # ---------------------------------------------------------- randomize
@@ -299,8 +302,7 @@ class MainWindow(QMainWindow):
                 5000,
             )
             return
-        rows = int(self.settings.get("grid_rows") or 2)
-        cols = int(self.settings.get("grid_cols") or 3)
+        rows, cols = self._stored_preset()
         capacity = rows * cols
         sampler = self._make_sampler()
         now = time.time()
@@ -338,21 +340,14 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------- navigation
 
     def _apply_batch_layout(self, batch):
-        rows = int(batch.get("rows") or 0)
-        cols = int(batch.get("cols") or 0)
-        if rows <= 0 or cols <= 0 or (rows, cols) not in GRID_PRESETS:
-            return
+        rows, cols = batch["rows"], batch["cols"]
         if (rows, cols) == self.grid.layout_size():
             return
         self.settings.set("grid_rows", rows)
         self.settings.set("grid_cols", cols)
         self.grid.set_layout(rows, cols)
-        try:
-            idx = GRID_PRESETS.index((rows, cols))
-        except ValueError:
-            idx = 3
         self.grid_combo.blockSignals(True)
-        self.grid_combo.setCurrentIndex(idx)
+        self.grid_combo.setCurrentIndex(GRID_PRESETS.index((rows, cols)))
         self.grid_combo.blockSignals(False)
 
     def render_current(self):
@@ -379,8 +374,7 @@ class MainWindow(QMainWindow):
         self.info_btn.setVisible(True)
 
         paths = batch["paths"]
-        existing = self.library.existing_paths(paths)
-        items = self.library.items_for_paths([p for p in paths if p in existing])
+        items = self.library.items_for_paths(paths)
 
         cap = self.grid.capacity()
         chunks = max(1, math.ceil(len(items) / cap)) if cap else 1
@@ -490,17 +484,14 @@ class MainWindow(QMainWindow):
     def update_pool_label(self):
         total = self.library.total_count()
         kinds = self._active_kinds()
-        terms = self._search_terms()
-        try:
-            if not terms and len(kinds) == 2:
-                matched = total
-            elif not terms:
-                counts = self.library.kind_counts()
-                matched = sum(counts.get(k, 0) for k in kinds)
-            else:
-                matched = len(self._filtered_pool())
-        except Exception:
-            matched = 0
+        groups = self._search_terms()
+        if not groups and len(kinds) == 2:
+            matched = total
+        elif not groups:
+            counts = self.library.kind_counts()
+            matched = sum(counts.get(k, 0) for k in kinds)
+        else:
+            matched = len(self._filtered_pool())
         self.pool_label.setText(f"Pool: {matched:,} of {total:,}")
 
     # -------------------------------------------------------- context menu
@@ -520,7 +511,7 @@ class MainWindow(QMainWindow):
             for player in players:
                 act = with_menu.addAction(player.name)
                 cmd = player.cmd
-                act.triggered.connect(lambda _, c=cmd, p=item.path: launch(Player(name="", cmd=c), p))
+                act.triggered.connect(lambda _, c=cmd, p=item.path: launch(c, p))
         else:
             with_menu.addAction("(none found — configure in Settings)").setEnabled(False)
         menu.addSeparator()
@@ -665,11 +656,8 @@ class MainWindow(QMainWindow):
     def _restore_geometry(self):
         raw = self.settings.get("win_geometry")
         if raw:
-            try:
-                geo = QByteArray.fromBase64(str(raw).encode("ascii"))
-                self.restoreGeometry(geo)
-            except Exception:
-                pass
+            geo = QByteArray.fromBase64(str(raw).encode("ascii"))
+            self.restoreGeometry(geo)
 
     def closeEvent(self, event):
         self.settings.set("win_geometry", bytes(self.saveGeometry().toBase64()).decode("ascii"))

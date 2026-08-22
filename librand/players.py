@@ -2,7 +2,6 @@ import os
 import shutil
 import subprocess
 import sys
-
 from dataclasses import dataclass
 
 
@@ -12,7 +11,7 @@ class Player:
     cmd: tuple
 
 
-_WIN_COMMON_DIRS = [
+_WIN_INSTALL_ROOTS = [
     os.environ.get("ProgramFiles", r"C:\Program Files"),
     os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"),
     os.environ.get("LocalAppData", ""),
@@ -21,19 +20,19 @@ _WIN_COMMON_DIRS = [
 ]
 
 _WIN_CANDIDATES = [
-    ("VLC", ["VideoLAN", "VLC", "vlc.exe"]),
-    ("mpv", ["mpv.exe"]),
-    ("MPC-HC", ["MPC-HC", "mpc-hc64.exe"]),
-    ("MPC-HC", ["MPC-HC", "mpc-hc.exe"]),
-    ("MPC-HC", ["K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe"]),
-    ("MPC-BE", ["MPC-BE", "mpc-be64.exe"]),
-    ("PotPlayer", ["DAUM", "PotPlayer", "PotPlayer(64).exe"]),
-    ("PotPlayer", ["DAUM", "PotPlayer", "PotPlayerMini64.exe"]),
-    ("SMPlayer", ["SMPlayer", "smplayer.exe"]),
-    ("mpv.net", ["mpv.net", "mpvnet.exe"]),
+    ("VLC", ("VideoLAN", "VLC", "vlc.exe")),
+    ("mpv", ("mpv.exe",)),
+    ("MPC-HC", ("MPC-HC", "mpc-hc64.exe")),
+    ("MPC-HC", ("MPC-HC", "mpc-hc.exe")),
+    ("MPC-HC", ("K-Lite Codec Pack", "MPC-HC64", "mpc-hc64.exe")),
+    ("MPC-BE", ("MPC-BE", "mpc-be64.exe")),
+    ("PotPlayer", ("DAUM", "PotPlayer", "PotPlayer(64).exe")),
+    ("PotPlayer", ("DAUM", "PotPlayer", "PotPlayerMini64.exe")),
+    ("SMPlayer", ("SMPlayer", "smplayer.exe")),
+    ("mpv.net", ("mpv.net", "mpvnet.exe")),
 ]
 
-_UNIX_NAMES = [
+_UNIX_PLAYERS = [
     ("vlc", "VLC"),
     ("mpv", "mpv"),
     ("celluloid", "Celluloid"),
@@ -44,93 +43,76 @@ _UNIX_NAMES = [
 ]
 
 
-def _creation_flags():
-    if sys.platform == "win32":
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return 0
-
-
 def detect_players():
+    """Find installed players. Returns a name+cmd list sorted by display name."""
     found = {}
-    paths_env = os.environ.get("PATH", "")
-    path_dirs = [p for p in paths_env.split(os.pathsep) if p]
-    search_dirs = list(path_dirs) + [d for d in _WIN_COMMON_DIRS if d]
 
-    def add(name, cmd):
-        key = os.path.normcase(cmd[0])
+    def add(name, exe):
+        key = os.path.normcase(exe)
         if key not in found:
-            found[key] = Player(name=name, cmd=tuple(cmd))
+            found[key] = Player(name=name, cmd=(exe,))
 
     if sys.platform == "win32":
+        roots = [r for r in _WIN_INSTALL_ROOTS if r]
         for name, relparts in _WIN_CANDIDATES:
-            exe = relparts[-1]
-            for base in _WIN_COMMON_DIRS:
-                if not base:
-                    continue
-                full = os.path.join(base, *relparts)
+            for root in roots:
+                full = os.path.join(root, *relparts)
                 if os.path.isfile(full):
-                    add(name, [full])
+                    add(name, full)
                     break
             else:
-                whiched = shutil.which(exe, path=os.pathsep.join(search_dirs))
+                whiched = shutil.which(relparts[-1])
                 if whiched:
-                    add(name, [whiched])
+                    add(name, whiched)
     else:
-        for exe, name in _UNIX_NAMES:
-            full = shutil.which(exe)
-            if full:
-                add(name, [full])
+        for exe, name in _UNIX_PLAYERS:
+            whiched = shutil.which(exe)
+            if whiched:
+                add(name, whiched)
+
     return sorted(found.values(), key=lambda p: p.name.lower())
 
 
 def merge_custom_players(detected, custom):
+    """Append user-defined players, skipping duplicate executables and names."""
     out = list(detected)
     seen_cmds = {os.path.normcase(p.cmd[0]) for p in out}
-    seen_names = {p.name.lower() for p in out}
+    taken_names = {p.name.lower() for p in out}
     for entry in custom:
-        try:
-            name = str(entry.get("name", "")).strip()
-            raw_cmd = entry.get("cmd", [])
-            cmd = tuple(str(c) for c in raw_cmd if str(c).strip())
-        except AttributeError:
+        name = str(entry.get("name") or "").strip()
+        cmd = tuple(str(part) for part in entry.get("cmd") or () if str(part).strip())
+        if not name or not cmd or os.path.normcase(cmd[0]) in seen_cmds:
             continue
-        if not name or not cmd:
-            continue
-        key = os.path.normcase(cmd[0])
-        if key in seen_cmds:
-            continue
-        display = name
-        i = 2
-        while display.lower() in seen_names:
-            display = f"{name} ({i})"
-            i += 1
-        out.append(Player(name=display, cmd=cmd))
-        seen_names.add(display.lower())
+        unique_name = name
+        suffix = 2
+        while unique_name.lower() in taken_names:
+            unique_name = f"{name} ({suffix})"
+            suffix += 1
+        out.append(Player(name=unique_name, cmd=cmd))
+        seen_cmds.add(os.path.normcase(cmd[0]))
+        taken_names.add(unique_name.lower())
     return out
 
 
-def launch(player, media_path):
-    cmd = [*player.cmd, media_path]
-    flags = _creation_flags()
+def launch(cmd, media_path):
     subprocess.Popen(
-        cmd,
+        [*cmd, media_path],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
         stdin=subprocess.DEVNULL,
-        creationflags=flags,
+        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
         close_fds=(sys.platform != "win32"),
     )
 
 
 def reveal_in_file_manager(path):
     norm = os.path.normpath(path)
-    folder = os.path.dirname(norm)
     try:
         if sys.platform == "win32":
             subprocess.Popen(["explorer", "/select,", norm], close_fds=False)
         elif sys.platform == "darwin":
             subprocess.Popen(["open", "-R", norm])
         else:
-            subprocess.Popen(["xdg-open", folder])
+            subprocess.Popen(["xdg-open", os.path.dirname(norm)])
     except OSError:
         pass

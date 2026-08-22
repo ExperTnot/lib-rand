@@ -19,6 +19,20 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE INDEX IF NOT EXISTS idx_media_kind ON media(kind);
 """
 
+_QUERY_CHUNK = 400
+
+_ITEM_COLUMNS = "id, path, title, kind, size, mtime, last_picked, pick_count"
+
+
+def _select_in(conn, base_sql, values):
+    """Run base_sql with an 'IN (...)' clause over values, chunked to dodge the
+    SQLite variable limit. Yields rows."""
+    for start in range(0, len(values), _QUERY_CHUNK):
+        chunk = values[start:start + _QUERY_CHUNK]
+        placeholders = ",".join("?" * len(chunk))
+        cur = conn.execute(base_sql + f" path IN ({placeholders})", tuple(chunk))
+        yield from cur.fetchall()
+
 
 class Library:
     def __init__(self, db_path):
@@ -37,11 +51,10 @@ class Library:
             self._local.conn = conn
         return conn
 
-    def raw_conn(self):
-        return self._conn()
-
     def write_lock(self):
         return self._write_lock
+
+    # ------------------------------------------------------------- writing
 
     def upsert_many(self, rows):
         if not rows:
@@ -65,68 +78,7 @@ class Library:
             conn.commit()
             return conn.total_changes - before
 
-    def reconcile(self, seen_paths):
-        conn = self._conn()
-        removed = 0
-        with self._write_lock:
-            conn.execute("CREATE TEMP TABLE IF NOT EXISTS seen(p TEXT PRIMARY KEY)")
-            conn.execute("DELETE FROM seen")
-            conn.executemany("INSERT OR IGNORE INTO seen(p) VALUES (?)", ((p,) for p in seen_paths))
-            cur = conn.execute("DELETE FROM media WHERE path NOT IN (SELECT p FROM seen)")
-            removed = cur.rowcount or 0
-            conn.commit()
-        return removed
-
-    def total_count(self):
-        cur = self._conn().execute("SELECT COUNT(*) FROM media")
-        row = cur.fetchone()
-        return row[0] if row else 0
-
-    def kind_counts(self):
-        cur = self._conn().execute("SELECT kind, COUNT(*) FROM media GROUP BY kind")
-        return {kind: count for kind, count in cur.fetchall()}
-
-    def pool(self, kinds):
-        if not kinds:
-            return []
-        placeholders = ",".join("?" for _ in kinds)
-        sql = f"SELECT id, path, title, kind, size, mtime, last_picked, pick_count FROM media WHERE kind IN ({placeholders})"
-        cur = self._conn().execute(sql, tuple(kinds))
-        return [MediaItem(*row) for row in cur.fetchall()]
-
-    def existing_paths(self, paths):
-        out = set()
-        chunk = 400
-        items = list(paths)
-        for i in range(0, len(items), chunk):
-            part = items[i:i + chunk]
-            placeholders = ",".join("?" for _ in part)
-            cur = self._conn().execute(
-                f"SELECT path FROM media WHERE path IN ({placeholders})", tuple(part)
-            )
-            out.update(row[0] for row in cur.fetchall())
-        return out
-
-    def items_for_paths(self, paths):
-        items = list(paths)
-        if not items:
-            return []
-        found = {}
-        for i in range(0, len(items), 400):
-            part = items[i:i + 400]
-            placeholders = ",".join("?" for _ in part)
-            cur = self._conn().execute(
-                f"SELECT id, path, title, kind, size, mtime, last_picked, pick_count FROM media "
-                f"WHERE path IN ({placeholders})",
-                tuple(part),
-            )
-            for row in cur.fetchall():
-                found[row[1]] = MediaItem(*row)
-        return [found[p] for p in items if p in found]
-
     def record_picks(self, ids, ts):
-        if not ids:
-            return
         with self._write_lock:
             conn = self._conn()
             conn.executemany(
@@ -135,47 +87,66 @@ class Library:
             )
             conn.commit()
 
-    def recent_pick_ranks(self, limit):
-        cur = self._conn().execute(
-            "SELECT id FROM media WHERE last_picked > 0 ORDER BY last_picked DESC LIMIT ?",
-            (int(limit),),
-        )
-        return {row[0]: i for i, row in enumerate(cur.fetchall())}
-
     def remove_paths(self, paths):
-        if not paths:
-            return
         with self._write_lock:
             conn = self._conn()
             conn.executemany("DELETE FROM media WHERE path = ?", [(p,) for p in paths])
             conn.commit()
 
+    def scan_begin(self):
+        with self._write_lock:
+            conn = self._conn()
+            conn.execute("DROP TABLE IF EXISTS _scan_seen")
+            conn.execute("CREATE TEMP TABLE _scan_seen(p TEXT PRIMARY KEY)")
+            conn.commit()
 
-def parse_query(text):
-    groups = []
-    for raw_group in (text or "").split("|"):
-        terms = raw_group.split()
-        if terms:
-            groups.append(terms)
-    return groups
+    def scan_mark(self, paths):
+        with self._write_lock:
+            conn = self._conn()
+            conn.execute("CREATE TEMP TABLE IF NOT EXISTS _scan_seen(p TEXT PRIMARY KEY)")
+            conn.executemany("INSERT OR IGNORE INTO _scan_seen(p) VALUES (?)", ((p,) for p in paths))
+            conn.commit()
 
+    def scan_finish(self):
+        with self._write_lock:
+            conn = self._conn()
+            cur = conn.execute("DELETE FROM media WHERE path NOT IN (SELECT p FROM _scan_seen)")
+            removed = cur.rowcount or 0
+            conn.execute("DROP TABLE IF EXISTS _scan_seen")
+            conn.commit()
+        return removed
 
-def _haystack(item_title, item_path, ignore_case):
-    hay = f"{item_title} {item_path}"
-    return hay.lower() if ignore_case else hay
+    # -------------------------------------------------------------- reading
 
+    def total_count(self):
+        return self._conn().execute("SELECT COUNT(*) FROM media").fetchone()[0]
 
-def text_matches(item_title, item_path, query_groups, ignore_case):
-    if not query_groups:
-        return True
-    for group in query_groups:
-        hay = None
-        for term in group:
-            needle = term.lower() if ignore_case else term
-            if hay is None:
-                hay = _haystack(item_title, item_path, ignore_case)
-            if needle not in hay:
-                break
-        else:
-            return True
-    return False
+    def kind_counts(self):
+        cur = self._conn().execute("SELECT kind, COUNT(*) FROM media GROUP BY kind")
+        return dict(cur.fetchall())
+
+    def pool(self, kinds):
+        if not kinds:
+            return []
+        placeholders = ",".join("?" * len(kinds))
+        sql = f"SELECT {_ITEM_COLUMNS} FROM media WHERE kind IN ({placeholders})"
+        return [MediaItem(*row) for row in self._conn().execute(sql, tuple(kinds)).fetchall()]
+
+    def items_for_paths(self, paths):
+        items = list(paths)
+        if not items:
+            return []
+        sql = f"SELECT {_ITEM_COLUMNS} FROM media WHERE"
+        by_path = {
+            row[1]: MediaItem(*row)
+            for row in _select_in(self._conn(), sql, items)
+        }
+        return [by_path[p] for p in items if p in by_path]
+
+    def recent_pick_ranks(self, limit):
+        sql = (
+            "SELECT id FROM media WHERE last_picked > 0 "
+            "ORDER BY last_picked DESC LIMIT ?"
+        )
+        rows = self._conn().execute(sql, (int(limit),)).fetchall()
+        return {row[0]: rank for rank, row in enumerate(rows)}

@@ -1,7 +1,7 @@
 import uuid
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics
+from PySide6.QtGui import QFontMetrics, QPixmap
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout
 
 from ..thumbs import placeholder_image
@@ -36,7 +36,6 @@ class ThumbLabel(QLabel):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        from PySide6.QtGui import QPixmap
         self.setPixmap(QPixmap.fromImage(scaled))
 
 
@@ -179,9 +178,6 @@ class MediaCard(QFrame):
         style = self.style()
         style.unpolish(self)
         style.polish(self)
-
-    def is_marked(self):
-        return self.property("selected") is True
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:

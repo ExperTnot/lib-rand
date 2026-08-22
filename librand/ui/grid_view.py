@@ -14,6 +14,8 @@ class GridView(QWidget):
         self._thumbs = thumb_manager
         self._rows = 2
         self._cols = 3
+        self._stretched_rows = 0
+        self._stretched_cols = 0
         self._cards = []
         self._token_cards = {}
 
@@ -47,9 +49,7 @@ class GridView(QWidget):
         return self._rows * self._cols
 
     def set_layout(self, rows, cols):
-        if (rows, cols) == (self._rows, self._cols):
-            return
-        self._rows, self._cols = rows, cols
+        self._rows, self._cols = int(rows), int(cols)
 
     def show_items(self, items):
         self.clear_cards()
@@ -57,10 +57,10 @@ class GridView(QWidget):
             self._stack.setCurrentIndex(1)
             return
         self._stack.setCurrentIndex(0)
-        for c in range(64):
-            self._grid.setColumnStretch(c, 0)
-        for r in range(64):
-            self._grid.setRowStretch(r, 0)
+
+        used_cols = min(self._cols, len(items))
+        used_rows = min(self._rows, (len(items) + self._cols - 1) // self._cols)
+        self._reset_stretch()
         for i, item in enumerate(items):
             card = MediaCard(item)
             card.activated.connect(self.card_activated.emit)
@@ -68,25 +68,32 @@ class GridView(QWidget):
             card.picked.connect(self.card_picked.emit)
             self._cards.append(card)
             self._token_cards[card.token] = card
-            r, c = divmod(i, self._cols)
-            self._grid.addWidget(card, r, c)
-        used_cols = min(self._cols, max(1, len(items)))
-        for c in range(used_cols):
-            self._grid.setColumnStretch(c, 1)
-        used_rows = min(self._rows, max(1, (len(items) + self._cols - 1) // self._cols))
-        for r in range(used_rows):
-            self._grid.setRowStretch(r, 1)
+            row, col = divmod(i, self._cols)
+            self._grid.addWidget(card, row, col)
+        for col in range(used_cols):
+            self._grid.setColumnStretch(col, 1)
+        for row in range(used_rows):
+            self._grid.setRowStretch(row, 1)
+        self._stretched_cols = used_cols
+        self._stretched_rows = used_rows
 
         for card in self._cards:
             self._thumbs.request(card.token, card.item, self._thumbs.thumb_width_cfg)
 
+    def _reset_stretch(self):
+        for col in range(self._stretched_cols):
+            self._grid.setColumnStretch(col, 0)
+        for row in range(self._stretched_rows):
+            self._grid.setRowStretch(row, 0)
+        self._stretched_cols = 0
+        self._stretched_rows = 0
+
     def clear_cards(self):
-        for token in list(self._token_cards.keys()):
-            self._token_cards.pop(token, None)
+        self._token_cards.clear()
         for card in self._cards:
             self._grid.removeWidget(card)
             card.deleteLater()
-        self._cards = []
+        self._cards.clear()
 
     def cards(self):
         return list(self._cards)

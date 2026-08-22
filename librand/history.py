@@ -4,33 +4,7 @@ import tempfile
 
 from PySide6.QtCore import QObject, Signal
 
-from .constants import MAX_HISTORY_BATCHES
-
-
-def _normalize(entry):
-    if isinstance(entry, dict):
-        paths = [str(p) for p in entry.get("paths", [])]
-        try:
-            rows = int(entry.get("rows") or 0)
-        except (TypeError, ValueError):
-            rows = 0
-        try:
-            cols = int(entry.get("cols") or 0)
-        except (TypeError, ValueError):
-            cols = 0
-        info = entry.get("info")
-        if not isinstance(info, dict):
-            info = None
-    elif isinstance(entry, list):
-        paths = [str(p) for p in entry]
-        rows = 0
-        cols = 0
-        info = None
-    else:
-        return None
-    if not paths:
-        return None
-    return {"paths": paths, "rows": rows, "cols": cols, "info": info}
+from .constants import GRID_PRESETS, MAX_HISTORY_BATCHES
 
 
 class HistoryModel(QObject):
@@ -57,14 +31,14 @@ class HistoryModel(QObject):
             return self._batches[index]
         return None
 
-    def append(self, paths, rows=0, cols=0, info=None):
-        batch = {
+    def append(self, paths, rows, cols, info):
+        entry = {
             "paths": [str(p) for p in paths],
             "rows": int(rows),
             "cols": int(cols),
-            "info": dict(info) if isinstance(info, dict) else None,
+            "info": dict(info),
         }
-        self._batches.append(batch)
+        self._batches.append(entry)
         if len(self._batches) > MAX_HISTORY_BATCHES:
             self._batches = self._batches[-MAX_HISTORY_BATCHES:]
         self.save()
@@ -73,9 +47,7 @@ class HistoryModel(QObject):
 
     def set_batch_layout(self, index, rows, cols):
         batch = self.batch(index)
-        if batch is None:
-            return
-        if batch["rows"] == int(rows) and batch["cols"] == int(cols):
+        if batch is None or (batch["rows"], batch["cols"]) == (int(rows), int(cols)):
             return
         batch["rows"] = int(rows)
         batch["cols"] = int(cols)
@@ -88,16 +60,39 @@ class HistoryModel(QObject):
         self.save()
         self.changed.emit()
 
+    @staticmethod
+    def _parse_entry(raw):
+        if not isinstance(raw, dict):
+            return None
+        paths = raw.get("paths")
+        if not isinstance(paths, list) or not paths:
+            return None
+        try:
+            rows = int(raw["rows"])
+            cols = int(raw["cols"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if (rows, cols) not in GRID_PRESETS:
+            return None
+        info = raw.get("info")
+        if not isinstance(info, dict) or not info:
+            return None
+        return {
+            "paths": [str(p) for p in paths],
+            "rows": rows,
+            "cols": cols,
+            "info": dict(info),
+        }
+
     def load(self):
+        self._batches = []
         try:
             with open(self._path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
-            raw = data.get("batches", [])
-            self._batches = [
-                entry for entry in (_normalize(e) for e in raw) if entry is not None
-            ]
-        except (OSError, ValueError, AttributeError):
-            self._batches = []
+        except (OSError, ValueError):
+            return
+        raw_batches = data.get("batches", []) if isinstance(data, dict) else []
+        self._batches = [e for e in map(self._parse_entry, raw_batches) if e]
 
     def save(self):
         os.makedirs(os.path.dirname(self._path), exist_ok=True)
@@ -106,8 +101,6 @@ class HistoryModel(QObject):
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"version": 2, "batches": self._batches}, fh)
             os.replace(tmp, self._path)
-        except OSError:
-            try:
+        finally:
+            if os.path.exists(tmp):
                 os.unlink(tmp)
-            except OSError:
-                pass

@@ -8,16 +8,25 @@ import sys
 import time
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, QThread, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter
 
 from .settings import cache_dir
 
+FFMPEG_TIMEOUT_S = 30
+PROBE_TIMEOUT_S = 20
+MIN_JPEG_BYTES = 512
+JPEG_QUALITY = 88
+MEM_CACHE_CAP = 256
+
+GRABBER_POLL_MS = 100
+GRABBER_TIMEOUT_S = 9.0
+
+STOP_SENTINEL = "__quit__"
+
 
 def _creation_flags():
-    if sys.platform == "win32":
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    return 0
+    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 def _search_bases():
@@ -33,9 +42,9 @@ def resolve_tool(configured, name):
     if configured and os.path.isfile(configured):
         return configured
     for base in _search_bases():
-        cand = os.path.join(base, exe)
-        if os.path.isfile(cand):
-            return cand
+        candidate = os.path.join(base, exe)
+        if os.path.isfile(candidate):
+            return candidate
     return shutil.which(name)
 
 
@@ -45,54 +54,71 @@ def cache_key(path, size, mtime, width):
 
 
 def probe_duration(ffprobe, src):
-    if not ffprobe:
-        return None
     try:
         out = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries", "format=duration",
              "-of", "csv=p=0", src],
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            creationflags=_creation_flags(), timeout=20,
+            creationflags=_creation_flags(), timeout=PROBE_TIMEOUT_S,
         )
-        val = float(out.stdout.decode("ascii", "ignore").strip())
-        if val > 0:
-            return val
+        value = float(out.stdout.decode("ascii", "ignore").strip())
+        return value if value > 0 else None
     except (OSError, ValueError, subprocess.SubprocessError):
-        pass
-    return None
+        return None
 
 
 def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
-    if not ffmpeg:
-        return False
-    dur = probe_duration(ffprobe, src)
+    duration = probe_duration(ffprobe, src) if ffprobe else None
     seeks = []
-    if dur:
-        seeks.append(max(0.3, min(dur * 0.12, 240.0)))
-    seeks.extend([5.0, 0.0])
+    if duration:
+        seeks.append(max(0.3, min(duration * 0.12, 240.0)))
+    seeks += [5.0, 0.0]
     vf = f"scale='min(iw,{int(width)})':-2"
-    for t in seeks:
+    for seek_s in seeks:
         try:
-            if os.path.exists(dst):
-                os.unlink(dst)
             subprocess.run(
                 [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                 "-ss", f"{t:.3f}", "-i", src, "-frames:v", "1",
+                 "-ss", f"{seek_s:.3f}", "-i", src, "-frames:v", "1",
                  "-vf", vf, "-q:v", "4", dst],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                creationflags=_creation_flags(), timeout=30,
+                creationflags=_creation_flags(), timeout=FFMPEG_TIMEOUT_S,
             )
-            if os.path.isfile(dst) and os.path.getsize(dst) > 512:
+            if os.path.isfile(dst) and os.path.getsize(dst) > MIN_JPEG_BYTES:
                 return True
+            if os.path.exists(dst):
+                os.unlink(dst)
         except (OSError, subprocess.SubprocessError):
             continue
     return False
 
 
+def _cover_from_tags(tags):
+    data = None
+    pictures = getattr(tags, "pictures", None)
+    if pictures:
+        data = pictures[0].data
+    elif hasattr(tags, "getall"):
+        frames = tags.getall("APIC")
+        if frames:
+            data = sorted(frames, key=lambda f: getattr(f, "type", 0))[0].data
+        else:
+            blocks = tags.get("metadata_block_picture")
+            if blocks:
+                from mutagen.flac import Picture
+                data = Picture(base64.b64decode(blocks[0])).data
+    elif hasattr(tags, "get"):
+        covr = tags.get("covr")
+        if covr:
+            data = bytes(covr[0])
+    if not data:
+        return None
+    img = QImage.fromData(data)
+    return None if img.isNull() else img
+
+
 def extract_cover_art(src):
     try:
         import mutagen
-        from mutagen.flac import Picture
     except ImportError:
         return None
     try:
@@ -101,65 +127,33 @@ def extract_cover_art(src):
         return None
     if audio is None or getattr(audio, "tags", None) is None:
         return None
-    tags = audio.tags
-    data = None
-    try:
-        pics = getattr(tags, "pictures", None)
-        if pics:
-            data = pics[0].data
-        elif hasattr(tags, "getall"):
-            apics = tags.getall("APIC")
-            if apics:
-                data = sorted(apics, key=lambda p: getattr(p, "type", 0))[0].data
-            else:
-                blk = tags.get("metadata_block_picture")
-                if blk:
-                    pic = Picture(base64.b64decode(blk[0]))
-                    data = pic.data
-        elif "covr" in tags:
-            data = bytes(tags["covr"][0])
-    except Exception:
-        data = None
-    if not data:
-        return None
-    img = QImage.fromData(data)
-    return None if img.isNull() else img
+    return _cover_from_tags(audio.tags)
 
 
 class NativeGrabber(QThread):
-    produced = Signal(str, object)
+    """Grabs video frames via Qt Multimedia when ffmpeg is unavailable.
 
-    TIMEOUT_MS = 9000
-    POLL_MS = 100
+    Lives on its own thread with an event loop; jobs arrive through a plain
+    queue polled by a timer. Emits (token, (path, width, dst, image_or_None)).
+    """
+    produced = Signal(str, object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._queue = queue.Queue()
-        self._busy_job = None
 
     def submit(self, token, path, width, dst):
         self._queue.put((token, path, int(width), dst))
 
-    def stop_grabber(self):
-        self._queue.put(("__quit__", "", 0, ""))
-
-    def _drain_unavailable(self):
-        while True:
-            try:
-                token, path, width, dst = self._queue.get(timeout=1.5)
-            except queue.Empty:
-                return
-            if token in ("__quit__", "__shutdown__"):
-                return
-            self.produced.emit(token, (path, width, dst, None))
+    def stop(self):
+        self._queue.put((STOP_SENTINEL, "", 0, ""))
 
     def run(self):
         try:
-            from PySide6.QtCore import QUrl
             from PySide6.QtMultimedia import QMediaPlayer
             from PySide6.QtMultimediaWidgets import QVideoSink
         except ImportError:
-            self._drain_unavailable()
+            self._reject_all_jobs()
             return
 
         player = QMediaPlayer(self)
@@ -168,25 +162,19 @@ class NativeGrabber(QThread):
 
         state = {
             "token": None, "path": None, "width": 0, "dst": None,
-            "started": 0.0, "target_ms": 1500,
-            "first": None, "seeked": None, "ended": False,
+            "deadline": 0.0, "target_ms": 1500,
+            "first_frame": None, "seeked_frame": None, "ended": False,
         }
 
-        def reset_state(token, path, width, dst):
-            state.update(token=token, path=path, width=width, dst=dst,
-                         started=time.monotonic(),
-                         target_ms=1500, first=None, seeked=None, ended=False)
-
         def finish():
-            job = state["token"]
-            if job is None:
+            token = state["token"]
+            if token is None:
                 return
-            img = state["seeked"] or state["first"]
+            image = state["seeked_frame"] or state["first_frame"]
             player.stop()
             player.setSource(QUrl())
-            self.produced.emit(job, (state["path"], state["width"], state["dst"], img))
+            self.produced.emit(token, (state["path"], state["width"], state["dst"], image))
             state["token"] = None
-            self._busy_job = None
 
         def on_frame(frame):
             if state["token"] is None or not frame.isValid():
@@ -194,20 +182,20 @@ class NativeGrabber(QThread):
             img = frame.toImage()
             if img.isNull():
                 return
-            if state["first"] is None:
-                state["first"] = img
+            if state["first_frame"] is None:
+                state["first_frame"] = img
             pos = player.position()
             if pos >= state["target_ms"] * 0.75 or state["ended"]:
-                state["seeked"] = img
+                state["seeked_frame"] = img
 
         def on_status(status):
             from PySide6.QtMultimedia import QMediaPlayer as QMP
             if state["token"] is None:
                 return
             if status == QMP.MediaStatus.LoadedMedia:
-                dur_ms = player.duration()
-                if dur_ms > 0:
-                    state["target_ms"] = int(max(400, min(dur_ms * 0.12, 240000)))
+                duration = player.duration()
+                if duration > 0:
+                    state["target_ms"] = int(max(400, min(duration * 0.12, 240_000)))
                 player.pause()
                 player.setPosition(state["target_ms"])
             elif status in (QMP.MediaStatus.EndOfMedia, QMP.MediaStatus.InvalidMedia):
@@ -217,22 +205,26 @@ class NativeGrabber(QThread):
         player.mediaStatusChanged.connect(on_status)
 
         timer = QTimer()
-        timer.setInterval(self.POLL_MS)
+        timer.setInterval(GRABBER_POLL_MS)
 
         def poll():
             if state["token"] is not None:
-                if time.monotonic() - state["started"] > self.TIMEOUT_MS / 1000.0:
+                if time.monotonic() - state["deadline"] > GRABBER_TIMEOUT_S:
                     finish()
                 return
             try:
-                token, path, width, _dst = self._queue.get_nowait()
+                token, path, width, dst = self._queue.get_nowait()
             except queue.Empty:
                 return
-            if token == "__quit__":
+            if token == STOP_SENTINEL:
                 timer.stop()
                 self.quit()
                 return
-            reset_state(token, path, width, _dst)
+            state.update(
+                token=token, path=path, width=width, dst=dst,
+                deadline=time.monotonic(), target_ms=1500,
+                first_frame=None, seeked_frame=None, ended=False,
+            )
             player.setSource(QUrl.fromLocalFile(path))
             player.play()
 
@@ -240,38 +232,45 @@ class NativeGrabber(QThread):
         timer.start()
         self.exec()
 
+    def _reject_all_jobs(self):
+        while True:
+            try:
+                token, path, width, dst = self._queue.get(timeout=1.5)
+            except queue.Empty:
+                return
+            if token != STOP_SENTINEL:
+                self.produced.emit(token, (path, width, dst, None))
+
 
 class ThumbJob(QRunnable):
     def __init__(self, manager, token, item, key, dst, width):
         super().__init__()
-        self.manager = manager
-        self.token = token
-        self.item = item
-        self.key = key
-        self.dst = dst
-        self.width = int(width)
+        self._manager = manager
+        self._token = token
+        self._item = item
+        self._key = key
+        self._dst = dst
+        self._width = int(width)
 
     def run(self):
-        img = None
-        if self.item.kind == "video":
-            ffmpeg = resolve_tool(self.manager.ffmpeg_cfg, "ffmpeg")
-            ffprobe = resolve_tool(self.manager.ffprobe_cfg, "ffprobe")
-            if ffmpeg and extract_video_frame_ffmpeg(ffmpeg, ffprobe, self.item.path, self.dst, self.width):
-                loaded = QImage(self.dst)
+        image = None
+        if self._item.kind == "video":
+            ffmpeg = resolve_tool(self._manager.ffmpeg_path_cfg, "ffmpeg")
+            ffprobe = resolve_tool(self._manager.ffprobe_path_cfg, "ffprobe")
+            if ffmpeg and extract_video_frame_ffmpeg(ffmpeg, ffprobe, self._item.path, self._dst, self._width):
+                loaded = QImage(self._dst)
                 if not loaded.isNull():
-                    img = loaded
+                    image = loaded
         else:
-            img = extract_cover_art(self.item.path)
-        if img is None and self.item.kind == "video" and self.manager.native_enabled:
-            self.manager.enqueue_native(self.token, self.item.path, self.width, self.dst)
-            return
-        self.manager.job_finished(self.token, self.key, self.dst, img)
+            image = extract_cover_art(self._item.path)
+        if image is None and self._item.kind == "video" and self._manager.native_fallback_enabled:
+            self._manager.enqueue_native(self._token, self._item.path, self._width, self._dst)
+        else:
+            self._manager.publish(self._token, self._key, self._dst, image)
 
 
 class ThumbManager(QObject):
     ready = Signal(str, object)
-
-    MEM_CAP = 256
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -292,21 +291,16 @@ class ThumbManager(QObject):
         return int(self._settings.get("thumb_width") or 512)
 
     @property
-    def ffmpeg_cfg(self):
+    def ffmpeg_path_cfg(self):
         return self._settings.get("ffmpeg_path") or ""
 
     @property
-    def ffprobe_cfg(self):
+    def ffprobe_path_cfg(self):
         return self._settings.get("ffprobe_path") or ""
 
     @property
-    def native_enabled(self):
+    def native_fallback_enabled(self):
         return bool(self._settings.get("native_video_thumbs"))
-
-    def shutdown(self):
-        self._pool.clear()
-        self.native.stop_grabber()
-        self.native.wait(2000)
 
     def make_key(self, item, width):
         return cache_key(item.path, item.size, item.mtime, width)
@@ -314,40 +308,29 @@ class ThumbManager(QObject):
     def _cache_path(self, key):
         return os.path.join(self._cache_root, key + ".jpg")
 
-    def _mem_get(self, key):
+    def lookup_sync(self, key):
         img = self._mem.pop(key, None)
         if img is not None:
             self._mem[key] = img
-        return img
-
-    def _mem_put(self, key, img):
-        self._mem[key] = img
-        while len(self._mem) > self.MEM_CAP:
-            self._mem.popitem(last=False)
-
-    def lookup_sync(self, key):
-        img = self._mem_get(key)
-        if img is not None:
             return img
         path = self._cache_path(key)
         if os.path.isfile(path):
             img = QImage(path)
             if not img.isNull():
-                self._mem_put(key, img)
+                self._remember(key, img)
                 return img
         return None
 
     def request(self, token, item, width):
-        width = int(width)
-        key = self.make_key(item, width)
-        img = self.lookup_sync(key)
-        if img is not None:
-            self.ready.emit(token, img)
+        key = self.make_key(item, int(width))
+        cached = self.lookup_sync(key)
+        if cached is not None:
+            self.ready.emit(token, cached)
             return True
         if token in self._inflight or token in self._native_pending:
             return False
         self._inflight.add(token)
-        self._pool.start(ThumbJob(self, token, item, key, self._cache_path(key), width))
+        self._pool.start(ThumbJob(self, token, item, key, self._cache_path(key), int(width)))
         return False
 
     def enqueue_native(self, token, path, width, dst):
@@ -355,48 +338,50 @@ class ThumbManager(QObject):
         self._native_pending.add(token)
         self.native.submit(token, path, width, dst)
 
-    def job_finished(self, token, key, dst, img):
+    def publish(self, token, key, dst, image):
+        """Store a produced thumbnail and notify listeners. image may be None."""
         self._inflight.discard(token)
-        if img is not None:
-            if img.width() > self.thumb_width_cfg:
-                img = img.scaledToWidth(self.thumb_width_cfg, Qt.TransformationMode.SmoothTransformation)
-            try:
-                img.save(dst, "JPG", 88)
-            except OSError:
-                pass
-            self._mem_put(key, img)
-            self.ready.emit(token, img)
-
-    def _on_native_done(self, token, payload):
-        if token == "__quit__":
+        if image is None:
             return
-        path, width, dst, img = payload
-        self._native_pending.discard(token)
-        if img is None or not dst:
-            return
-        key = os.path.splitext(os.path.basename(dst))[0]
-        if img.width() > self.thumb_width_cfg:
-            img = img.scaledToWidth(self.thumb_width_cfg, Qt.TransformationMode.SmoothTransformation)
+        if image.width() > self.thumb_width_cfg:
+            image = image.scaledToWidth(self.thumb_width_cfg, Qt.TransformationMode.SmoothTransformation)
         try:
-            img.save(dst, "JPG", 88)
+            image.save(dst, "JPG", JPEG_QUALITY)
         except OSError:
             pass
-        self._mem_put(key, img)
-        self.ready.emit(token, img)
+        self._remember(key, image)
+        self.ready.emit(token, image)
+
+    def _on_native_done(self, token, payload):
+        if token == STOP_SENTINEL:
+            return
+        _path, _width, dst, image = payload
+        self._native_pending.discard(token)
+        if image is None or not dst:
+            return
+        key = os.path.splitext(os.path.basename(dst))[0]
+        self.publish(token, key, dst, image)
+
+    def _remember(self, key, image):
+        self._mem[key] = image
+        while len(self._mem) > MEM_CACHE_CAP:
+            self._mem.popitem(last=False)
+
+    def shutdown(self):
+        self._pool.clear()
+        self.native.stop()
+        self.native.wait(2000)
 
 
 def placeholder_image(kind, seed_text, size):
     w, h = max(16, size.width()), max(16, size.height())
     hue = sum(seed_text.encode("utf-8", "surrogateescape")) % 360
     img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
-    img.fill(Qt.GlobalColor.transparent)
     painter = QPainter(img)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     grad = QLinearGradient(0, 0, w, h)
-    c1 = QColor.fromHsl(hue, 110, 34)
-    c2 = QColor.fromHsl((hue + 24) % 360, 140, 58)
-    grad.setColorAt(0.0, c1)
-    grad.setColorAt(1.0, c2)
+    grad.setColorAt(0.0, QColor.fromHsl(hue, 110, 34))
+    grad.setColorAt(1.0, QColor.fromHsl((hue + 24) % 360, 140, 58))
     painter.fillRect(0, 0, w, h, grad)
     glyph = "\u25b6" if kind == "video" else "\u266a"
     font = QFont()

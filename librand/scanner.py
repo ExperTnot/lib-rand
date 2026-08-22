@@ -5,14 +5,14 @@ from PySide6.QtCore import QThread, Signal
 
 from .constants import AUDIO_EXTS, VIDEO_EXTS
 
+WRITE_CHUNK = 400
+SEEN_CHUNK = 2000
+PROGRESS_EVERY = 400
+
 
 class ScanWorker(QThread):
     progressed = Signal(str)
     finished_scan = Signal(int, int, int, int)
-
-    WRITE_CHUNK = 400
-    SEEN_CHUNK = 2000
-    PROGRESS_EVERY = 400
 
     def __init__(self, library, roots, parent=None):
         super().__init__(parent)
@@ -25,30 +25,22 @@ class ScanWorker(QThread):
 
     def run(self):
         started = time.time()
-        conn = self._library.raw_conn()
-        seen_rows = []
-        write_rows = []
+        self._library.scan_begin()
+        seen_chunk = []
+        write_chunk = []
         processed = 0
         changed = 0
 
         def flush_seen():
-            nonlocal seen_rows
-            if seen_rows:
-                with self._library.write_lock():
-                    conn.execute("CREATE TEMP TABLE IF NOT EXISTS _scan_seen(p TEXT PRIMARY KEY)")
-                    conn.executemany("INSERT OR IGNORE INTO _scan_seen(p) VALUES (?)", seen_rows)
-                seen_rows = []
+            if seen_chunk:
+                self._library.scan_mark(seen_chunk)
+                seen_chunk.clear()
 
         def flush_write():
-            nonlocal write_rows, changed
-            if write_rows:
-                changed += self._library.upsert_many(write_rows)
-                write_rows = []
-
-        with self._library.write_lock():
-            conn.execute("DROP TABLE IF EXISTS _scan_seen")
-            conn.execute("CREATE TEMP TABLE _scan_seen(p TEXT PRIMARY KEY)")
-            conn.commit()
+            nonlocal changed
+            if write_chunk:
+                changed += self._library.upsert_many(write_chunk)
+                write_chunk.clear()
 
         for root in self._roots:
             if self._stop:
@@ -72,32 +64,29 @@ class ScanWorker(QThread):
                     else:
                         continue
                     full = os.path.normpath(os.path.join(dirpath, fname))
-                    seen_rows.append((full,))
+                    seen_chunk.append(full)
                     try:
                         st = os.stat(full)
                     except OSError:
                         continue
-                    title = os.path.splitext(fname)[0]
-                    write_rows.append((full, kind, title, st.st_size, st.st_mtime))
+                    write_chunk.append(
+                        (full, kind, os.path.splitext(fname)[0], st.st_size, st.st_mtime)
+                    )
                     processed += 1
-                    if len(write_rows) >= self.WRITE_CHUNK:
+                    if len(write_chunk) >= WRITE_CHUNK:
                         flush_write()
-                    if len(seen_rows) >= self.SEEN_CHUNK:
+                    if len(seen_chunk) >= SEEN_CHUNK:
                         flush_seen()
-                    if processed % self.PROGRESS_EVERY == 0:
+                    if processed % PROGRESS_EVERY == 0:
                         self.progressed.emit(f"Indexed {processed} files…")
+
         flush_seen()
         flush_write()
-
         removed = 0
         total = -1
         if not self._stop:
             self.progressed.emit("Removing stale entries…")
-            with self._library.write_lock():
-                cur = conn.execute("DELETE FROM media WHERE path NOT IN (SELECT p FROM _scan_seen)")
-                removed = cur.rowcount or 0
-                conn.execute("DROP TABLE IF EXISTS _scan_seen")
-                conn.commit()
+            removed = self._library.scan_finish()
             total = self._library.total_count()
 
         elapsed = time.time() - started

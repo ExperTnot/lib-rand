@@ -25,7 +25,13 @@ GRID_PRESETS = [
 
 THUMB_WIDTH_CHOICES = [256, 384, 512, 768]
 
-RESCAN_INTERVAL_CHOICES = [0, 60, 300, 900, 3600]
+RESCAN_INTERVALS = [
+    ("Off", 0),
+    ("Every minute", 60),
+    ("Every 5 minutes", 300),
+    ("Every 15 minutes", 900),
+    ("Every hour", 3600),
+]
 
 MAX_HISTORY_BATCHES = 500
 

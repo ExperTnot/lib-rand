@@ -1,3 +1,4 @@
+import functools
 import os
 
 DARK_QSS = """
@@ -238,8 +239,9 @@ def make_app_icon():
     return QIcon(pm)
 
 
+@functools.lru_cache(maxsize=2)
 def status_icon(ok):
-    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
 
     pm = QPixmap(14, 14)
     pm.fill(QColor(0, 0, 0, 0))
@@ -250,7 +252,6 @@ def status_icon(ok):
     p.setPen(QColor(0, 0, 0, 25))
     p.drawEllipse(1, 1, 12, 12)
     p.setPen(QColor("white"))
-    from PySide6.QtGui import QFont
     f = QFont()
     f.setPixelSize(10)
     f.setBold(True)
@@ -260,13 +261,8 @@ def status_icon(ok):
     return QIcon(pm)
 
 
-_INFO_ICON = None
-
-
+@functools.lru_cache(maxsize=1)
 def info_icon():
-    global _INFO_ICON
-    if _INFO_ICON is not None:
-        return _INFO_ICON
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPen
 
@@ -284,5 +280,4 @@ def info_icon():
     p.setFont(f)
     p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "i")
     p.end()
-    _INFO_ICON = QIcon(pm)
-    return _INFO_ICON
+    return QIcon(pm)
