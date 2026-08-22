@@ -44,7 +44,8 @@ that deprioritizes anything you have seen recently. Cross-platform
   bar shows a green ✓ when ffmpeg is in use, or an orange ! when falling
   back.
 - **Open in your player** — double-click opens the system default player;
-  right-click offers Copy path / Copy file name / Copy file / Show in folder /
+  drag a card straight into any open player window; right-click offers
+  Copy path / Copy file name / Copy file / Show in folder /
   Remove from library, plus *Open with…* listing auto-detected players:
   VLC, mpv, MPC-HC, MPC-BE, PotPlayer, SMPlayer, mpv.net (Windows) and
   VLC, mpv, Celluloid, SMPlayer, Haruna, Totem, MPlayer (Linux). Custom

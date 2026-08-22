@@ -1,10 +1,12 @@
 import uuid
 
-from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QFontMetrics, QPixmap
-from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout
+from PySide6.QtCore import QMimeData, QPoint, QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QDrag, QFontMetrics, QPixmap
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout
 
 from ..thumbs import placeholder_image
+
+DRAG_PIXMAP_WIDTH = 160
 
 
 class ThumbLabel(QLabel):
@@ -153,6 +155,7 @@ class MediaCard(QFrame):
         self.setObjectName("MediaCard")
         self.item = item
         self.token = uuid.uuid4().hex
+        self._press_pos = None
         self.setProperty("selected", False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(f"{item.title}\n{item.path}")
@@ -181,8 +184,51 @@ class MediaCard(QFrame):
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = event.position().toPoint()
             self.picked.emit(self.item)
+        else:
+            self._press_pos = None
         super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if (self._press_pos is not None
+                and event.buttons() & Qt.MouseButton.LeftButton
+                and (event.position().toPoint() - self._press_pos).manhattanLength()
+                >= QApplication.startDragDistance()):
+            self._start_drag()
+        else:
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press_pos = None
+        super().mouseReleaseEvent(event)
+
+    def _make_mime_data(self):
+        mime = QMimeData()
+        mime.setUrls([QUrl.fromLocalFile(self.item.path)])
+        mime.setText(self.item.path)
+        return mime
+
+    def _drag_pixmap(self):
+        thumb = self.thumb.pixmap()
+        if thumb is None or thumb.isNull():
+            return None
+        height = int(thumb.height() * DRAG_PIXMAP_WIDTH / max(1, thumb.width()))
+        return thumb.scaled(
+            DRAG_PIXMAP_WIDTH, height,
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
+        )
+
+    def _start_drag(self):
+        drag = QDrag(self)
+        drag.setMimeData(self._make_mime_data())
+        preview = self._drag_pixmap()
+        if preview is not None:
+            drag.setPixmap(preview)
+            drag.setHotSpot(QPoint(preview.width() // 2, preview.height() // 2))
+        self._press_pos = None
+        drag.exec(Qt.DropAction.CopyAction)
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
