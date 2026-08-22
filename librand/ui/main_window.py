@@ -103,6 +103,11 @@ class MainWindow(QMainWindow):
         act_settings.triggered.connect(self.open_settings)
         file_m.addAction(act_settings)
 
+        act_data = QAction("Open &data folder", self)
+        act_data.setToolTip("Opens the folder holding settings.json, library.db and history.json")
+        act_data.triggered.connect(self._open_data_folder)
+        file_m.addAction(act_data)
+
         act_scan = QAction("Rescan &Library", self)
         act_scan.setShortcut(QKeySequence("F5"))
         act_scan.triggered.connect(self.start_scan)
@@ -111,6 +116,11 @@ class MainWindow(QMainWindow):
         act_clear = QAction("Clear &Results", self)
         act_clear.triggered.connect(self.clear_results)
         file_m.addAction(act_clear)
+
+        act_reset_karma = QAction("Reset &karmic dice", self)
+        act_reset_karma.setToolTip("Forget all past rolls — every item returns to full pool weight")
+        act_reset_karma.triggered.connect(self.reset_karma)
+        file_m.addAction(act_reset_karma)
 
         file_m.addSeparator()
         act_quit = QAction("&Quit", self)
@@ -479,6 +489,18 @@ class MainWindow(QMainWindow):
             self.chunk_idx = 0
             self.render_current()
 
+    def reset_karma(self):
+        confirm = QMessageBox.question(
+            self, "Reset karmic dice",
+            "Forget all past rolls?\n\nEvery item returns to full weight in the pool.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if confirm == QMessageBox.StandardButton.Yes:
+            self.library.reset_karma()
+            self.statusBar().showMessage(
+                "Karmic dice reset — full pool weight restored.", 4000
+            )
+
     # -------------------------------------------------------------- pools
 
     def update_pool_label(self):
@@ -609,6 +631,16 @@ class MainWindow(QMainWindow):
             self._players_cache = None
             if paths_changed:
                 self.start_scan()
+
+    def _open_data_folder(self):
+        folder = data_dir()
+        try:
+            os.makedirs(folder, exist_ok=True)
+        except OSError as exc:
+            self.statusBar().showMessage(f"Cannot create {folder}: {exc}", 6000)
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
+        self.statusBar().showMessage(f"Opened {folder}", 4000)
 
     def _on_setting_changed(self, key):
         if key == "theme":

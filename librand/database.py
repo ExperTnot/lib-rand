@@ -93,6 +93,12 @@ class Library:
             conn.executemany("DELETE FROM media WHERE path = ?", [(p,) for p in paths])
             conn.commit()
 
+    def reset_karma(self):
+        with self._write_lock:
+            conn = self._conn()
+            conn.execute("UPDATE media SET last_picked = 0, pick_count = 0")
+            conn.commit()
+
     def scan_begin(self):
         with self._write_lock:
             conn = self._conn()

@@ -24,7 +24,8 @@ that deprioritizes anything you have seen recently. Cross-platform
     ~100% at the window edge; anything older is fully back in the pool.
   - *Time-based cooldown*: weight recovers over time around a configurable
     half-life.
-  No item repeats within a single batch either way.
+  No item repeats within a single batch either way. Reset the memory with
+  **File ▸ Reset karmic dice**.
 - **Result pages with history** — every roll appends a page and jumps to it.
   Cycle back/forward through previous pages (Alt+←/→). Each page remembers
   the grid layout it was rolled with and the exact media set — navigating to
@@ -106,7 +107,8 @@ Without ffmpeg the app uses Qt's built-in decoder (slower but automatic).
 
 ## Where is my data?
 
-All under the standard user-config directories:
+All under the standard user-config directories (also reachable via
+**File ▸ Open data folder**):
 
 - Windows: `%APPDATA%\librand\lib-rand\` (settings.json, library.db,
   history.json), thumbnails under `%LOCALAPPDATA%\librand\lib-rand\cache`
