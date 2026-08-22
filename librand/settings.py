@@ -6,13 +6,11 @@ from PySide6.QtCore import QObject, QStandardPaths, Signal
 
 
 def data_dir():
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
-    return base
+    return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
 
 
 def cache_dir():
-    base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
-    return base
+    return QStandardPaths.writableLocation(QStandardPaths.StandardLocation.CacheLocation)
 
 
 class Settings(QObject):
@@ -39,9 +37,6 @@ class Settings(QObject):
                     self._values[key] = value
         except (OSError, ValueError):
             pass
-        for key, default in DEFAULTS.items():
-            if key not in self._values:
-                self._values[key] = default
 
     def save(self):
         os.makedirs(os.path.dirname(self._path), exist_ok=True)

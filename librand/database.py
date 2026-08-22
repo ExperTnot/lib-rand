@@ -51,9 +51,6 @@ class Library:
             self._local.conn = conn
         return conn
 
-    def write_lock(self):
-        return self._write_lock
-
     # ------------------------------------------------------------- writing
 
     def upsert_many(self, rows):
