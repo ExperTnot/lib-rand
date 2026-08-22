@@ -5,8 +5,18 @@ import time
 from PySide6.QtCore import QByteArray, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit,
-    QMainWindow, QMenu, QMessageBox, QProgressBar, QPushButton, QVBoxLayout,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressBar,
+    QPushButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -18,7 +28,8 @@ from ..players import detect_players, launch, merge_custom_players, reveal_in_fi
 from ..scanner import ScanWorker
 from ..search import matches_query, parse_query
 from ..settings import Settings, data_dir
-from ..theme import apply_theme, info_icon as make_info_icon
+from ..theme import apply_theme
+from ..theme import info_icon as make_info_icon
 from ..theme import status_icon as make_status_icon
 from ..thumbs import ThumbManager, resolve_tool
 from .batch_info_dialog import BatchInfoDialog
@@ -135,8 +146,8 @@ class MainWindow(QMainWindow):
         help_m.addAction(act_about)
 
     def _build_top_bar(self):
-        bar = QWidget()
-        lay = QHBoxLayout(bar)
+        top_bar = QWidget()
+        lay = QHBoxLayout(top_bar)
         lay.setContentsMargins(10, 8, 10, 4)
         lay.setSpacing(8)
 
@@ -185,11 +196,11 @@ class MainWindow(QMainWindow):
         self.rand_btn.setObjectName("PrimaryButton")
         self.rand_btn.clicked.connect(self.randomize)
         lay.addWidget(self.rand_btn)
-        return bar
+        return top_bar
 
     def _build_bottom_bar(self):
-        bar = QWidget()
-        lay = QHBoxLayout(bar)
+        bottom_bar = QWidget()
+        lay = QHBoxLayout(bottom_bar)
         lay.setContentsMargins(12, 4, 12, 8)
         lay.setSpacing(8)
 
@@ -241,7 +252,7 @@ class MainWindow(QMainWindow):
         self.pool_label = QLabel("")
         self.pool_label.setObjectName("MutedLabel")
         lay.addWidget(self.pool_label, 1, Qt.AlignmentFlag.AlignRight)
-        return bar
+        return bottom_bar
 
     def _install_shortcuts(self):
         QShortcut(QKeySequence("Ctrl+F"), self, activated=self._focus_search)
@@ -298,7 +309,7 @@ class MainWindow(QMainWindow):
         unit = self.settings.get("pool_window_unit") or "percent"
         if unit == "percent":
             total = max(1, self.library.total_count())
-            value = int(round(total * min(100, max(1, value)) / 100))
+            value = round(total * min(100, max(1, value)) / 100)
         return max(1, value)
 
     def _randomness_description(self, sampler):
@@ -586,7 +597,7 @@ class MainWindow(QMainWindow):
     def _on_scan_progress(self, text):
         self.scan_label.setText(text)
 
-    def _on_scan_done(self, processed, changed, removed, total):
+    def _on_scan_done(self, _processed, changed, removed, total):
         self.scan_progress.setVisible(False)
         self.scan_worker = None
         sender = self.sender()

@@ -170,7 +170,7 @@ def _asset_dir():
 
 def _generate_assets():
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QPen
+    from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 
     d = _asset_dir()
     check_path = os.path.join(d, "check.png")
@@ -223,7 +223,7 @@ def apply_theme(app, theme):
 
 
 def make_app_icon():
-    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap, QFont
+    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap
     pm = QPixmap(64, 64)
     pm.fill(QColor(0, 0, 0, 0))
     p = QPainter(pm)
@@ -266,7 +266,7 @@ def status_icon(ok):
 @functools.lru_cache(maxsize=1)
 def info_icon():
     from PySide6.QtCore import Qt
-    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPen
+    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen, QPixmap
 
     pm = QPixmap(16, 16)
     pm.fill(QColor(0, 0, 0, 0))

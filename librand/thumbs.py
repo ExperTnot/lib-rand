@@ -8,7 +8,7 @@ import sys
 import time
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, Qt, QRunnable, QThreadPool, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter
 
 from .settings import cache_dir
@@ -58,7 +58,7 @@ def probe_duration(ffprobe, src):
         out = subprocess.run(
             [ffprobe, "-v", "error", "-show_entries", "format=duration",
              "-of", "csv=p=0", src],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
             creationflags=_creation_flags(), timeout=PROBE_TIMEOUT_S,
         )
         value = float(out.stdout.decode("ascii", "ignore").strip())
@@ -80,7 +80,7 @@ def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
                 [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                  "-ss", f"{seek_s:.3f}", "-i", src, "-frames:v", "1",
                  "-vf", vf, "-q:v", "4", dst],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
                 creationflags=_creation_flags(), timeout=FFMPEG_TIMEOUT_S,
             )
             if os.path.isfile(dst) and os.path.getsize(dst) > MIN_JPEG_BYTES:
@@ -100,7 +100,7 @@ def _cover_from_tags(tags):
     elif hasattr(tags, "getall"):
         frames = tags.getall("APIC")
         if frames:
-            data = sorted(frames, key=lambda f: getattr(f, "type", 0))[0].data
+            data = min(frames, key=lambda f: getattr(f, "type", 0)).data
         else:
             blocks = tags.get("metadata_block_picture")
             if blocks:
@@ -150,8 +150,7 @@ class NativeGrabber(QThread):
 
     def run(self):
         try:
-            from PySide6.QtMultimedia import QMediaPlayer
-            from PySide6.QtMultimediaWidgets import QVideoSink
+            from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
         except ImportError:
             self._reject_all_jobs()
             return

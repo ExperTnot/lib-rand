@@ -2,9 +2,22 @@ import os
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QPushButton, QSlider, QSpinBox,
-    QStackedWidget, QTabWidget, QVBoxLayout, QWidget,
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QStackedWidget,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
 )
 
 from ..constants import RESCAN_INTERVALS, THUMB_WIDTH_CHOICES
@@ -133,7 +146,7 @@ class SettingsDialog(QDialog):
             self.interval_combo.addItem(label, seconds)
         current = int(self.settings.get("rescan_interval_sec") or 0)
         idx = self.interval_combo.findData(current)
-        self.interval_combo.setCurrentIndex(idx if idx >= 0 else 0)
+        self.interval_combo.setCurrentIndex(max(idx, 0))
         interval_row.addWidget(self.interval_combo, 1)
         lay.addLayout(interval_row)
         return page
