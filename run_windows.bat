@@ -13,7 +13,7 @@ if not exist ".venv\Scripts\python.exe" (
     echo Creating virtual environment...
     %PY% -m venv .venv || goto :err
     ".venv\Scripts\python.exe" -m pip install --upgrade pip >nul
-    ".venv\Scripts\python.exe" -m pip install -r requirements.txt || goto :err
+    ".venv\Scripts\python.exe" -m pip install . || goto :err
 )
 
 start "" ".venv\Scripts\pythonw.exe" -m librand
