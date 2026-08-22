@@ -36,6 +36,7 @@ DEFAULTS = {
     "filter_video": True,
     "grid_rows": 2,
     "grid_cols": 3,
+    "layout_memory": "sticky",
     "karma_mode": "pool",
     "half_life_hours": 6.0,
     "pool_window_value": 20,

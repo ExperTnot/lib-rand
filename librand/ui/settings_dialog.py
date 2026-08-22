@@ -262,6 +262,23 @@ class SettingsDialog(QDialog):
         theme_row.addWidget(self.theme_combo, 1)
         lay.addLayout(theme_row)
 
+        lay.addWidget(QLabel("Grid layout memory:"))
+        self.layout_memory_combo = QComboBox()
+        self.layout_memory_combo.addItem(
+            "Sticky — layout changes also apply to the page you are viewing", "sticky"
+        )
+        self.layout_memory_combo.addItem(
+            "Per-page — pages keep the layout they were created with", "creation"
+        )
+        self.layout_memory_combo.setCurrentIndex(
+            0 if (self.settings.get("layout_memory") or "sticky") != "creation" else 1
+        )
+        self.layout_memory_combo.setToolTip(
+            "Sticky: switching layouts re-saves them on the current batch, even after restart.\n"
+            "Per-page: each batch keeps its original layout; layout changes only affect new rolls."
+        )
+        lay.addWidget(self.layout_memory_combo)
+
         width_row = QHBoxLayout()
         width_row.addWidget(QLabel("Thumbnail quality:"))
         self.width_combo = QComboBox()
@@ -391,6 +408,7 @@ class SettingsDialog(QDialog):
         self.settings.set("pool_window_unit", str(self.pool_unit_combo.currentData()))
         self.settings.set("half_life_hours", HALF_LIFE_CHOICES[self.hl_slider.value()])
         self.settings.set("theme", self.theme_combo.currentData())
+        self.settings.set("layout_memory", str(self.layout_memory_combo.currentData()))
         self.settings.set("thumb_width", int(self.width_combo.currentData()))
         self.settings.set("native_video_thumbs", self.native_check.isChecked())
         self.settings.set("ffmpeg_path", self.ffmpeg_edit.text().strip())

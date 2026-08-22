@@ -348,7 +348,9 @@ class MainWindow(QMainWindow):
         if view:
             self.grid.set_empty_message("")
 
-        self.batch_label.setText(f"Batch {self.batch_idx + 1}/{n}")
+        self.batch_label.setText(
+            f"Batch {self.batch_idx + 1}/{n}   ·   {len(view)} of {len(items)} shown"
+        )
         multi_chunk = chunks > 1
         if multi_chunk:
             self.view_label.setText(
@@ -387,6 +389,11 @@ class MainWindow(QMainWindow):
         if not data:
             return
         rows, cols = int(data[0]), int(data[1])
+        mode = self.settings.get("layout_memory") or "sticky"
+        if mode == "creation":
+            self.settings.set("grid_rows", rows)
+            self.settings.set("grid_cols", cols)
+            return
         old_cap = self.grid.capacity()
         anchor_item = self.chunk_idx * old_cap
         self.settings.set("grid_rows", rows)

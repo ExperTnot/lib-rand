@@ -28,8 +28,12 @@ that deprioritizes anything you have seen recently. Cross-platform
 - **Result pages with history** — every roll appends a page and jumps to it.
   Cycle back/forward through previous pages (Alt+←/→). Each page remembers
   the grid layout it was rolled with and the exact media set — navigating to
-  it switches you back to that layout. Changing the layout while viewing a
-  page re-saves it on that page. History survives restarts.
+  it switches you back to that layout. The bottom bar shows how many files of
+  a batch are currently on screen ("4 of 16 shown") plus a view pager when a
+  batch exceeds one screen. Two layout-memory modes are available in Settings
+  ▸ Interface: *Sticky* (layout changes re-save onto the page you are viewing,
+  persisting across restarts) or *Per-page* (pages keep their creation layout;
+  the combo only affects new rolls). History survives restarts.
 - **Thumbnails that work** — prefers `ffmpeg`/`ffprobe` if available (fast,
   seeks ~12% into the video); falls back to Qt's native decoder; audio shows
   embedded cover art (via mutagen) or a generated placeholder. Everything is
