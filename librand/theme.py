@@ -258,3 +258,31 @@ def status_icon(ok):
     p.drawText(pm.rect(), 0x0084, "\u2713" if ok else "!")
     p.end()
     return QIcon(pm)
+
+
+_INFO_ICON = None
+
+
+def info_icon():
+    global _INFO_ICON
+    if _INFO_ICON is not None:
+        return _INFO_ICON
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPixmap, QPen
+
+    pm = QPixmap(16, 16)
+    pm.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor("#5b9dff"))
+    p.setPen(QPen(QColor("#3f76dd"), 1))
+    p.drawEllipse(1, 1, 14, 14)
+    p.setPen(QColor("white"))
+    f = QFont()
+    f.setPixelSize(10)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, "i")
+    p.end()
+    _INFO_ICON = QIcon(pm)
+    return _INFO_ICON

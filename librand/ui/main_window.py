@@ -18,7 +18,9 @@ from ..players import Player, detect_players, launch, merge_custom_players, reve
 from ..scanner import ScanWorker
 from ..settings import Settings, data_dir
 from ..thumbs import ThumbManager, resolve_tool
+from ..theme import info_icon as make_info_icon
 from ..theme import status_icon as make_status_icon
+from .batch_info_dialog import BatchInfoDialog
 from .grid_view import GridView
 from .settings_dialog import SettingsDialog
 
@@ -39,6 +41,7 @@ class MainWindow(QMainWindow):
         self._players_cache = None
         self.batch_idx = -1
         self.chunk_idx = 0
+        self._current_info = None
 
         self._build_menus()
         top_bar = self._build_top_bar()
@@ -192,6 +195,16 @@ class MainWindow(QMainWindow):
         self.batch_label.setStyleSheet("color: #9a9daa;")
         lay.addWidget(self.batch_label, 0, Qt.AlignmentFlag.AlignCenter)
 
+        self.info_btn = QPushButton()
+        self.info_btn.setFlat(True)
+        self.info_btn.setIcon(make_info_icon())
+        self.info_btn.setFixedSize(22, 22)
+        self.info_btn.setToolTip("Show how this batch was generated")
+        self.info_btn.setStyleSheet("border: none; padding: 0;")
+        self.info_btn.clicked.connect(self._show_batch_info)
+        self.info_btn.setVisible(False)
+        lay.addWidget(self.info_btn)
+
         self.next_btn = QPushButton("Next \u25b6")
         self.next_btn.clicked.connect(self.next_batch)
         lay.addWidget(self.next_btn)
@@ -295,7 +308,28 @@ class MainWindow(QMainWindow):
         if not picks:
             return
         self.library.record_picks([p.id for p in picks], now)
-        self.batch_idx = self.history.append([p.path for p in picks], rows, cols)
+        if sampler.mode == "pool":
+            unit = str(self.settings.get("pool_window_unit") or "percent")
+            raw_value = int(self.settings.get("pool_window_value") or 20)
+            unit_txt = "% of library" if unit == "percent" else "picks"
+            randomness_desc = (
+                f"Pool window — last {raw_value} {unit_txt} "
+                f"(\u2248{sampler.pool_window} items)"
+            )
+        else:
+            hl = float(self.settings.get("half_life_hours") or 6.0)
+            randomness_desc = f"Time cooldown — half-life {hl:g} h"
+        info = {
+            "query": self.search.text(),
+            "ignore_case": self.case_check.isChecked(),
+            "audio": self.audio_check.isChecked(),
+            "video": self.video_check.isChecked(),
+            "randomness": randomness_desc,
+            "layout": f"{rows}\u00d7{cols}",
+            "rolled": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
+            "pool_size": len(pool),
+        }
+        self.batch_idx = self.history.append([p.path for p in picks], rows, cols, info)
         self.chunk_idx = 0
         self.render_current()
         mode_txt = "pool window" if sampler.mode == "pool" else "time decay"
@@ -328,12 +362,21 @@ class MainWindow(QMainWindow):
             self.grid.show_items([])
             self.grid.set_empty_message(self._empty_message())
             self.batch_label.setText("")
+            self.info_btn.setVisible(False)
+            self._current_info = None
             self._set_nav_enabled(False, False, False)
             return
 
         self.batch_idx = min(max(0, self.batch_idx), n - 1)
         batch = batches[self.batch_idx]
         self._apply_batch_layout(batch)
+        self._current_info = batch.get("info")
+        rolled = (self._current_info or {}).get("rolled")
+        tip = "How this batch was generated — click for details"
+        if rolled:
+            tip += f"\nRolled {rolled}"
+        self.info_btn.setToolTip(tip)
+        self.info_btn.setVisible(True)
 
         paths = batch["paths"]
         existing = self.library.existing_paths(paths)
@@ -348,9 +391,7 @@ class MainWindow(QMainWindow):
         if view:
             self.grid.set_empty_message("")
 
-        self.batch_label.setText(
-            f"Batch {self.batch_idx + 1}/{n}   ·   {len(view)} of {len(items)} shown"
-        )
+        self.batch_label.setText(f"Batch {self.batch_idx + 1}/{n}")
         multi_chunk = chunks > 1
         if multi_chunk:
             self.view_label.setText(
@@ -360,6 +401,21 @@ class MainWindow(QMainWindow):
         has_prev = self.batch_idx > 0
         has_next = self.batch_idx < n - 1
         self._set_nav_enabled(has_prev, has_next, multi_chunk)
+
+    def _show_batch_info(self):
+        info = getattr(self, "_current_info", None)
+        dlg = BatchInfoDialog(info, self)
+        dlg.apply_requested.connect(self._apply_batch_info)
+        dlg.exec()
+
+    def _apply_batch_info(self, values):
+        self.search.setText(str(values.get("query") or ""))
+        self.case_check.setChecked(bool(values.get("ignore_case", True)))
+        self.audio_check.setChecked(bool(values.get("audio", True)))
+        self.video_check.setChecked(bool(values.get("video", True)))
+        self.statusBar().showMessage(
+            "Applied the search term and filters from that batch to the toolbar.", 4000
+        )
 
     def _set_nav_enabled(self, prev_on, next_on, chunk_on):
         self.prev_btn.setEnabled(prev_on)

@@ -40,30 +40,71 @@ class ThumbLabel(QLabel):
         self.setPixmap(QPixmap.fromImage(scaled))
 
 
+def _split_word(word, fm, width):
+    pieces = []
+    cur = ""
+    for ch in word:
+        if cur and fm.horizontalAdvance(cur + ch) > width:
+            pieces.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    if cur:
+        pieces.append(cur)
+    return pieces
+
+
+def _fit_prefix(text, fm, width):
+    lo, hi = 0, len(text)
+    best = ""
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        candidate = text[:mid].rstrip()
+        if fm.horizontalAdvance(candidate) <= width:
+            best = candidate
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    return best
+
+
 def _wrap_elided(text, fm, width, max_lines):
-    words = text.split()
-    if not words:
+    if width < 24 or not text:
         return text
-    lines = []
-    idx = 0
-    while idx < len(words):
-        if len(lines) == max_lines:
-            break
-        word = words[idx]
-        idx += 1
+    space_w = fm.horizontalAdvance(" ")
+    min_char_w = max(1, fm.horizontalAdvance("n"))
+    tokens = []
+    for word in text.split():
         if fm.horizontalAdvance(word) > width:
-            line = fm.elidedText(word, Qt.TextElideMode.ElideRight, width)
-            lines.append(line)
-            continue
-        line = word
-        while idx < len(words) and fm.horizontalAdvance(line + " " + words[idx]) <= width:
-            line += " " + words[idx]
-            idx += 1
+            tokens.extend(_split_word(word, fm, width))
+        else:
+            tokens.append(word)
+
+    lines = []
+    i = 0
+    n = len(tokens)
+    while i < n and len(lines) < max_lines:
+        line = tokens[i]
+        i += 1
+        while i < n:
+            candidate = line + " " + tokens[i]
+            if fm.horizontalAdvance(candidate) <= width:
+                line = candidate
+                i += 1
+                continue
+            remaining = width - fm.horizontalAdvance(line) - space_w
+            piece = _fit_prefix(tokens[i], fm, remaining) if remaining >= min_char_w else ""
+            if piece and len(piece) < len(tokens[i]):
+                line = line + " " + piece
+                tokens[i] = tokens[i][len(piece):]
+                i += 1
+            break
         lines.append(line)
-    if idx < len(words) and lines:
-        tail = " ".join(words[idx:])
-        lines[-1] = fm.elidedText(lines[-1] + " " + tail,
-                                  Qt.TextElideMode.ElideRight, width)
+    if i < n and lines:
+        rest = " ".join(tokens[i:])
+        lines[-1] = fm.elidedText(
+            lines[-1] + " " + rest, Qt.TextElideMode.ElideRight, width
+        )
     return "\n".join(lines)
 
 

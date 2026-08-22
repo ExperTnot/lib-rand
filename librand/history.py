@@ -18,15 +18,19 @@ def _normalize(entry):
             cols = int(entry.get("cols") or 0)
         except (TypeError, ValueError):
             cols = 0
+        info = entry.get("info")
+        if not isinstance(info, dict):
+            info = None
     elif isinstance(entry, list):
         paths = [str(p) for p in entry]
         rows = 0
         cols = 0
+        info = None
     else:
         return None
     if not paths:
         return None
-    return {"paths": paths, "rows": rows, "cols": cols}
+    return {"paths": paths, "rows": rows, "cols": cols, "info": info}
 
 
 class HistoryModel(QObject):
@@ -53,8 +57,13 @@ class HistoryModel(QObject):
             return self._batches[index]
         return None
 
-    def append(self, paths, rows=0, cols=0):
-        batch = {"paths": [str(p) for p in paths], "rows": int(rows), "cols": int(cols)}
+    def append(self, paths, rows=0, cols=0, info=None):
+        batch = {
+            "paths": [str(p) for p in paths],
+            "rows": int(rows),
+            "cols": int(cols),
+            "info": dict(info) if isinstance(info, dict) else None,
+        }
         self._batches.append(batch)
         if len(self._batches) > MAX_HISTORY_BATCHES:
             self._batches = self._batches[-MAX_HISTORY_BATCHES:]
