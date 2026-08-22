@@ -11,13 +11,14 @@ from PySide6.QtWidgets import (
 )
 
 from ..constants import GRID_PRESETS
-from ..database import Library, text_matches
+from ..database import Library, parse_query, text_matches
 from ..history import HistoryModel
 from ..karma import KarmicSampler
 from ..players import Player, detect_players, launch, merge_custom_players, reveal_in_file_manager
 from ..scanner import ScanWorker
 from ..settings import Settings, data_dir
-from ..thumbs import ThumbManager
+from ..thumbs import ThumbManager, resolve_tool
+from ..theme import status_icon as make_status_icon
 from .grid_view import GridView
 from .settings_dialog import SettingsDialog
 
@@ -33,7 +34,6 @@ class MainWindow(QMainWindow):
         self.library = Library(os.path.join(data_dir(), "library.db"))
         self.history = HistoryModel(os.path.join(data_dir(), "history.json"))
         self.thumbs = ThumbManager(self.settings, self)
-        self.sampler = KarmicSampler(float(self.settings.get("half_life_hours") or 6.0))
 
         self.scan_worker = None
         self._players_cache = None
@@ -63,8 +63,11 @@ class MainWindow(QMainWindow):
         self.scan_progress.setFixedWidth(140)
         self.scan_progress.setVisible(False)
         self.scan_label = QLabel("")
+        self.codec_label = QLabel()
+        self.statusBar().addPermanentWidget(self.codec_label)
         self.statusBar().addPermanentWidget(self.scan_progress)
         self.statusBar().addPermanentWidget(self.scan_label)
+        self._refresh_codec_indicator()
 
         self._debounce = QTimer(self)
         self._debounce.setSingleShot(True)
@@ -123,7 +126,12 @@ class MainWindow(QMainWindow):
         lay.setSpacing(8)
 
         self.search = QLineEdit()
-        self.search.setPlaceholderText("Filter media…  (Ctrl+F)")
+        self.search.setPlaceholderText("Filter media…   space = AND,  | = OR   (Ctrl+F)")
+        self.search.setToolTip(
+            "All terms in a group must match (AND).\n"
+            "Separate groups with | to match ANY group (OR).\n"
+            "Example:  summer 2023 | winter"
+        )
         self.search.setClearButtonEnabled(True)
         self.search.textChanged.connect(lambda _: self._debounce.start())
         lay.addWidget(self.search, 3)
@@ -188,6 +196,7 @@ class MainWindow(QMainWindow):
         self.chunk_prev.setFixedWidth(28)
         self.chunk_prev.setToolTip("Previous view within this batch")
         self.chunk_prev.clicked.connect(lambda: self._shift_chunk(-1))
+        self.chunk_prev.setVisible(False)
         lay.addWidget(self.chunk_prev)
 
         self.page_label = QLabel("")
@@ -198,6 +207,7 @@ class MainWindow(QMainWindow):
         self.chunk_next.setFixedWidth(28)
         self.chunk_next.setToolTip("Next view within this batch")
         self.chunk_next.clicked.connect(lambda: self._shift_chunk(1))
+        self.chunk_next.setVisible(False)
         lay.addWidget(self.chunk_next)
 
         lay.addStretch(2)
@@ -226,7 +236,7 @@ class MainWindow(QMainWindow):
         return kinds
 
     def _search_terms(self):
-        return [t for t in self.search.text().split() if t]
+        return parse_query(self.search.text())
 
     def _filtered_pool(self):
         items = self.library.pool(self._active_kinds())
@@ -237,6 +247,25 @@ class MainWindow(QMainWindow):
         return items
 
     # ---------------------------------------------------------- randomize
+
+    def _make_sampler(self):
+        mode = self.settings.get("karma_mode") or "pool"
+        sampler = KarmicSampler(
+            mode=mode,
+            half_life_hours=max(0.05, float(self.settings.get("half_life_hours") or 6.0)),
+            pool_window=self._pool_window_size(),
+        )
+        if sampler.mode == "pool":
+            sampler.set_recent_ranks(self.library.recent_pick_ranks(sampler.pool_window))
+        return sampler
+
+    def _pool_window_size(self):
+        value = int(self.settings.get("pool_window_value") or 20)
+        unit = self.settings.get("pool_window_unit") or "percent"
+        if unit == "percent":
+            total = max(1, self.library.total_count())
+            value = int(round(total * min(100, max(1, value)) / 100))
+        return max(1, value)
 
     def randomize(self):
         if not self._active_kinds():
@@ -250,18 +279,40 @@ class MainWindow(QMainWindow):
                 5000,
             )
             return
-        self.sampler.half_life_hours = max(0.05, float(self.settings.get("half_life_hours") or 6.0))
+        rows = int(self.settings.get("grid_rows") or 2)
+        cols = int(self.settings.get("grid_cols") or 3)
+        capacity = rows * cols
+        sampler = self._make_sampler()
         now = time.time()
-        picks = self.sampler.sample(pool, self.grid.capacity(), now)
+        picks = sampler.sample(pool, capacity, now)
         if not picks:
             return
         self.library.record_picks([p.id for p in picks], now)
-        self.batch_idx = self.history.append([p.path for p in picks])
+        self.batch_idx = self.history.append([p.path for p in picks], rows, cols)
         self.chunk_idx = 0
         self.render_current()
-        self.statusBar().showMessage(f"Rolled {len(picks)} item(s).", 3000)
+        mode_txt = "pool window" if sampler.mode == "pool" else "time decay"
+        self.statusBar().showMessage(f"Rolled {len(picks)} item(s) ({mode_txt}).", 3000)
 
     # --------------------------------------------------------- navigation
+
+    def _apply_batch_layout(self, batch):
+        rows = int(batch.get("rows") or 0)
+        cols = int(batch.get("cols") or 0)
+        if rows <= 0 or cols <= 0 or (rows, cols) not in GRID_PRESETS:
+            return
+        if (rows, cols) == self.grid.layout_size():
+            return
+        self.settings.set("grid_rows", rows)
+        self.settings.set("grid_cols", cols)
+        self.grid.set_layout(rows, cols)
+        try:
+            idx = GRID_PRESETS.index((rows, cols))
+        except ValueError:
+            idx = 3
+        self.grid_combo.blockSignals(True)
+        self.grid_combo.setCurrentIndex(idx)
+        self.grid_combo.blockSignals(False)
 
     def render_current(self):
         batches = self.history.batches()
@@ -275,8 +326,11 @@ class MainWindow(QMainWindow):
 
         self.batch_idx = min(max(0, self.batch_idx), n - 1)
         batch = batches[self.batch_idx]
-        existing = self.library.existing_paths(batch)
-        items = self.library.items_for_paths([p for p in batch if p in existing])
+        self._apply_batch_layout(batch)
+
+        paths = batch["paths"]
+        existing = self.library.existing_paths(paths)
+        items = self.library.items_for_paths([p for p in paths if p in existing])
 
         cap = self.grid.capacity()
         chunks = max(1, math.ceil(len(items) / cap)) if cap else 1
@@ -300,6 +354,8 @@ class MainWindow(QMainWindow):
     def _set_nav_enabled(self, prev_on, next_on, chunk_on, page_label_on):
         self.prev_btn.setEnabled(prev_on)
         self.next_btn.setEnabled(next_on)
+        self.chunk_prev.setVisible(chunk_on)
+        self.chunk_next.setVisible(chunk_on)
         self.chunk_prev.setEnabled(chunk_on)
         self.chunk_next.setEnabled(chunk_on)
         self.page_label.setVisible(page_label_on)
@@ -330,6 +386,8 @@ class MainWindow(QMainWindow):
         self.settings.set("grid_rows", rows)
         self.settings.set("grid_cols", cols)
         self.grid.set_layout(rows, cols)
+        if 0 <= self.batch_idx < self.history.count():
+            self.history.set_batch_layout(self.batch_idx, rows, cols)
         new_cap = rows * cols
         self.chunk_idx = anchor_item // new_cap if new_cap else 0
         self.render_current()
@@ -462,6 +520,18 @@ class MainWindow(QMainWindow):
         self.update_pool_label()
         self.render_current()
 
+    def _refresh_codec_indicator(self):
+        ffmpeg = resolve_tool(self.settings.get("ffmpeg_path") or "", "ffmpeg")
+        if ffmpeg:
+            self.codec_label.setPixmap(make_status_icon(True).pixmap(14, 14))
+            self.codec_label.setToolTip(f"ffmpeg found — fast video thumbnails\n{ffmpeg}")
+        else:
+            self.codec_label.setPixmap(make_status_icon(False).pixmap(14, 14))
+            self.codec_label.setToolTip(
+                "ffmpeg not found — using the slower built-in decoder for video thumbnails.\n"
+                "Install ffmpeg or set its path under Settings ▸ Interface."
+            )
+
     def _setup_rescan_timer(self):
         seconds = int(self.settings.get("rescan_interval_sec") or 0)
         if seconds > 0:
@@ -490,6 +560,8 @@ class MainWindow(QMainWindow):
             self._setup_rescan_timer()
         elif key == "custom_players":
             self._players_cache = None
+        elif key in ("ffmpeg_path", "ffprobe_path"):
+            self._refresh_codec_indicator()
 
     # ------------------------------------------------------------ helpers
 

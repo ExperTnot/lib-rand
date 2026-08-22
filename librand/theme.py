@@ -1,3 +1,5 @@
+import os
+
 DARK_QSS = """
 QWidget { background-color: #17181c; color: #e6e7ea; font-size: 13px; }
 QMainWindow, QDialog { background-color: #17181c; }
@@ -21,7 +23,11 @@ QCheckBox::indicator {
     width: 16px; height: 16px; border-radius: 4px;
     border: 1px solid #444752; background: #20222a;
 }
-QCheckBox::indicator:checked { background: #4f8cff; border-color: #4f8cff; }
+QCheckBox::indicator:hover { border-color: #5a5e6c; }
+QCheckBox::indicator:checked {
+    background: #4f8cff; border-color: #4f8cff;
+    image: url(__CHECK_IMG__);
+}
 QPushButton {
     background-color: #262933; color: #e6e7ea; border: 1px solid #33363f;
     border-radius: 6px; padding: 6px 14px;
@@ -39,11 +45,8 @@ QComboBox {
     background-color: #20222a; border: 1px solid #33363f; border-radius: 6px; padding: 5px 10px;
 }
 QComboBox:hover { border-color: #3f4450; }
-QComboBox::drop-down { border: none; width: 18px; }
-QComboBox::down-arrow {
-    image: none; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid #9a9daa; margin-right: 6px;
-}
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox::down-arrow { image: url(__ARROW_IMG__); width: 12px; height: 12px; }
 QComboBox QAbstractItemView {
     background-color: #20222a; border: 1px solid #33363f;
     selection-background-color: #31405c; outline: none;
@@ -106,7 +109,11 @@ QCheckBox { spacing: 6px; background: transparent; }
 QCheckBox::indicator {
     width: 16px; height: 16px; border-radius: 4px; border: 1px solid #b6bcc9; background: #ffffff;
 }
-QCheckBox::indicator:checked { background: #3574f0; border-color: #3574f0; }
+QCheckBox::indicator:hover { border-color: #8b93a5; }
+QCheckBox::indicator:checked {
+    background: #3574f0; border-color: #3574f0;
+    image: url(__CHECK_IMG__);
+}
 QPushButton {
     background-color: #ffffff; border: 1px solid #ccd0da; border-radius: 6px; padding: 6px 14px;
 }
@@ -118,11 +125,8 @@ QPushButton#DangerButton { color: #cc3f3f; }
 QComboBox {
     background-color: #ffffff; border: 1px solid #ccd0da; border-radius: 6px; padding: 5px 10px;
 }
-QComboBox::drop-down { border: none; width: 18px; }
-QComboBox::down-arrow {
-    image: none; border-left: 4px solid transparent; border-right: 4px solid transparent;
-    border-top: 5px solid #6a7080; margin-right: 6px;
-}
+QComboBox::drop-down { border: none; width: 20px; }
+QComboBox::down-arrow { image: url(__ARROW_IMG__); width: 12px; height: 12px; }
 QComboBox QAbstractItemView {
     background-color: #ffffff; border: 1px solid #ccd0da; selection-background-color: #dbe7ff;
     selection-color: #23262e; outline: none;
@@ -154,8 +158,65 @@ QScrollArea { border: none; background: transparent; }
 """
 
 
+def _asset_dir():
+    from .settings import cache_dir
+    d = os.path.join(cache_dir(), "ui")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _generate_assets():
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QColor, QPainter, QPainterPath, QPixmap, QPen
+
+    d = _asset_dir()
+    check_path = os.path.join(d, "check.png")
+    if not os.path.isfile(check_path):
+        pm = QPixmap(16, 16)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor("#ffffff"), 2.2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        path = QPainterPath()
+        path.moveTo(3.5, 8.5)
+        path.lineTo(6.8, 11.8)
+        path.lineTo(12.5, 4.5)
+        p.drawPath(path)
+        p.end()
+        pm.save(check_path, "PNG")
+
+    arrow_path = os.path.join(d, "combo_arrow.png")
+    if not os.path.isfile(arrow_path):
+        pm = QPixmap(12, 12)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(QColor("#8a8e9a"), 1.8)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        p.setPen(pen)
+        path = QPainterPath()
+        path.moveTo(2.5, 4.5)
+        path.lineTo(6.0, 8.2)
+        path.lineTo(9.5, 4.5)
+        p.drawPath(path)
+        p.end()
+        pm.save(arrow_path, "PNG")
+
+    return (
+        check_path.replace("\\", "/"),
+        arrow_path.replace("\\", "/"),
+    )
+
+
 def apply_theme(app, theme):
-    app.setStyleSheet(DARK_QSS if theme != "light" else LIGHT_QSS)
+    check_img, arrow_img = _generate_assets()
+    qss = DARK_QSS if theme != "light" else LIGHT_QSS
+    qss = qss.replace("__CHECK_IMG__", check_img).replace("__ARROW_IMG__", arrow_img)
+    app.setStyleSheet(qss)
 
 
 def make_app_icon():
@@ -173,5 +234,27 @@ def make_app_icon():
     font.setBold(True)
     p.setFont(font)
     p.drawText(pm.rect().adjusted(0, -2, 0, 0), 0x0084, "?")
+    p.end()
+    return QIcon(pm)
+
+
+def status_icon(ok):
+    from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+
+    pm = QPixmap(14, 14)
+    pm.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    color = QColor("#4caf50") if ok else QColor("#ffb74d")
+    p.setBrush(color)
+    p.setPen(QColor(0, 0, 0, 25))
+    p.drawEllipse(1, 1, 12, 12)
+    p.setPen(QColor("white"))
+    from PySide6.QtGui import QFont
+    f = QFont()
+    f.setPixelSize(10)
+    f.setBold(True)
+    p.setFont(f)
+    p.drawText(pm.rect(), 0x0084, "\u2713" if ok else "!")
     p.end()
     return QIcon(pm)

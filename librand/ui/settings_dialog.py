@@ -3,8 +3,8 @@ import os
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QHBoxLayout,
-    QLabel, QLineEdit, QListWidget, QPushButton, QSlider, QTabWidget,
-    QVBoxLayout, QWidget,
+    QLabel, QLineEdit, QListWidget, QPushButton, QSlider, QSpinBox,
+    QTabWidget, QVBoxLayout, QWidget,
 )
 
 from ..constants import RESCAN_INTERVAL_CHOICES, THUMB_WIDTH_CHOICES
@@ -180,11 +180,53 @@ class SettingsDialog(QDialog):
         page = QWidget()
         lay = QVBoxLayout(page)
         info = QLabel(
-            "Karmic dice: recently chosen media gets a lower weight so repeats cool down.\n"
-            "An item regains roughly half of its normal chance after this time:"
+            "Karmic dice: media you have seen recently is less likely to be rolled again."
         )
         info.setWordWrap(True)
         lay.addWidget(info)
+
+        mode_row = QHBoxLayout()
+        mode_row.addWidget(QLabel("Strategy:"))
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem("Pool window (recommended)", "pool")
+        self.mode_combo.addItem("Time-based cooldown", "time")
+        current_mode = str(self.settings.get("karma_mode") or "pool")
+        self.mode_combo.setCurrentIndex(0 if current_mode != "time" else 1)
+        mode_row.addWidget(self.mode_combo, 1)
+        lay.addLayout(mode_row)
+
+        from PySide6.QtWidgets import QStackedWidget
+        self.mode_stack = QStackedWidget()
+
+        pool_page = QWidget()
+        pool_lay = QVBoxLayout(pool_page)
+        pool_lay.setContentsMargins(0, 4, 0, 0)
+        pool_lay.addWidget(QLabel(
+            "The most recently picked items get almost 0% chance; the chance ramps\n"
+            "back up to 100% at the edge of this window. Items outside it are fully\n"
+            "back in the generic pool."
+        ))
+        win_row = QHBoxLayout()
+        win_row.addWidget(QLabel("Remember last"))
+        self.pool_spin = QSpinBox()
+        self.pool_spin.setRange(1, 100000)
+        self.pool_spin.setValue(int(self.settings.get("pool_window_value") or 20))
+        win_row.addWidget(self.pool_spin)
+        self.pool_unit_combo = QComboBox()
+        self.pool_unit_combo.addItem("% of library", "percent")
+        self.pool_unit_combo.addItem("picks", "count")
+        unit = str(self.settings.get("pool_window_unit") or "percent")
+        self.pool_unit_combo.setCurrentIndex(0 if unit != "count" else 1)
+        win_row.addWidget(self.pool_unit_combo, 1)
+        pool_lay.addLayout(win_row)
+        self.mode_stack.addWidget(pool_page)
+
+        time_page = QWidget()
+        time_lay = QVBoxLayout(time_page)
+        time_lay.setContentsMargins(0, 4, 0, 0)
+        time_lay.addWidget(QLabel(
+            "An item regains roughly half of its normal chance after this time:"
+        ))
         self.hl_slider = QSlider()
         self.hl_slider.setRange(0, len(HALF_LIFE_CHOICES) - 1)
         self.hl_slider.setOrientation(Qt.Orientation.Horizontal)
@@ -197,8 +239,13 @@ class SettingsDialog(QDialog):
         self.hl_label = QLabel()
         self._update_hl_label()
         self.hl_slider.valueChanged.connect(self._update_hl_label)
-        lay.addWidget(self.hl_slider)
-        lay.addWidget(self.hl_label)
+        time_lay.addWidget(self.hl_slider)
+        time_lay.addWidget(self.hl_label)
+        self.mode_stack.addWidget(time_page)
+
+        self.mode_stack.setCurrentIndex(self.mode_combo.currentIndex())
+        self.mode_combo.currentIndexChanged.connect(self.mode_stack.setCurrentIndex)
+        lay.addWidget(self.mode_stack)
         lay.addStretch(1)
         return page
 
@@ -339,6 +386,9 @@ class SettingsDialog(QDialog):
         self.settings.set("paths", new_paths)
         self.settings.set("rescan_on_start", self.startup_check.isChecked())
         self.settings.set("rescan_interval_sec", RESCAN_INTERVAL_CHOICES[self.interval_combo.currentIndex()])
+        self.settings.set("karma_mode", self.mode_combo.currentData())
+        self.settings.set("pool_window_value", int(self.pool_spin.value()))
+        self.settings.set("pool_window_unit", str(self.pool_unit_combo.currentData()))
         self.settings.set("half_life_hours", HALF_LIFE_CHOICES[self.hl_slider.value()])
         self.settings.set("theme", self.theme_combo.currentData())
         self.settings.set("thumb_width", int(self.width_combo.currentData()))

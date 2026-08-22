@@ -3,19 +3,37 @@ import random
 
 
 class KarmicSampler:
-    def __init__(self, half_life_hours=6.0, popularity_penalty=0.02, rng=None):
+    def __init__(self, mode="pool", half_life_hours=6.0, pool_window=50,
+                 popularity_penalty=0.02, rng=None):
+        self.mode = "time" if mode == "time" else "pool"
         self.half_life_hours = max(0.05, float(half_life_hours))
+        self.pool_window = max(1, int(pool_window))
         self.popularity_penalty = float(popularity_penalty)
+        self.recent_ranks = {}
         self.rng = rng or random.Random()
 
+    def set_recent_ranks(self, ranks):
+        self.recent_ranks = dict(ranks)
+
+    def _base_weight(self, item, now):
+        if self.mode == "time":
+            age_hours = max(0.0, (now - (item.last_picked or 0.0)) / 3600.0)
+            x = (age_hours / self.half_life_hours) - 1.0
+            freshness = 1.0 / (1.0 + math.exp(-4.0 * x))
+            return 0.002 + 0.998 * freshness
+        window = max(2, min(self.pool_window, 100000))
+        rank = self.recent_ranks.get(item.id)
+        if rank is None or rank >= window:
+            return 1.0
+        t = rank / float(window - 1)
+        t = t * t * (3.0 - 2.0 * t)
+        return 0.001 + 0.999 * t
+
     def _weight(self, item, now):
-        age_hours = max(0.0, (now - (item.last_picked or 0.0)) / 3600.0)
-        x = (age_hours / self.half_life_hours) - 1.0
-        freshness = 1.0 / (1.0 + math.exp(-4.0 * x))
-        weight = 0.002 + 0.998 * freshness
+        weight = self._base_weight(item, now)
         if self.popularity_penalty > 0 and item.pick_count:
             weight /= 1.0 + self.popularity_penalty * item.pick_count
-        return weight
+        return max(weight, 0.0005)
 
     def sample(self, items, n, now):
         if n <= 0 or not items:

@@ -12,22 +12,30 @@ that deprioritizes anything you have seen recently. Cross-platform
   Scans are incremental (only new/changed files are re-processed), run in a
   background thread, and stale entries are removed automatically.
   Optional: rescan on startup and periodic auto-rescan.
-- **Filtering** — live search box, ignore-case toggle, Audio/Video type
+- **Filtering** — live search box with operators (space = AND, `|` = OR,
+  e.g. `summer 2023 | winter`), ignore-case toggle, Audio/Video type
   checkboxes, one-click Reset. The randomizer only rolls from media that
   matches the current filter.
 - **Dynamic thumbnail grid** — layouts of 1, 2, 4, 6, 9, 12, 16, 20, 30, 48
-  items per page. Cards and titles resize fluidly with the window.
-- **Karmic dice** — recently rolled items get exponentially less weight and
-  cool down over time (configurable half-life). No item repeats within a
-  single batch.
+  items per page. Cards and two-line titles resize fluidly with the window.
+- **Karmic dice** — two strategies, switchable anytime in Settings:
+  - *Pool window* (default): the last N picks (N as count or % of library)
+    are pushed out — the most recent at ~0% chance, ramping linearly back to
+    ~100% at the window edge; anything older is fully back in the pool.
+  - *Time-based cooldown*: weight recovers over time around a configurable
+    half-life.
+  No item repeats within a single batch either way.
 - **Result pages with history** — every roll appends a page and jumps to it.
-  Cycle back/forward through previous pages (Alt+←/→); each batch re-flows to
-  the current grid layout, with sub-views when a batch is larger than the
-  current capacity. History survives restarts.
+  Cycle back/forward through previous pages (Alt+←/→). Each page remembers
+  the grid layout it was rolled with and the exact media set — navigating to
+  it switches you back to that layout. Changing the layout while viewing a
+  page re-saves it on that page. History survives restarts.
 - **Thumbnails that work** — prefers `ffmpeg`/`ffprobe` if available (fast,
   seeks ~12% into the video); falls back to Qt's native decoder; audio shows
   embedded cover art (via mutagen) or a generated placeholder. Everything is
-  cached on disk keyed by file identity, plus an in-memory LRU.
+  cached on disk keyed by file identity, plus an in-memory LRU. The status
+  bar shows a green ✓ when ffmpeg is in use, or an orange ! when falling
+  back.
 - **Open in your player** — double-click opens the system default player;
   right-click offers Copy path / Copy file name / Copy file / Show in folder /
   Remove from library, plus *Open with…* listing auto-detected players:
@@ -118,5 +126,8 @@ thumbnails.
   libraries on network drives.
 - Thumbnails: generated at most 2 concurrent workers; cache key =
   hash(path + size + mtime + width), so changed files refresh automatically.
-- Karmic dice: logistic freshness weight centered on the configured half-life,
+- Karmic dice, pool mode: items are ranked by recency of their last pick;
+  rank r inside a window of W maps to weight ≈ smoothstep(r/W), so the newest
+  pick is near-zero and the window edge returns to full probability.
+- Karmic dice, time mode: logistic freshness centered on the half-life,
   plus a small penalty proportional to how often an item has been picked.

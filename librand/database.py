@@ -135,6 +135,13 @@ class Library:
             )
             conn.commit()
 
+    def recent_pick_ranks(self, limit):
+        cur = self._conn().execute(
+            "SELECT id FROM media WHERE last_picked > 0 ORDER BY last_picked DESC LIMIT ?",
+            (int(limit),),
+        )
+        return {row[0]: i for i, row in enumerate(cur.fetchall())}
+
     def remove_paths(self, paths):
         if not paths:
             return
@@ -144,10 +151,31 @@ class Library:
             conn.commit()
 
 
-def text_matches(item_title, item_path, terms, ignore_case):
-    hay_parts = [item_title, item_path]
-    if ignore_case:
-        hay = " ".join(hay_parts).lower()
-        return all(t.lower() in hay for t in terms)
-    hay = " ".join(hay_parts)
-    return all(t in hay for t in terms)
+def parse_query(text):
+    groups = []
+    for raw_group in (text or "").split("|"):
+        terms = raw_group.split()
+        if terms:
+            groups.append(terms)
+    return groups
+
+
+def _haystack(item_title, item_path, ignore_case):
+    hay = f"{item_title} {item_path}"
+    return hay.lower() if ignore_case else hay
+
+
+def text_matches(item_title, item_path, query_groups, ignore_case):
+    if not query_groups:
+        return True
+    for group in query_groups:
+        hay = None
+        for term in group:
+            needle = term.lower() if ignore_case else term
+            if hay is None:
+                hay = _haystack(item_title, item_path, ignore_case)
+            if needle not in hay:
+                break
+        else:
+            return True
+    return False

@@ -36,34 +36,69 @@ class ThumbLabel(QLabel):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.SmoothTransformation,
         )
-        _apply_pixmap(self, scaled)
+        from PySide6.QtGui import QPixmap
+        self.setPixmap(QPixmap.fromImage(scaled))
 
 
-def _apply_pixmap(label, image):
-    from PySide6.QtGui import QPixmap
-    label.setPixmap(QPixmap.fromImage(image))
+def _wrap_elided(text, fm, width, max_lines):
+    words = text.split()
+    if not words:
+        return text
+    lines = []
+    idx = 0
+    while idx < len(words):
+        if len(lines) == max_lines:
+            break
+        word = words[idx]
+        idx += 1
+        if fm.horizontalAdvance(word) > width:
+            line = fm.elidedText(word, Qt.TextElideMode.ElideRight, width)
+            lines.append(line)
+            continue
+        line = word
+        while idx < len(words) and fm.horizontalAdvance(line + " " + words[idx]) <= width:
+            line += " " + words[idx]
+            idx += 1
+        lines.append(line)
+    if idx < len(words) and lines:
+        tail = " ".join(words[idx:])
+        lines[-1] = fm.elidedText(lines[-1] + " " + tail,
+                                  Qt.TextElideMode.ElideRight, width)
+    return "\n".join(lines)
 
 
 class ElidedLabel(QLabel):
-    def __init__(self, text="", parent=None):
+    def __init__(self, text="", max_lines=1, parent=None):
         super().__init__(parent)
         self._full = text
+        self._max_lines = max(1, int(max_lines))
+        self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self.setText(text)
 
     def set_full_text(self, text):
         self._full = text
-        self._elide()
+        self.setToolTip(text)
+        self._reflow()
 
     def full_text(self):
         return self._full
 
+    def two_line_height(self):
+        fm = QFontMetrics(self.font())
+        return fm.height() * self._max_lines + 2
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._elide()
+        self._reflow()
 
-    def _elide(self):
-        metrics = QFontMetrics(self.font())
-        self.setText(metrics.elidedText(self._full, Qt.TextElideMode.ElideMiddle, max(10, self.width())))
+    def _reflow(self):
+        fm = QFontMetrics(self.font())
+        width = max(10, self.width())
+        if self._max_lines == 1:
+            shown = fm.elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
+        else:
+            shown = _wrap_elided(self._full, fm, width, self._max_lines)
+        self.setText(shown)
 
 
 class MediaCard(QFrame):
@@ -89,9 +124,9 @@ class MediaCard(QFrame):
         self.thumb = ThumbLabel()
         ph_w, ph_h = self.PLACEHOLDER_SIZE
         self.thumb.set_image(placeholder_image(item.kind, item.path, QSize(ph_w, ph_h)))
-        self.title = ElidedLabel(item.title)
+        self.title = ElidedLabel(item.title, max_lines=2)
         self.title.setObjectName("CardTitle")
-        self.title.setToolTip(f"[{item.kind}] {item.path}")
+        self.title.setFixedHeight(self.title.two_line_height())
         layout.addWidget(self.thumb, 50)
         layout.addWidget(self.title, 0)
 
