@@ -28,3 +28,22 @@ packages = ["librand"]
 [tool.ruff]
 target-version = "py310"
 line-length = 100
+
+[tool.ruff.lint]
+select = [
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "F",    # Pyflakes
+    "I",    # isort (clean import sorting)
+    "B",    # flake8-bugbear (catches common bugs & bad practices)
+    "C4",   # flake8-comprehensions (bans lazy comprehension patterns)
+    "UP",   # pyupgrade (forces modern Python 3.10+ syntax)
+    "ARG",  # flake8-unused-arguments (bans unused function arguments)
+    "PTH",  # flake8-use-pathlib (forces modern Pathlib over os.path)
+    "PGH",  # pygrep-hooks (bans un-annotated '# type: ignore')
+    "PL",   # Pylint rules
+    "RUF",  # Ruff-specific anti-slop rules
+]
+ignore = [
+    "PLR0913", # Allow functions with >5 arguments (common in PySide6 GUI layouts)
+]
