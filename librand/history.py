@@ -1,10 +1,13 @@
 import json
+import logging
 import os
 import tempfile
 
 from PySide6.QtCore import QObject, Signal
 
 from .constants import GRID_PRESETS, MAX_HISTORY_BATCHES
+
+logger = logging.getLogger(__name__)
 
 
 class HistoryModel(QObject):
@@ -39,6 +42,7 @@ class HistoryModel(QObject):
             "info": dict(info),
         }
         self._batches.append(entry)
+        logger.info("History append: %d paths, layout %dx%d", len(entry["paths"]), rows, cols)
         if len(self._batches) > MAX_HISTORY_BATCHES:
             self._batches = self._batches[-MAX_HISTORY_BATCHES:]
         self.save()
@@ -49,6 +53,8 @@ class HistoryModel(QObject):
         batch = self.batch(index)
         if batch is None or (batch["rows"], batch["cols"]) == (int(rows), int(cols)):
             return
+        logger.debug("Batch %d layout %sx%s -> %sx%s", index, batch["rows"], batch["cols"],
+                     rows, cols)
         batch["rows"] = int(rows)
         batch["cols"] = int(cols)
         self.save()
@@ -56,6 +62,7 @@ class HistoryModel(QObject):
     def clear(self):
         if not self._batches:
             return
+        logger.info("History cleared (%d batches)", len(self._batches))
         self._batches = []
         self.save()
         self.changed.emit()
@@ -89,10 +96,18 @@ class HistoryModel(QObject):
         try:
             with open(self._path, "r", encoding="utf-8") as fh:
                 data = json.load(fh)
+        except FileNotFoundError:
+            logger.info("No history file at %s", self._path)
+            return
         except (OSError, ValueError):
+            logger.warning("Could not load history from %s", self._path, exc_info=True)
             return
         raw_batches = data.get("batches", []) if isinstance(data, dict) else []
         self._batches = [e for e in map(self._parse_entry, raw_batches) if e]
+        if len(self._batches) != len(raw_batches):
+            logger.warning("Dropped %d invalid history entries",
+                           len(raw_batches) - len(self._batches))
+        logger.debug("Loaded %d history batches", len(self._batches))
 
     def save(self):
         os.makedirs(os.path.dirname(self._path), exist_ok=True)
@@ -101,6 +116,10 @@ class HistoryModel(QObject):
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump({"version": 2, "batches": self._batches}, fh)
             os.replace(tmp, self._path)
+            logger.debug("Saved %d history batches", len(self._batches))
+        except OSError:
+            logger.warning("Could not save history to %s", self._path, exc_info=True)
+            raise
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)

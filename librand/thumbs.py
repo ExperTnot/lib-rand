@@ -1,17 +1,33 @@
 import base64
 import hashlib
+import logging
 import os
 import queue
 import shutil
 import subprocess
 import sys
+import threading
 import time
+import zlib
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, QRunnable, Qt, QThread, QThreadPool, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter
+from PySide6.QtCore import (
+    QObject,
+    QRectF,
+    QRunnable,
+    Qt,
+    QThread,
+    QThreadPool,
+    QTimer,
+    QUrl,
+    Signal,
+)
+from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
 
+from . import icons
 from .settings import cache_dir
+
+logger = logging.getLogger(__name__)
 
 FFMPEG_TIMEOUT_S = 30
 PROBE_TIMEOUT_S = 20
@@ -21,6 +37,8 @@ MEM_CACHE_CAP = 256
 
 GRABBER_POLL_MS = 100
 GRABBER_TIMEOUT_S = 9.0
+
+SHUTDOWN_WAIT_MS = 3000
 
 STOP_SENTINEL = "__quit__"
 
@@ -62,8 +80,10 @@ def probe_duration(ffprobe, src):
             creationflags=_creation_flags(), timeout=PROBE_TIMEOUT_S,
         )
         value = float(out.stdout.decode("ascii", "ignore").strip())
+        logger.debug("ffprobe rc=%s duration=%s for %s", out.returncode, value, src)
         return value if value > 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        logger.debug("ffprobe failed for %s: %r", src, exc)
         return None
 
 
@@ -76,18 +96,21 @@ def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
     vf = f"scale='min(iw,{int(width)})':-2"
     for seek_s in seeks:
         try:
-            subprocess.run(
+            proc = subprocess.run(
                 [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                  "-ss", f"{seek_s:.3f}", "-i", src, "-frames:v", "1",
                  "-vf", vf, "-q:v", "4", dst],
                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
                 creationflags=_creation_flags(), timeout=FFMPEG_TIMEOUT_S,
             )
-            if os.path.isfile(dst) and os.path.getsize(dst) > MIN_JPEG_BYTES:
+            ok = os.path.isfile(dst) and os.path.getsize(dst) > MIN_JPEG_BYTES
+            logger.debug("ffmpeg rc=%s seek=%.3f ok=%s for %s", proc.returncode, seek_s, ok, src)
+            if ok:
                 return True
             if os.path.exists(dst):
                 os.unlink(dst)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, subprocess.SubprocessError) as exc:
+            logger.debug("ffmpeg failed at seek=%.3f for %s: %r", seek_s, src, exc)
             continue
     return False
 
@@ -124,6 +147,7 @@ def extract_cover_art(src):
     try:
         audio = mutagen.File(src)
     except Exception:
+        logger.debug("mutagen could not read %s", src, exc_info=True)
         return None
     if audio is None or getattr(audio, "tags", None) is None:
         return None
@@ -148,15 +172,29 @@ class NativeGrabber(QThread):
     def stop(self):
         self._queue.put((STOP_SENTINEL, "", 0, ""))
 
+    def cancel_pending(self):
+        """Drop queued (not yet started) jobs."""
+        stop = False
+        while True:
+            try:
+                job = self._queue.get_nowait()
+            except queue.Empty:
+                break
+            if job[0] == STOP_SENTINEL:
+                stop = True
+        if stop:
+            self.stop()
+
     def run(self):
         try:
             from PySide6.QtMultimedia import QMediaPlayer, QVideoSink
         except ImportError:
+            logger.warning("QtMultimedia unavailable, native thumbnails disabled")
             self._reject_all_jobs()
             return
 
-        player = QMediaPlayer(self)
-        sink = QVideoSink(self)
+        player = QMediaPlayer()
+        sink = QVideoSink()
         player.setVideoSink(sink)
 
         state = {
@@ -170,6 +208,7 @@ class NativeGrabber(QThread):
             if token is None:
                 return
             image = state["seeked_frame"] or state["first_frame"]
+            logger.debug("native grab done: %s image=%s", state["path"], image is not None)
             player.stop()
             player.setSource(QUrl())
             self.produced.emit(token, (state["path"], state["width"], state["dst"], image))
@@ -224,12 +263,21 @@ class NativeGrabber(QThread):
                 deadline=time.monotonic(), target_ms=1500,
                 first_frame=None, seeked_frame=None, ended=False,
             )
+            logger.debug("native grab start: %s", path)
             player.setSource(QUrl.fromLocalFile(path))
             player.play()
 
         timer.timeout.connect(poll)
         timer.start()
         self.exec()
+
+        timer.stop()
+        timer.timeout.disconnect(poll)
+        sink.videoFrameChanged.disconnect(on_frame)
+        player.mediaStatusChanged.disconnect(on_status)
+        player.stop()
+        player.setSource(QUrl())
+        player.setVideoSink(None)
 
     def _reject_all_jobs(self):
         while True:
@@ -241,7 +289,31 @@ class NativeGrabber(QThread):
                 self.produced.emit(token, (path, width, dst, None))
 
 
+def _fit_width(image, width):
+    if image.width() > width:
+        return image.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+    return image
+
+
+def _save_jpeg(image, dst):
+    try:
+        if not image.save(dst, "JPG", JPEG_QUALITY):
+            logger.warning("Could not write thumbnail %s", dst)
+    except OSError:
+        logger.warning("Could not write thumbnail %s", dst, exc_info=True)
+
+
+def _emit(manager, signal_name, *args):
+    """Deliver a worker result; the manager may already be gone during shutdown."""
+    try:
+        getattr(manager, signal_name).emit(*args)
+    except RuntimeError:
+        logger.debug("thumb result dropped (%s): manager deleted", signal_name)
+
+
 class ThumbJob(QRunnable):
+    """Runs on a pool thread; results go back through the manager's queued signals."""
+
     def __init__(self, manager, token, item, key, dst, width):
         super().__init__()
         self._manager = manager
@@ -252,24 +324,90 @@ class ThumbJob(QRunnable):
         self._width = int(width)
 
     def run(self):
+        try:
+            self._run()
+        except Exception:
+            logger.exception("thumb job crashed: %s", self._item.path)
+            _emit(self._manager, "job_done", self._token, self._key, None)
+
+    def _from_ffmpeg(self):
+        ffmpeg, ffprobe = self._manager.tool_paths()
+        if not ffmpeg:
+            logger.debug("ffmpeg not found, video thumb falls back to native")
+            return None, False
+        if not extract_video_frame_ffmpeg(ffmpeg, ffprobe, self._item.path, self._dst, self._width):
+            return None, False
+        loaded = QImage(self._dst)
+        if loaded.isNull():
+            return None, False
+        if loaded.width() > self._width:
+            return _fit_width(loaded, self._width), True
+        return loaded, False
+
+    def _run(self):
+        started = time.perf_counter()
+        logger.debug("thumb job start: %s (%s)", self._item.path, self._item.kind)
         image = None
-        if self._item.kind == "video":
-            ffmpeg = resolve_tool(self._manager.ffmpeg_path_cfg, "ffmpeg")
-            ffprobe = resolve_tool(self._manager.ffprobe_path_cfg, "ffprobe")
-            if ffmpeg and extract_video_frame_ffmpeg(ffmpeg, ffprobe, self._item.path, self._dst, self._width):
-                loaded = QImage(self._dst)
-                if not loaded.isNull():
-                    image = loaded
-        else:
-            image = extract_cover_art(self._item.path)
+        backend = "none"
+        needs_save = False
+        if os.path.isfile(self._dst):
+            loaded = QImage(self._dst)
+            if not loaded.isNull():
+                image = loaded
+                backend = "cache-disk"
+        if image is None:
+            if self._item.kind == "video":
+                image, needs_save = self._from_ffmpeg()
+                backend = "ffmpeg"
+            else:
+                image = extract_cover_art(self._item.path)
+                if image is not None:
+                    image = _fit_width(image, self._width)
+                    needs_save = True
+                backend = "cover"
+        elapsed = (time.perf_counter() - started) * 1000
         if image is None and self._item.kind == "video" and self._manager.native_fallback_enabled:
-            self._manager.enqueue_native(self._token, self._item.path, self._width, self._dst)
+            logger.debug("thumb job: handing %s to native grabber after %.1f ms",
+                         self._item.path, elapsed)
+            _emit(self._manager, "job_native", self._token, self._item.path, self._width, self._dst)
+            return
+        if image is None:
+            logger.warning("thumb job failed (no image): %s after %.1f ms",
+                           self._item.path, elapsed)
         else:
-            self._manager.publish(self._token, self._key, self._dst, image)
+            if needs_save:
+                _save_jpeg(image, self._dst)
+            logger.debug("thumb job done: %s backend=%s in %.1f ms",
+                         self._item.path, backend, elapsed)
+        _emit(self._manager, "job_done", self._token, self._key, image)
+
+
+class FinishJob(QRunnable):
+    """Scales and stores a natively grabbed frame off the GUI thread."""
+
+    def __init__(self, manager, token, target, image, width):
+        super().__init__()
+        self._manager = manager
+        self._token = token
+        self._key, self._dst = target
+        self._image = image
+        self._width = int(width)
+
+    def run(self):
+        try:
+            image = _fit_width(self._image, self._width)
+            _save_jpeg(image, self._dst)
+        except Exception:
+            logger.exception("thumb finish crashed: %s", self._dst)
+            image = None
+        _emit(self._manager, "job_done", self._token, self._key, image)
 
 
 class ThumbManager(QObject):
     ready = Signal(str, object)
+    # Emitted from pool threads; delivered queued on the GUI thread.
+    job_done = Signal(str, str, object)
+    job_native = Signal(str, str, int, str)
 
     def __init__(self, settings, parent=None):
         super().__init__(parent)
@@ -279,8 +417,13 @@ class ThumbManager(QObject):
         self._mem = OrderedDict()
         self._inflight = set()
         self._native_pending = set()
+        self._tools = None
+        self._tools_lock = threading.Lock()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)
+        self.job_done.connect(self._on_job_done, Qt.ConnectionType.QueuedConnection)
+        self.job_native.connect(self._on_job_native, Qt.ConnectionType.QueuedConnection)
+        settings.changed.connect(self._on_setting_changed)
         self.native = NativeGrabber(self)
         self.native.produced.connect(self._on_native_done)
         self.native.start()
@@ -301,6 +444,19 @@ class ThumbManager(QObject):
     def native_fallback_enabled(self):
         return bool(self._settings.get("native_video_thumbs"))
 
+    def tool_paths(self):
+        with self._tools_lock:
+            if self._tools is None:
+                self._tools = (resolve_tool(self.ffmpeg_path_cfg, "ffmpeg"),
+                               resolve_tool(self.ffprobe_path_cfg, "ffprobe"))
+                logger.debug("resolved tools: ffmpeg=%s ffprobe=%s", *self._tools)
+            return self._tools
+
+    def _on_setting_changed(self, key):
+        if key in ("ffmpeg_path", "ffprobe_path"):
+            with self._tools_lock:
+                self._tools = None
+
     def make_key(self, item, width):
         return cache_key(item.path, item.size, item.mtime, width)
 
@@ -308,17 +464,12 @@ class ThumbManager(QObject):
         return os.path.join(self._cache_root, key + ".jpg")
 
     def lookup_sync(self, key):
+        """In-memory lookup only; disk-cache reads happen in the worker job."""
         img = self._mem.pop(key, None)
         if img is not None:
             self._mem[key] = img
-            return img
-        path = self._cache_path(key)
-        if os.path.isfile(path):
-            img = QImage(path)
-            if not img.isNull():
-                self._remember(key, img)
-                return img
-        return None
+            logger.debug("thumb cache-mem hit %s", key[:8])
+        return img
 
     def request(self, token, item, width):
         key = self.make_key(item, int(width))
@@ -329,36 +480,51 @@ class ThumbManager(QObject):
         if token in self._inflight or token in self._native_pending:
             return
         self._inflight.add(token)
+        logger.debug("thumb queued: %s width=%s", item.path, width)
         self._pool.start(ThumbJob(self, token, item, key, self._cache_path(key), int(width)))
 
-    def enqueue_native(self, token, path, width, dst):
+    def cancel_pending(self):
+        """Drop queued jobs and forget all tokens; late results are ignored."""
+        self._pool.clear()
+        self.native.cancel_pending()
+        if self._inflight or self._native_pending:
+            logger.debug("thumb cancel: %d inflight, %d native pending",
+                         len(self._inflight), len(self._native_pending))
+        self._inflight.clear()
+        self._native_pending.clear()
+
+    def _on_job_native(self, token, path, width, dst):
+        if token not in self._inflight:
+            logger.debug("ignoring native hand-off for stale token %s", token[:8])
+            return
         self._inflight.discard(token)
         self._native_pending.add(token)
         self.native.submit(token, path, width, dst)
 
-    def publish(self, token, key, dst, image):
-        """Store a produced thumbnail and notify listeners. image may be None."""
+    def _on_job_done(self, token, key, image):
+        known = token in self._inflight
         self._inflight.discard(token)
         if image is None:
             return
-        if image.width() > self.thumb_width_cfg:
-            image = image.scaledToWidth(self.thumb_width_cfg, Qt.TransformationMode.SmoothTransformation)
-        try:
-            image.save(dst, "JPG", JPEG_QUALITY)
-        except OSError:
-            pass
         self._remember(key, image)
-        self.ready.emit(token, image)
+        if known:
+            self.ready.emit(token, image)
 
     def _on_native_done(self, token, payload):
         if token == STOP_SENTINEL:
             return
-        _path, _width, dst, image = payload
+        path, width, dst, image = payload
+        if token not in self._native_pending:
+            logger.debug("ignoring native result for stale token %s", token[:8])
+            return
         self._native_pending.discard(token)
         if image is None or not dst:
+            logger.warning("native thumbnail failed: %s", path)
             return
+        logger.debug("native thumbnail ok: %s", path)
         key = os.path.splitext(os.path.basename(dst))[0]
-        self.publish(token, key, dst, image)
+        self._inflight.add(token)
+        self._pool.start(FinishJob(self, token, (key, dst), image, width))
 
     def _remember(self, key, image):
         self._mem[key] = image
@@ -366,33 +532,40 @@ class ThumbManager(QObject):
             self._mem.popitem(last=False)
 
     def shutdown(self):
+        logger.debug("Thumb manager shutting down")
         self._pool.clear()
+        self._pool.waitForDone(SHUTDOWN_WAIT_MS)
         self.native.stop()
         self.native.wait(2000)
 
 
+_placeholder_cache = OrderedDict()
+PLACEHOLDER_CACHE_CAP = 128
+
+
 def placeholder_image(kind, seed_text, size):
+    """Subtle diagonal gradient (hue seeded by path) with a translucent kind glyph."""
     w, h = max(16, size.width()), max(16, size.height())
-    hue = sum(seed_text.encode("utf-8", "surrogateescape")) % 360
+    key = (kind, seed_text, w, h)
+    cached = _placeholder_cache.get(key)
+    if cached is not None:
+        _placeholder_cache.move_to_end(key)
+        return cached
+    hue = zlib.crc32(seed_text.encode("utf-8", "surrogateescape")) % 360
     img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     painter = QPainter(img)
-    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     grad = QLinearGradient(0, 0, w, h)
-    grad.setColorAt(0.0, QColor.fromHsl(hue, 110, 34))
-    grad.setColorAt(1.0, QColor.fromHsl((hue + 24) % 360, 140, 58))
+    grad.setColorAt(0.0, QColor.fromHsl(hue, 52, 40))
+    grad.setColorAt(1.0, QColor.fromHsl((hue + 28) % 360, 58, 30))
     painter.fillRect(0, 0, w, h, grad)
-    glyph = "\u25b6" if kind == "video" else "\u266a"
-    font = QFont()
-    font.setPixelSize(max(14, int(min(w, h) * 0.32)))
-    painter.setFont(font)
-    painter.setPen(QColor(255, 255, 255, 190))
-    painter.drawText(img.rect(), Qt.AlignmentFlag.AlignCenter, glyph)
-    small = QFont()
-    small.setPixelSize(max(10, int(min(w, h) * 0.09)))
-    painter.setFont(small)
-    painter.setPen(QColor(255, 255, 255, 120))
-    painter.drawText(img.rect().adjusted(8, 0, -8, -8),
-                     Qt.AlignmentFlag.AlignBottom | Qt.AlignmentFlag.AlignLeft,
-                     kind.upper())
+    glyph = int(min(max(24, min(w, h) * 0.3), 96))
+    pix = icons.pixmap("video" if kind == "video" else "audio", "#ffffff", glyph, 2.0)
+    painter.setOpacity(0.42)
+    painter.drawPixmap(QRectF((w - glyph) / 2, (h - glyph) / 2, glyph, glyph), pix,
+                       QRectF(pix.rect()))
     painter.end()
+    _placeholder_cache[key] = img
+    while len(_placeholder_cache) > PLACEHOLDER_CACHE_CAP:
+        _placeholder_cache.popitem(last=False)
     return img

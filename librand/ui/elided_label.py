@@ -1,6 +1,8 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QSizePolicy
+
+MIN_WRAP_WIDTH = 24
 
 
 def _split_word(word, fm, width):
@@ -17,27 +19,13 @@ def _split_word(word, fm, width):
     return pieces
 
 
-def _fit_prefix(text, fm, width):
-    lo, hi = 0, len(text)
-    best = ""
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        candidate = text[:mid].rstrip()
-        if fm.horizontalAdvance(candidate) <= width:
-            best = candidate
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    return best
-
-
 def wrap_elided(text, fm, width, max_lines):
-    """Greedy word wrap over up to max_lines; splits long words at character
-    level to fill lines fully and ellipsizes whatever remains."""
-    if width < 24 or not text:
+    """Greedy word wrap over up to max_lines; words longer than a line are split at character
+    level and whatever does not fit is ellipsized on the last line."""
+    if not text:
         return text
-    space_w = fm.horizontalAdvance(" ")
-    min_char_w = max(1, fm.horizontalAdvance("n"))
+    if width < MIN_WRAP_WIDTH:
+        return fm.elidedText(text, Qt.TextElideMode.ElideRight, max(width, 1))
     tokens = []
     for word in text.split():
         if fm.horizontalAdvance(word) > width:
@@ -57,12 +45,6 @@ def wrap_elided(text, fm, width, max_lines):
                 line = candidate
                 i += 1
                 continue
-            remaining = width - fm.horizontalAdvance(line) - space_w
-            piece = _fit_prefix(tokens[i], fm, remaining) if remaining >= min_char_w else ""
-            if piece and len(piece) < len(tokens[i]):
-                line = line + " " + piece
-                tokens[i] = tokens[i][len(piece):]
-                i += 1
             break
         lines.append(line)
     if i < n and lines:
@@ -74,17 +56,54 @@ def wrap_elided(text, fm, width, max_lines):
 
 
 class ElidedLabel(QLabel):
-    """Single- or multi-line label that keeps itself fitted to its width."""
+    """Single- or multi-line label that keeps itself fitted to its width.
 
-    def __init__(self, text="", max_lines=1, parent=None):
+    Text is laid out against the label's contents rect (so padding/margins from the style are
+    respected) and anything that does not fit ends in an ellipsis, never a hard cut.
+    """
+
+    def __init__(self, text="", max_lines=1, elide=Qt.TextElideMode.ElideRight, fit=False,
+                 parent=None):
         super().__init__(parent)
         self._full = text
         self._max_lines = max(1, int(max_lines))
+        self._elide = elide
+        self._fit = fit
+        self._shown_key = None
         self.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
-        self.setText(text)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(0)
+        super().setText(text)
+        self.setFixedHeight(self.line_height())
 
-    def line_height(self):
-        return QFontMetrics(self.font()).height() * self._max_lines + 2
+    def full_text(self):
+        return self._full
+
+    def set_full_text(self, text):
+        self._full = text
+        self._reflow()
+
+    def set_max_lines(self, lines):
+        lines = max(1, int(lines))
+        if lines != self._max_lines:
+            self._max_lines = lines
+            self.setFixedHeight(self.line_height())
+            self._reflow()
+
+    def line_height(self, lines=None):
+        m = self.contentsMargins()
+        lines = self._max_lines if lines is None else lines
+        return QFontMetrics(self.font()).height() * lines + 2 + m.top() + m.bottom()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
+            self.setFixedHeight(self.line_height())
+            self._reflow()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._reflow()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -92,9 +111,15 @@ class ElidedLabel(QLabel):
 
     def _reflow(self):
         fm = QFontMetrics(self.font())
-        width = max(10, self.width())
+        width = max(10, self.contentsRect().width() - 1)
+        key = (self._full, width, self._max_lines, fm.height(), self.font().key())
+        if key == self._shown_key:
+            return
+        self._shown_key = key
         if self._max_lines == 1:
-            shown = fm.elidedText(self._full, Qt.TextElideMode.ElideMiddle, width)
+            shown = fm.elidedText(self._full, self._elide, width)
         else:
             shown = wrap_elided(self._full, fm, width, self._max_lines)
-        self.setText(shown)
+        super().setText(shown)
+        if self._fit:
+            self.setFixedHeight(self.line_height(shown.count("\n") + 1 if shown else 1))

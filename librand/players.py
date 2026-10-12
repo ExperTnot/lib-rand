@@ -1,8 +1,11 @@
+import logging
 import os
 import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -70,7 +73,9 @@ def detect_players():
             if whiched:
                 add(name, whiched)
 
-    return sorted(found.values(), key=lambda p: p.name.lower())
+    players = sorted(found.values(), key=lambda p: p.name.lower())
+    logger.info("Detected players: %s", [(p.name, p.cmd[0]) for p in players])
+    return players
 
 
 def merge_custom_players(detected, custom):
@@ -88,6 +93,7 @@ def merge_custom_players(detected, custom):
         while unique_name.lower() in taken_names:
             unique_name = f"{name} ({suffix})"
             suffix += 1
+        logger.debug("Custom player %r: %s", unique_name, cmd)
         out.append(Player(name=unique_name, cmd=cmd))
         seen_cmds.add(os.path.normcase(cmd[0]))
         taken_names.add(unique_name.lower())
@@ -95,18 +101,28 @@ def merge_custom_players(detected, custom):
 
 
 def launch(cmd, media_path):
-    subprocess.Popen(
-        [*cmd, media_path],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        stdin=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        close_fds=(sys.platform != "win32"),
-    )
+    """Start a player on a file. Returns True on success, False if it could not start."""
+    argv = [*cmd, media_path]
+    logger.info("Launching player: %s", argv)
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+            close_fds=(sys.platform != "win32"),
+        )
+    except OSError:
+        logger.exception("Failed to launch player: %s", argv)
+        return False
+    logger.debug("Player started, pid %s", proc.pid)
+    return True
 
 
 def reveal_in_file_manager(path):
     norm = os.path.normpath(path)
+    logger.info("Reveal in file manager: %s", norm)
     try:
         if sys.platform == "win32":
             subprocess.Popen(["explorer", "/select,", norm], close_fds=False)
@@ -115,4 +131,4 @@ def reveal_in_file_manager(path):
         else:
             subprocess.Popen(["xdg-open", os.path.dirname(norm)])
     except OSError:
-        pass
+        logger.warning("Could not reveal %s", norm, exc_info=True)

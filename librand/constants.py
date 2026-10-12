@@ -23,7 +23,7 @@ GRID_PRESETS = [
     (6, 8),
 ]
 
-THUMB_WIDTH_CHOICES = [256, 384, 512, 768]
+THUMB_QUALITY = [("Small", 256), ("Medium", 384), ("Large", 512), ("Extra large", 768)]
 
 RESCAN_INTERVALS = [
     ("Off", 0),
@@ -47,12 +47,14 @@ DEFAULTS = {
     "half_life_hours": 6.0,
     "pool_window_value": 20,
     "pool_window_unit": "percent",
-    "theme": "dark",
+    "theme": "system",
     "thumb_width": 512,
+    "card_details": "hover",
     "rescan_on_start": True,
     "rescan_interval_sec": 0,
     "native_video_thumbs": True,
     "ffmpeg_path": "",
     "ffprobe_path": "",
     "custom_players": [],
+    "default_player": "",
 }

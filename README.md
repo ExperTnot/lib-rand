@@ -12,44 +12,47 @@ that deprioritizes anything you have seen recently. Cross-platform
   Scans are incremental (only new/changed files are re-processed), run in a
   background thread, and stale entries are removed automatically.
   Optional: rescan on startup and periodic auto-rescan.
-- **Filtering** — live search box with operators (space = AND, `|` = OR,
-  e.g. `summer 2023 | winter`), ignore-case toggle, Audio/Video type
-  checkboxes, one-click Reset. The randomizer only rolls from media that
-  matches the current filter.
+- **Filtering** — live search with operators (space = AND, `|` = OR,
+  e.g. `summer 2023 | winter`), a *Match case* toggle (Aa) and Video/Audio
+  filter chips. A counter shows how many items match; the ✕ button (or Esc)
+  clears everything. The randomizer only rolls from media that matches.
 - **Dynamic thumbnail grid** — layouts of 1, 2, 4, 6, 9, 12, 16, 20, 30, 48
-  items per page. Cards and two-line titles resize fluidly with the window.
+  items per page, picked from the layout button or **View ▸ Layout**. Cards
+  resize fluidly; file type and size appear on hover (configurable in
+  Settings ▸ Appearance). Keyboard: arrows move the selection, Enter plays,
+  Ctrl+C copies the path, the menu key opens the card menu.
 - **Karmic dice** — two strategies, switchable anytime in Settings:
   - *Pool window* (default): the last N picks (N as count or % of library)
     are pushed out — the most recent at ~0% chance, ramping linearly back to
     ~100% at the window edge; anything older is fully back in the pool.
   - *Time-based cooldown*: weight recovers over time around a configurable
     half-life.
-  No item repeats within a single batch either way. Reset the memory with
-  **File ▸ Reset karmic dice**.
-- **Result pages with history** — every roll appends a page and jumps to it.
-  Cycle back/forward through previous pages (Alt+←/→). Each page remembers
-  the grid layout it was rolled with and the exact media set — navigating to
-  it switches you back to that layout. A view pager appears when a batch
-  exceeds one screen. The ⓘ button next to the batch counter opens a summary
-  of exactly how that batch was generated (search term, filters, randomness
-  strategy, layout, timestamp) with one click to re-apply its search and
-  filters to the toolbar. Two layout-memory modes are available in Settings
-  ▸ Interface: *Sticky* (layout changes re-save onto the page you are viewing,
-  persisting across restarts) or *Per-page* (pages keep their creation layout;
-  the combo only affects new rolls). History survives restarts.
+  No item repeats within a single roll either way. Reset the memory with
+  **Library ▸ Reset karmic dice**.
+- **Roll history** — every roll is kept and shown; step through previous
+  rolls with ‹ › in the bottom bar (Alt+←/→). Each roll remembers its exact
+  media set and grid layout. When a roll has more items than the layout
+  shows, a page switcher appears (PgUp/PgDn). The ⓘ button (Ctrl+I) shows how
+  the roll was generated (search, filters, strategy, layout, time) and can
+  re-apply its search and filters. Settings ▸ Appearance chooses whether
+  changing the layout also updates the roll you are viewing (*Sticky*) or
+  only affects new rolls (*Fixed*). History survives restarts.
 - **Thumbnails that work** — prefers `ffmpeg`/`ffprobe` if available (fast,
   seeks ~12% into the video); falls back to Qt's native decoder; audio shows
   embedded cover art (via mutagen) or a generated placeholder. Everything is
-  cached on disk keyed by file identity, plus an in-memory LRU. The status
-  bar shows a green ✓ when ffmpeg is in use, or an orange ! when falling
-  back.
-- **Open in your player** — double-click opens the system default player;
-  drag a card straight into any open player window; right-click offers
-  Copy path / Copy file name / Copy file / Show in folder /
-  Remove from library, plus *Open with…* listing auto-detected players:
-  VLC, mpv, MPC-HC, MPC-BE, PotPlayer, SMPlayer, mpv.net (Windows) and
-  VLC, mpv, Celluloid, SMPlayer, Haruna, Totem, MPlayer (Linux). Custom
-  players can be added in Settings.
+  cached on disk keyed by file identity, plus an in-memory LRU. If ffmpeg is
+  missing, a "Slow thumbnails" hint appears in the status bar; Settings ▸
+  Thumbnails shows which tools are in use and can clear the cache.
+- **Open in your player** — double-click (or Enter) plays with the system
+  default or a player you choose in Settings ▸ Players; drag a card straight
+  into any open player window (on Windows the drag carries the same data as
+  Explorer, so players such as MPC-HC open it correctly); right-click offers
+  Play, *Open with…*, Show in folder, Copy (path / file name / file) and
+  Remove from library. Auto-detected players: VLC, mpv, MPC-HC, MPC-BE,
+  PotPlayer, SMPlayer, mpv.net (Windows) and VLC, mpv, Celluloid, SMPlayer,
+  Haruna, Totem, MPlayer (Linux). Custom players can be added in Settings.
+- **Themes** — System (follows Windows/desktop dark mode), Dark or Light, from
+  **View ▸ Theme** or Settings ▸ Appearance.
 
 > Note on the Windows Explorer context menu: showing the real shell context
 > menu from inside a Qt window requires fragile COM interop, so lib·rand ships
@@ -57,7 +60,8 @@ that deprioritizes anything you have seen recently. Cross-platform
 
 ## Install & run
 
-Requires Python 3.10+.
+Requires Python 3.10+. With [uv](https://docs.astral.sh/uv/) installed,
+`uv run python -m librand` sets everything up and starts the app on any platform.
 
 ### Windows
 
@@ -68,7 +72,7 @@ Or manually:
 
 ```bat
 python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
+.venv\Scripts\pip install .
 .venv\Scripts\python -m librand
 ```
 
@@ -77,7 +81,7 @@ python -m venv .venv
 ```bash
 ./run_linux.sh
 # or
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install .
 .venv/bin/python -m librand
 ```
 
@@ -89,7 +93,7 @@ Install **ffmpeg** for the best/fastest video thumbnails:
 
 - Windows: `winget install Gyan.FFmpeg` (or download a build and drop
   `ffmpeg.exe`/`ffprobe.exe` next to the `librand` package, or set the paths
-  in Settings ▸ Interface)
+  in Settings ▸ Thumbnails)
 - Linux: `sudo apt install ffmpeg`
 
 Without ffmpeg the app uses Qt's built-in decoder (slower but automatic).
@@ -98,12 +102,20 @@ Without ffmpeg the app uses Qt's built-in decoder (slower but automatic).
 
 | Keys | Action |
 | --- | --- |
-| Ctrl+F | Focus search |
-| Esc | Clear search |
 | Ctrl+R | Randomize |
-| Alt+← / Alt+→ | Previous / next result batch |
+| Alt+← / Alt+→ | Previous / next roll |
+| PgUp / PgDn | Previous / next page of a roll |
+| Ctrl+I | Roll details |
+| Ctrl+F | Focus search |
+| Esc | Clear search, then filters, then selection |
+| Arrow keys, Home, End | Move the card selection |
+| Enter | Play the selected card |
+| Ctrl+C | Copy the selected card's path |
+| Menu key / Shift+F10 | Card context menu |
+| Ctrl+O | Add folder |
 | F5 | Rescan library |
 | Ctrl+, | Settings |
+| F1 | Keyboard shortcuts |
 | Ctrl+Q | Quit |
 
 ## Where is my data?
@@ -116,7 +128,14 @@ All under the standard user-config directories (also reachable via
 - Linux: `~/.config/librand/lib-rand/`, thumbnails under `~/.cache/librand/lib-rand/`
 
 Delete `library.db` + thumbs cache to force a full rebuild; delete
-`history.json` to clear result pages.
+`history.json` to clear the roll history (or use **Roll ▸ Clear roll history**).
+
+### Logs
+
+A detailed log of UI events and internals is written to `logs/librand.log` inside
+the data folder (open it with **File ▸ Open log folder**). It rotates at 10 MB and
+keeps 5 old files (`librand.log.1` … `.5`). The default level is `DEBUG`; set the
+environment variable `LIBRAND_LOG_LEVEL` (e.g. `INFO`, `WARNING`) to reduce it.
 
 ## Packaging a standalone .exe (optional)
 

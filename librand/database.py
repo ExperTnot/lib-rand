@@ -1,9 +1,16 @@
+import logging
 import os
 import sqlite3
 import threading
+import time
 from collections import namedtuple
 
-MediaItem = namedtuple("MediaItem", ["id", "path", "title", "kind", "size", "mtime", "last_picked", "pick_count"])
+logger = logging.getLogger(__name__)
+
+MediaItem = namedtuple(
+    "MediaItem",
+    ["id", "path", "title", "kind", "size", "mtime", "last_picked", "pick_count"],
+)
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS media (
@@ -49,6 +56,7 @@ class Library:
             conn.execute("PRAGMA synchronous=NORMAL")
             conn.executescript(_SCHEMA)
             self._local.conn = conn
+            logger.debug("Opened SQLite connection to %s", self._db_path)
         return conn
 
     # ------------------------------------------------------------- writing
@@ -68,12 +76,16 @@ class Library:
                OR media.mtime IS NOT excluded.mtime
                OR media.kind IS NOT excluded.kind
         """
+        started = time.perf_counter()
         with self._write_lock:
             conn = self._conn()
             before = conn.total_changes
             conn.executemany(sql, rows)
             conn.commit()
-            return conn.total_changes - before
+            changed = conn.total_changes - before
+        logger.debug("upsert_many: %d rows, %d changed in %.1f ms", len(rows), changed,
+                     (time.perf_counter() - started) * 1000)
+        return changed
 
     def record_picks(self, ids, ts):
         with self._write_lock:
@@ -83,18 +95,21 @@ class Library:
                 [(ts, i) for i in ids],
             )
             conn.commit()
+        logger.debug("record_picks: %d ids", len(ids))
 
     def remove_paths(self, paths):
         with self._write_lock:
             conn = self._conn()
             conn.executemany("DELETE FROM media WHERE path = ?", [(p,) for p in paths])
             conn.commit()
+        logger.info("Removed %d path(s) from library", len(paths))
 
     def reset_karma(self):
         with self._write_lock:
             conn = self._conn()
             conn.execute("UPDATE media SET last_picked = 0, pick_count = 0")
             conn.commit()
+        logger.info("Karma reset")
 
     def scan_begin(self):
         with self._write_lock:
@@ -107,7 +122,9 @@ class Library:
         with self._write_lock:
             conn = self._conn()
             conn.execute("CREATE TEMP TABLE IF NOT EXISTS _scan_seen(p TEXT PRIMARY KEY)")
-            conn.executemany("INSERT OR IGNORE INTO _scan_seen(p) VALUES (?)", ((p,) for p in paths))
+            conn.executemany(
+                "INSERT OR IGNORE INTO _scan_seen(p) VALUES (?)", ((p,) for p in paths)
+            )
             conn.commit()
 
     def scan_finish(self):
@@ -117,6 +134,7 @@ class Library:
             removed = cur.rowcount or 0
             conn.execute("DROP TABLE IF EXISTS _scan_seen")
             conn.commit()
+        logger.debug("scan_finish removed %d stale rows", removed)
         return removed
 
     # -------------------------------------------------------------- reading
@@ -133,18 +151,26 @@ class Library:
             return []
         placeholders = ",".join("?" * len(kinds))
         sql = f"SELECT {_ITEM_COLUMNS} FROM media WHERE kind IN ({placeholders})"
-        return [MediaItem(*row) for row in self._conn().execute(sql, tuple(kinds)).fetchall()]
+        started = time.perf_counter()
+        items = [MediaItem(*row) for row in self._conn().execute(sql, tuple(kinds)).fetchall()]
+        logger.debug("pool(%s): %d items in %.1f ms", list(kinds), len(items),
+                     (time.perf_counter() - started) * 1000)
+        return items
 
     def items_for_paths(self, paths):
         items = list(paths)
         if not items:
             return []
         sql = f"SELECT {_ITEM_COLUMNS} FROM media WHERE"
+        started = time.perf_counter()
         by_path = {
             row[1]: MediaItem(*row)
             for row in _select_in(self._conn(), sql, items)
         }
-        return [by_path[p] for p in items if p in by_path]
+        found = [by_path[p] for p in items if p in by_path]
+        logger.debug("items_for_paths: %d requested, %d found in %.1f ms", len(items),
+                     len(found), (time.perf_counter() - started) * 1000)
+        return found
 
     def recent_pick_ranks(self, limit):
         sql = (
