@@ -3,10 +3,12 @@
 import logging
 import math
 import os
+import re
 import time
+import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
-from urllib.parse import quote, urlsplit
+from urllib.parse import urlsplit
 
 import anyio.to_thread
 from fastapi import FastAPI, HTTPException, Request
@@ -142,9 +144,22 @@ def _item_json(state, signer, item):
     }
 
 
+def _link_name(path):
+    """ASCII-only file name for player links.
+
+    iOS players get the stream URL percent-encoded inside their own URL scheme, and
+    some decode it twice: a name with spaces, '&', '#' or accents then breaks. The
+    server ignores this part of the path (downloads still get the real name)."""
+    stem, ext = os.path.splitext(os.path.basename(path))
+    ascii_stem = unicodedata.normalize("NFKD", stem).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", ascii_stem).strip("-.")[:80] or "media"
+    safe_ext = re.sub(r"[^A-Za-z0-9]", "", ext)[:8]
+    return f"{slug}.{safe_ext.lower()}" if safe_ext else slug
+
+
 def _file_url(signer, item):
     """Relative stream URL with a signed token, so VLC/Infuse can open it without a login."""
-    name = quote(os.path.basename(item.path))
+    name = _link_name(item.path)
     token = signer.sign(f"file:{item.id}", LINK_TTL_S)
     return f"/api/media/{item.id}/file/{name}?t={token}"
 

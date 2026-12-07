@@ -147,6 +147,7 @@ const S = {
   matched: null,
   cols: 3,               // columns currently on screen (keyboard navigation)
   pollTimer: 0,
+  rollLoadedAt: 0,       // player links in a roll expire after 24 h
   lastScanRunning: false,
   emptyKind: "",
 };
@@ -677,6 +678,7 @@ async function loadRoll(index, { keepPage = false } = {}) {
   try {
     const roll = await api("GET", `/api/history/${index}`);
     S.roll = roll;
+    S.rollLoadedAt = Date.now();
     S.server.rolls = roll.count;
     if (!keepPage) { S.page = 0; S.selected = -1; }
     // Sticky layouts: browsing to a roll adopts its layout for new rolls too, like the
@@ -874,7 +876,16 @@ function showCopyFallback(text, label) {
   ta.setSelectionRange(0, text.length);
 }
 
+/* Player links are signed for 24 h; a home-screen app can stay open for days. */
+const LINK_REFRESH_MS = 6 * 3600 * 1000;
+function linksStale() { return S.roll && Date.now() - S.rollLoadedAt > LINK_REFRESH_MS; }
+function withFreshLinks(fn) {
+  if (!linksStale()) { fn(); return; }
+  loadRoll(S.roll.index, { keepPage: true }).then(() => { if (!linksStale()) fn(); });
+}
+
 function activate(index) {
+  if (linksStale()) { withFreshLinks(() => activate(index)); return; }
   const item = pageItems()[index];
   if (!item) return;
   S.selected = index;
@@ -887,6 +898,7 @@ function activate(index) {
 }
 
 function openCardMenu(index) {
+  if (linksStale()) { withFreshLinks(() => openCardMenu(index)); return; }
   const item = pageItems()[index];
   if (!item) return;
   S.selected = index;
@@ -1573,7 +1585,8 @@ function bindDom() {
   document.addEventListener("visibilitychange", async () => {
     if (document.visibilityState === "visible" && S.server) {
       await refreshState();
-      if (!S.roll) render(); else renderChrome();
+      if (linksStale()) await loadRoll(S.roll.index, { keepPage: true });
+      else if (!S.roll) render(); else renderChrome();
     }
   });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(S.settings.theme));

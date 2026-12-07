@@ -181,3 +181,23 @@ def test_thumbnails_are_generated_once_and_failures_cached(tmp_path, media, monk
             assert c.get(f"/api/media/{items['mp4']['id']}/thumb").status_code == 200
             assert c.get(f"/api/media/{items['mkv']['id']}/thumb").status_code == 204
         assert len(calls) == 2
+
+
+def test_player_links_survive_double_decoding(tmp_path):
+    from urllib.parse import quote, unquote
+
+    root = tmp_path / "media"
+    (root / "Shows [2024]").mkdir(parents=True)
+    (root / "Shows [2024]" / "Ep 01 – Café & Co #1 (50%).MP4").write_bytes(b"x" * 64)
+    with client_for(tmp_path, root, password="pw") as c:
+        c.post("/api/login", json={"password": "pw"})
+        c.post("/api/folders", json={"path": "Shows [2024]"})
+        wait_scan(c)
+        c.post("/api/roll", json=FILTERS)
+        link = c.get("/api/history/-1").json()["items"][0]["file"]
+    assert link.split("?")[0].endswith("/file/Ep-01-Cafe-Co-1-50.mp4")
+    assert unquote(unquote(quote(link, safe=""))) == link  # iOS apps may decode twice
+    with client_for(tmp_path, root, password="pw") as anon:
+        got = anon.get(link)
+        assert got.status_code == 200
+        assert "Caf%C3%A9" in got.headers["content-disposition"]  # real name kept
