@@ -300,6 +300,7 @@ class FinishJob(QRunnable):
 
 class ThumbManager(QObject):
     ready = Signal(str, object)
+    failed = Signal(str)  # no thumbnail can be made for this request's file
     # Emitted from pool threads; delivered queued on the GUI thread.
     job_done = Signal(str, str, object)
     job_native = Signal(str, str, int, str)
@@ -312,6 +313,8 @@ class ThumbManager(QObject):
         self._mem = OrderedDict()
         self._inflight = set()
         self._native_pending = set()
+        self._failed_keys = set()  # this session: files known to give no thumbnail
+        self._jobs = {}            # token -> queued or running ThumbJob
         self._tools = None
         self._tools_lock = threading.Lock()
         self._pool = QThreadPool(self)
@@ -351,6 +354,8 @@ class ThumbManager(QObject):
         if key in ("ffmpeg_path", "ffprobe_path"):
             with self._tools_lock:
                 self._tools = None
+        if key in ("ffmpeg_path", "ffprobe_path", "native_video_thumbs"):
+            self._failed_keys.clear()
 
     def make_key(self, item, width):
         return cache_key(item.path, item.size, item.mtime, width)
@@ -372,15 +377,33 @@ class ThumbManager(QObject):
         if cached is not None:
             self.ready.emit(token, cached)
             return
+        if key in self._failed_keys:
+            self.failed.emit(token)
+            return
         if token in self._inflight or token in self._native_pending:
             return
         self._inflight.add(token)
         logger.debug("thumb queued: %s width=%s", item.path, width)
-        self._pool.start(ThumbJob(self, token, item, key, self._cache_path(key), int(width)))
+        job = ThumbJob(self, token, item, key, self._cache_path(key), int(width))
+        job.setAutoDelete(False)  # kept in _jobs so a queued job can be taken back
+        self._jobs[token] = job
+        self._pool.start(job)
+
+    def cancel(self, token):
+        """Forget one request; a job still waiting in the queue is dropped unrun."""
+        self._inflight.discard(token)
+        self._take_back(token)
+
+    def _take_back(self, token):
+        # A running job must stay referenced until it reports back (job_done pops it).
+        job = self._jobs.get(token)
+        if job is not None and self._pool.tryTake(job):
+            del self._jobs[token]
 
     def cancel_pending(self):
         """Drop queued jobs and forget all tokens; late results are ignored."""
-        self._pool.clear()
+        for token in list(self._jobs):
+            self._take_back(token)
         self.native.cancel_pending()
         if self._inflight or self._native_pending:
             logger.debug("thumb cancel: %d inflight, %d native pending",
@@ -389,6 +412,7 @@ class ThumbManager(QObject):
         self._native_pending.clear()
 
     def _on_job_native(self, token, path, width, dst):
+        self._jobs.pop(token, None)
         if token not in self._inflight:
             logger.debug("ignoring native hand-off for stale token %s", token[:8])
             return
@@ -397,9 +421,13 @@ class ThumbManager(QObject):
         self.native.submit(token, path, width, dst)
 
     def _on_job_done(self, token, key, image):
+        self._jobs.pop(token, None)
         known = token in self._inflight
         self._inflight.discard(token)
         if image is None:
+            self._failed_keys.add(key)
+            if known:
+                self.failed.emit(token)
             return
         self._remember(key, image)
         if known:
@@ -413,11 +441,14 @@ class ThumbManager(QObject):
             logger.debug("ignoring native result for stale token %s", token[:8])
             return
         self._native_pending.discard(token)
+        key = os.path.splitext(os.path.basename(dst))[0] if dst else ""
         if image is None or not dst:
             logger.warning("native thumbnail failed: %s", path)
+            if key:
+                self._failed_keys.add(key)
+            self.failed.emit(token)
             return
         logger.debug("native thumbnail ok: %s", path)
-        key = os.path.splitext(os.path.basename(dst))[0]
         self._inflight.add(token)
         self._pool.start(FinishJob(self, token, (key, dst), image, width))
 

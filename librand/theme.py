@@ -12,13 +12,14 @@ API:
 
 Object names styled by the template (set via ``setObjectName``; plain QWidget containers need
 ``setAttribute(Qt.WA_StyledBackground, True)`` for the background/border to paint):
-    #TopBar #BottomBar #EmptyState
-    QPushButton#PrimaryButton  QPushButton#DangerButton  QToolButton#IconButton  QToolButton#Chip
-    QLineEdit#SearchField
+    #TopBar #BottomBar #EmptyState #Seg #CardHost #FeedHost
+    QPushButton: #PrimaryButton #DangerButton #RollButton
+    QToolButton: #IconButton #BarButton (32x32) #TextButton #NavLabel #SegButton #CaseButton
+    QLineEdit#SearchField   QProgressBar#ScanLine (2 px)   QFrame#VSep
     QLabel: #MutedLabel #FaintLabel #HelpText #SectionTitle #PageTitle #CountLabel #EmptyTitle
-            #EmptyText #CardTitle #CardMeta #Badge
-    QFrame#MediaCard (dynamic property selected="true"; re-polish after changing it)
+            #EmptyText #Badge #NavStatic #Toast
     QFrame#Panel   QListWidget#SettingsNav
+Media cards paint themselves (ui/media_card.py) from theme.color().
 Progress bars are 8 px slim: call ``setTextVisible(False)``.
 """
 
@@ -39,26 +40,28 @@ from PySide6.QtGui import (
 
 from .settings import cache_dir
 
-PALETTES = {
+PALETTES = {  # shared with the web app's app.css tokens
     "dark": {
-        "bg": "#141519", "surface": "#1b1d23", "card": "#1f2229", "hover": "#262a33",
-        "pressed": "#1a1c22", "border": "#2b2f38", "borderStrong": "#3a3f4b",
-        "text": "#e7e8eb", "muted": "#9499a6", "faint": "#6b7080",
-        "accent": "#4f8cff", "accentHover": "#6a9dff", "accentPress": "#3d77e6",
-        "accentSoft": "rgba(79,140,255,0.16)", "onAccent": "#ffffff",
-        "danger": "#ff6b6b", "warning": "#f0b44c", "success": "#4cc38a",
+        "bg": "#111216", "bar": "#17181d", "surface": "#1c1e24", "card": "#23262e",
+        "hover": "#2a2d36", "pressed": "#202228", "border": "#2a2d35", "borderStrong": "#3b3f4a",
+        "text": "#e8e9ec", "muted": "#a2a7b3", "faint": "#8a90a0",
+        "accent": "#6a9dff", "accentHover": "#82adff", "accentPress": "#5a8cf0",
+        "accentSoft": "rgba(106,157,255,0.16)", "onAccent": "#ffffff",
+        "accentFill": "#2f66d6", "accentFillHover": "#3a73e6", "accentFillPress": "#2858bd",
+        "danger": "#ff7b7b", "warning": "#f0b44c", "success": "#4cc38a",
     },
     "light": {
-        "bg": "#f5f6f8", "surface": "#ffffff", "card": "#ffffff", "hover": "#eef1f6",
-        "pressed": "#e4e8ef", "border": "#dfe2e8", "borderStrong": "#c4c9d4",
-        "text": "#1f232b", "muted": "#5f6573", "faint": "#9aa0ac",
-        "accent": "#2f6fed", "accentHover": "#4580f0", "accentPress": "#255fd0",
-        "accentSoft": "rgba(47,111,237,0.12)", "onAccent": "#ffffff",
-        "danger": "#d64545", "warning": "#b97c0e", "success": "#23955f",
+        "bg": "#f3f4f7", "bar": "#ffffff", "surface": "#ffffff", "card": "#e9ebf0",
+        "hover": "#eceef3", "pressed": "#e2e5ec", "border": "#e0e3e9", "borderStrong": "#c7ccd6",
+        "text": "#1d2129", "muted": "#555c6b", "faint": "#6c7381",
+        "accent": "#2459d8", "accentHover": "#2f66e6", "accentPress": "#1f4fc4",
+        "accentSoft": "rgba(36,89,216,0.11)", "onAccent": "#ffffff",
+        "accentFill": "#2459d8", "accentFillHover": "#2f66e6", "accentFillPress": "#1f4fc4",
+        "danger": "#c03a3a", "warning": "#9c6a0a", "success": "#1f8755",
     },
 }
 
-ASSET_VERSION = 2
+ASSET_VERSION = 3
 
 QSS = """
 QWidget { color: $text; font-size: 13px; }
@@ -71,7 +74,7 @@ QToolTip {
 }
 
 QMenuBar {
-    background-color: $surface; border-bottom: 1px solid $border; padding: 2px 6px;
+    background-color: $bar; border-bottom: 1px solid $border; padding: 2px 6px;
 }
 QMenuBar::item { background: transparent; padding: 4px 10px; border-radius: 6px; }
 QMenuBar::item:selected { background-color: $hover; }
@@ -101,7 +104,12 @@ QLineEdit {
 QLineEdit:hover { border-color: $faint; }
 QLineEdit:focus { border: 1px solid $accent; }
 QLineEdit:disabled { background-color: $bg; border-color: $border; color: $faint; }
-QLineEdit#SearchField { border-radius: 8px; min-height: 30px; padding: 0px 4px; }
+QLineEdit#SearchField {
+    background-color: $bg; border: 1px solid $border; border-radius: 8px;
+    min-height: 30px; max-height: 30px; padding: 0px 2px;
+}
+QLineEdit#SearchField:hover { border-color: $borderStrong; }
+QLineEdit#SearchField:focus { border-color: $accent; }
 
 QSpinBox, QDoubleSpinBox {
     background-color: $surface; border: 1px solid $borderStrong; border-radius: 6px;
@@ -154,11 +162,15 @@ QPushButton:pressed { background-color: $pressed; }
 QPushButton:default { border-color: $accent; }
 QPushButton:disabled { color: $faint; background-color: $bg; border-color: $border; }
 QPushButton#PrimaryButton {
-    background-color: $accent; color: $onAccent; border: 1px solid $accent; font-weight: 600;
-    padding: 4px 16px;
+    background-color: $accentFill; color: $onAccent; border: 1px solid $accentFill;
+    font-weight: 600; padding: 4px 16px;
 }
-QPushButton#PrimaryButton:hover { background-color: $accentHover; border-color: $accentHover; }
-QPushButton#PrimaryButton:pressed { background-color: $accentPress; border-color: $accentPress; }
+QPushButton#PrimaryButton:hover {
+    background-color: $accentFillHover; border-color: $accentFillHover;
+}
+QPushButton#PrimaryButton:pressed {
+    background-color: $accentFillPress; border-color: $accentFillPress;
+}
 QPushButton#PrimaryButton:disabled {
     background-color: $border; border-color: $border; color: $faint;
 }
@@ -181,13 +193,48 @@ QToolButton::menu-indicator { image: none; width: 0px; }
 QToolButton#IconButton {
     border: none; padding: 4px 6px; min-width: 16px; min-height: 20px;
 }
-QToolButton#Chip {
-    background-color: transparent; color: $muted; border: 1px solid $borderStrong;
-    border-radius: 14px; padding: 0px 10px; min-height: 26px;
+QToolButton#BarButton {
+    border: none; border-radius: 7px; padding: 0px; color: $muted;
+    min-width: 32px; max-width: 32px; min-height: 32px; max-height: 32px;
 }
-QToolButton#Chip:hover { background-color: $hover; }
-QToolButton#Chip:checked {
-    background-color: $accentSoft; color: $accent; border-color: $accent;
+QToolButton#BarButton:hover { background-color: $hover; }
+QToolButton#TextButton, QToolButton#NavLabel {
+    border: none; border-radius: 7px; padding: 0px 10px; color: $muted;
+    min-height: 32px; max-height: 32px;
+}
+QToolButton#NavLabel { padding: 0px 6px; }
+QToolButton#TextButton:hover, QToolButton#NavLabel:hover { background-color: $hover; color: $text; }
+QToolButton#NavLabel:disabled { color: $faint; background: transparent; }
+QLabel#NavStatic { color: $muted; padding: 0px 4px; background: transparent; }
+QWidget#Seg { background-color: $bg; border: 1px solid $border; border-radius: 8px; }
+QToolButton#SegButton {
+    border: none; border-radius: 6px; padding: 0px 8px; color: $faint; font-weight: 600;
+    min-height: 26px; max-height: 26px;
+}
+QToolButton#SegButton:hover { background-color: $hover; color: $muted; }
+QToolButton#SegButton:checked { background-color: $card; color: $text; }
+QToolButton#CaseButton {
+    border: none; border-radius: 6px; padding: 0px 6px; color: $faint; font-weight: 650;
+    font-size: 12px; min-height: 24px; max-height: 24px;
+}
+QToolButton#CaseButton:hover { background-color: $hover; color: $text; }
+QToolButton#CaseButton:checked { background-color: $accentSoft; color: $accent; }
+QPushButton#RollButton {
+    background-color: $accentFill; color: $onAccent; border: none; border-radius: 8px;
+    font-weight: 650; padding: 0px 14px 0px 11px; min-height: 32px; max-height: 32px;
+}
+QPushButton#RollButton:hover { background-color: $accentFillHover; }
+QPushButton#RollButton:pressed { background-color: $accentFillPress; }
+QPushButton#RollButton:disabled { background-color: $border; color: $faint; }
+QFrame#VSep { background-color: $border; border: none; }
+QProgressBar#ScanLine {
+    background-color: transparent; border: none; border-radius: 0px;
+    min-height: 2px; max-height: 2px;
+}
+QProgressBar#ScanLine::chunk { background-color: $accent; border-radius: 0px; }
+QLabel#Toast {
+    background-color: $card; color: $text; border: 1px solid $borderStrong; border-radius: 8px;
+    padding: 8px 14px;
 }
 
 QCheckBox, QRadioButton { spacing: 8px; background: transparent; }
@@ -289,8 +336,9 @@ QTabBar::tab:selected { color: $text; border-bottom: 2px solid $accent; }
 QSplitter::handle { background-color: $border; }
 QMessageBox QLabel { color: $text; background: transparent; }
 
-#TopBar { background-color: $surface; border-bottom: 1px solid $border; }
-#BottomBar { background-color: $surface; border-top: 1px solid $border; }
+#TopBar { background-color: $bar; border-bottom: 1px solid $border; }
+#BottomBar { background-color: $bar; border-top: 1px solid $border; }
+QWidget#CardHost, QWidget#FeedHost { background: transparent; }
 QWidget#EmptyState { background: transparent; }
 
 QLabel#MutedLabel { color: $muted; background: transparent; }
@@ -298,23 +346,14 @@ QLabel#FaintLabel { color: $faint; background: transparent; }
 QLabel#HelpText { color: $muted; font-size: 12px; background: transparent; }
 QLabel#SectionTitle { font-size: 13px; font-weight: 600; background: transparent; }
 QLabel#PageTitle { font-size: 18px; font-weight: 600; background: transparent; }
-QLabel#CountLabel { color: $muted; font-size: 12px; background: transparent; }
+QLabel#CountLabel { color: $faint; font-size: 12px; background: transparent; padding: 0px 2px; }
 QLabel#EmptyTitle { font-size: 18px; font-weight: 600; background: transparent; }
 QLabel#EmptyText { color: $muted; font-size: 13px; background: transparent; }
-QLabel#CardTitle { color: $text; font-size: 13px; background: transparent; }
-QLabel#CardMeta { color: $faint; font-size: 11px; background: transparent; }
 QLabel#Badge {
     color: $accent; background-color: $accentSoft; font-size: 11px; border-radius: 4px;
     padding: 1px 6px;
 }
 
-QFrame#MediaCard {
-    background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 1px;
-}
-QFrame#MediaCard:hover { background-color: $hover; border-color: $borderStrong; }
-QFrame#MediaCard[selected="true"] {
-    border: 2px solid $accent; padding: 0px; background-color: $card;
-}
 QFrame#Panel {
     background-color: $surface; border: 1px solid $border; border-radius: 8px;
 }

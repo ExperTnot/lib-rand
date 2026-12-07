@@ -1,13 +1,24 @@
+import json
 import logging
 import math
 import os
+import secrets
 import time
 
-from PySide6.QtCore import QByteArray, QSize, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
+from PySide6.QtCore import QByteArray, QEvent, QRectF, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QAction,
+    QActionGroup,
+    QDesktopServices,
+    QIcon,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -16,7 +27,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSizePolicy,
+    QStackedWidget,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -25,6 +36,7 @@ from PySide6.QtWidgets import (
 from .. import icons, theme
 from ..constants import DEFAULTS, GRID_PRESETS
 from ..core import roll as rolling
+from ..core.store import atomic_write_json
 from ..database import Library
 from ..history import HistoryModel
 from ..logging_setup import log_dir
@@ -38,18 +50,58 @@ from ..winshell import copy_file_to_clipboard
 from .about_dialog import AboutDialog, ShortcutsDialog
 from .batch_info_dialog import BatchInfoDialog
 from .elided_label import ElidedLabel
+from .feed_view import FeedView
 from .grid_view import GridView
 from .media_card import file_mime_data
 from .settings_dialog import SettingsDialog
+from .toast import Toast
 
 logger = logging.getLogger(__name__)
 
-NARROW_CHIPS = 860
-NARROW_COUNT = 720
-NARROW_LAYOUT = 640
+# Toolbar breakpoints (window width), the same as the web app's desktop toolbar.
+WIDE = 1100        # below: media type buttons show icons only
+MEDIUM = 980       # below: no logo, no count, the roll button shows its icon only
+NARROW = 760       # below: roll and page navigation move to a bar at the bottom
 THEME_CHOICES = [("system", "System"), ("dark", "Dark"), ("light", "Light")]
+FEED_FILE = "feed.json"
+FEED_IDLE_S = 2 * 3600   # a feed left alone this long starts fresh
+FEED_SAVE_MS = 1000
 
 
+def preset_icon(rows, cols):
+    """A small picture of a rows x cols grid for the layout menu."""
+    ic = QIcon()
+    color = theme.color("muted")
+    for scale in (1, 2, 3):
+        size = 16 * scale
+        pm = QPixmap(size, size)
+        pm.fill(Qt.GlobalColor.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.scale(scale, scale)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(color)
+        gap = 1.0
+        box = QRectF(1, 2.5, 14, 11) if cols >= rows else QRectF(2.5, 1, 11, 14)
+        cw = (box.width() - gap * (cols - 1)) / cols
+        ch = (box.height() - gap * (rows - 1)) / rows
+        for r in range(rows):
+            for c in range(cols):
+                cell = QRectF(box.x() + c * (cw + gap), box.y() + r * (ch + gap), cw, ch)
+                p.drawRoundedRect(cell, 0.8, 0.8)
+        p.end()
+        pm.setDevicePixelRatio(scale)
+        ic.addPixmap(pm)
+    return ic
+
+
+def _bar_button(tip, name="BarButton"):
+    btn = QToolButton()
+    btn.setObjectName(name)
+    btn.setToolTip(tip)
+    btn.setCursor(Qt.CursorShape.PointingHandCursor)
+    btn.setIconSize(QSize(16, 16))
+    return btn
 
 
 class MainWindow(QMainWindow):
@@ -65,6 +117,53 @@ class MainWindow(QMainWindow):
         self.history = HistoryModel(os.path.join(data_dir(), "history.json"))
         self.thumbs = ThumbManager(self.settings, self)
 
+        self._init_state()
+
+        self._build_menus()
+        top_bar = self._build_top_bar()
+        self._bottom_bar = self._build_bottom_bar()
+        self._place_nav(top=True)
+
+        self._build_views()
+
+        central = QWidget()
+        v = QVBoxLayout(central)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
+        v.addWidget(top_bar)
+        v.addWidget(self.scan_line)
+        v.addWidget(self._views, 1)
+        v.addWidget(self._bottom_bar)
+        self.setCentralWidget(central)
+        self.toast = Toast(central, lambda: (self._bottom_bar.height()
+                                             if self._bottom_bar.isVisible() else 0))
+
+        self._setup_timers()
+        self._sync_roots()
+        self._restore_geometry()
+        self._refresh_icons()
+        theme.notifier.changed.connect(self._refresh_icons)
+        QApplication.instance().installEventFilter(self)
+
+        self.batch_idx = self.history.count() - 1
+        self.render_current()
+        self.update_pool_label()
+        if self._view == "feed":
+            self._views.setCurrentWidget(self.feed)
+            self._start_feed(boot=True)
+        self._sync_chrome()
+
+        self.settings.changed.connect(self._on_setting_changed)
+        logger.info(
+            "Main window ready: %d history batches, library %d items, view %s",
+            self.history.count(), self._library_total, self._view,
+        )
+        if self.settings.get("rescan_on_start") and self.settings.get("paths"):
+            QTimer.singleShot(150, self.start_scan)
+
+    # ----------------------------------------------------------------- UI
+
+    def _init_state(self):
         self.scan_worker = None
         self._pool_cache = {}
         self._players_cache = None
@@ -73,49 +172,31 @@ class MainWindow(QMainWindow):
         self._current_info = None
         self._chunk_count = 1
         self._empty_kind = None
+        self._library_total = self.library.total_count()
+        self._roots = []
+        self._view = "feed" if self.settings.get("view") == "feed" else "grid"
+        self._feed_key = None  # filters the shown feed was made for
+        self._last_active = time.time()
 
-        self._build_menus()
-        top_bar = self._build_top_bar()
-        self._bottom_bar = self._build_bottom_bar()
-
-        self.grid = GridView(self.thumbs, self)
-        self.grid.card_menu_requested.connect(self._show_card_menu)
-        self.grid.card_activated.connect(self._open_default)
-        self.grid.copy_requested.connect(self._copy_path)
-        self.grid.empty_action.connect(self._on_empty_action)
-        self.grid.set_card_details(self.settings.get("card_details"))
+    def _build_views(self):
+        self.grid = GridView(self.thumbs, self, folder_of=self._folder_of)
+        self.feed = FeedView(self.thumbs, self, folder_of=self._folder_of)
+        for view in (self.grid, self.feed):
+            view.card_menu_requested.connect(self._show_card_menu)
+            view.card_activated.connect(self._open_default)
+            view.copy_requested.connect(self._copy_path)
+            view.empty_action.connect(self._on_empty_action)
+            view.set_card_details(self.settings.get("card_details"))
+        self.feed.pool_empty.connect(self._show_feed_empty)
         self.grid.set_layout(*self._stored_preset())
-
-        central = QWidget()
-        v = QVBoxLayout(central)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(0)
-        v.addWidget(top_bar)
-        v.addWidget(self.grid, 1)
-        v.addWidget(self._bottom_bar)
-        self.setCentralWidget(central)
-
-        self._build_status_bar()
-
-        self._setup_timers()
-        self._restore_geometry()
-        self._sync_layout_actions()
-        self._refresh_icons()
-        theme.notifier.changed.connect(self._refresh_icons)
-
-        self.batch_idx = self.history.count() - 1
-        self.render_current()
-        self.update_pool_label()
-
-        self.settings.changed.connect(self._on_setting_changed)
-        logger.info(
-            "Main window ready: %d history batches, library %d items",
-            self.history.count(), self.library.total_count(),
-        )
-        if self.settings.get("rescan_on_start") and self.settings.get("paths"):
-            QTimer.singleShot(150, self.start_scan)
-
-    # ----------------------------------------------------------------- UI
+        self._views = QStackedWidget()
+        self._views.addWidget(self.grid)
+        self._views.addWidget(self.feed)
+        self.scan_line = QProgressBar()
+        self.scan_line.setObjectName("ScanLine")
+        self.scan_line.setRange(0, 0)
+        self.scan_line.setTextVisible(False)
+        self.scan_line.setVisible(False)
 
     def _setup_timers(self):
         self._debounce = QTimer(self)
@@ -126,6 +207,12 @@ class MainWindow(QMainWindow):
         self._rescan_timer = QTimer(self)
         self._rescan_timer.timeout.connect(self.start_scan)
         self._setup_rescan_timer()
+
+        self._feed_save = QTimer(self)
+        self._feed_save.setSingleShot(True)
+        self._feed_save.setInterval(FEED_SAVE_MS)
+        self._feed_save.timeout.connect(self._save_feed)
+        self.feed.changed.connect(self._feed_save.start)
 
     def _action(self, text, slot, shortcut=None, checkable=False):
         act = QAction(text, self)
@@ -199,15 +286,20 @@ class MainWindow(QMainWindow):
         self._layout_group.setExclusive(True)
         self._layout_actions = {}
         for rows, cols in GRID_PRESETS:
-            act = QAction(f"{rows} {rolling.TIMES} {cols}  ({rows * cols})", self)
+            act = QAction(f"{rows} {rolling.TIMES} {cols}\t{rows * cols}", self)
             act.setCheckable(True)
             act.setActionGroup(self._layout_group)
-            act.triggered.connect(
-                lambda _=False, r=rows, c=cols: self._on_grid_changed(r, c)
-            )
+            act.triggered.connect(lambda _=False, r=rows, c=cols: self._pick_preset(r, c))
             self._layout_actions[(rows, cols)] = act
+        self.act_feed = QAction("Feed\tendless", self)
+        self.act_feed.setCheckable(True)
+        self.act_feed.setActionGroup(self._layout_group)
+        self.act_feed.setToolTip("An endless shuffle of everything that matches, in columns")
+        self.act_feed.triggered.connect(lambda: self._set_view("feed"))
         self._layout_menu = QMenu("&Layout", self)
         self._layout_menu.addActions(list(self._layout_actions.values()))
+        self._layout_menu.addSeparator()
+        self._layout_menu.addAction(self.act_feed)
         view_m.addMenu(self._layout_menu)
 
         theme_m = view_m.addMenu("&Theme")
@@ -237,25 +329,48 @@ class MainWindow(QMainWindow):
         top_bar.setObjectName("TopBar")
         top_bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QHBoxLayout(top_bar)
-        lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(8)
+        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setSpacing(6)
+        self._top_lay = lay
+        self.brand = QLabel()
+        self.brand.setToolTip("lib·rand")
+        lay.addWidget(self.brand)
         lay.addWidget(self._build_search_field(), 1)
-        self._build_top_bar_controls(lay)
+        lay.addWidget(self._build_seg())
+        self.count_label = QLabel("")
+        self.count_label.setObjectName("CountLabel")
+        self.count_label.setToolTip("Library items matching the search and type filters")
+        lay.addWidget(self.count_label)
+        self.scan_label = ElidedLabel("")
+        self.scan_label.setObjectName("CountLabel")
+        self.scan_label.setMaximumWidth(260)
+        self.scan_label.setMinimumWidth(60)
+        self.scan_label.setVisible(False)
+        lay.addWidget(self.scan_label)
+        lay.addStretch(1)
+        self._build_nav()
+        self._build_actions(lay)
         return top_bar
 
     def _build_search_field(self):
         self.search = QLineEdit()
         self.search.setObjectName("SearchField")
-        self.search.setPlaceholderText("Search library…")
-        self.search.setMinimumWidth(140)
+        self.search.setPlaceholderText("Search titles and folders")
+        self.search.setMinimumWidth(120)
+        self.search.setMaximumWidth(440)
         self.search.setToolTip(
             "Search titles and paths (Ctrl+F)\n"
             "Space = AND, | = OR. Example: summer 2023 | winter"
         )
-        self.search.setClearButtonEnabled(True)
         self._search_icon_action = self.search.addAction(
-            icons.icon("search", "muted"), QLineEdit.ActionPosition.LeadingPosition
+            icons.icon("search", "faint"), QLineEdit.ActionPosition.LeadingPosition
         )
+        self.clear_action = QAction(self)
+        self.clear_action.setToolTip("Clear search and filters (Esc)")
+        self.clear_action.triggered.connect(lambda: logger.info("Button: Clear filters"))
+        self.clear_action.triggered.connect(self.reset_filters)
+        self.search.addAction(self.clear_action, QLineEdit.ActionPosition.TrailingPosition)
+        self.clear_action.setVisible(False)
         self.case_action = QAction(self)
         self.case_action.setCheckable(True)
         self.case_action.setChecked(not bool(self.settings.get("ignore_case", True)))
@@ -265,185 +380,212 @@ class MainWindow(QMainWindow):
         self.search.textChanged.connect(self._on_search_text)
         return self.search
 
-    def _build_top_bar_controls(self, lay):
-        self.video_chip = self._make_chip("Video", "video", "filter_video")
-        self.audio_chip = self._make_chip("Audio", "audio", "filter_audio")
+    def _build_seg(self):
+        seg = QWidget()
+        seg.setObjectName("Seg")
+        seg.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QHBoxLayout(seg)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(2)
+        self.video_chip = self._make_seg_button("Video", "video", "filter_video")
+        self.audio_chip = self._make_seg_button("Audio", "audio", "filter_audio")
         self.video_chip.toggled.connect(lambda on: self._on_chip_toggled("video", on))
         self.audio_chip.toggled.connect(lambda on: self._on_chip_toggled("audio", on))
         lay.addWidget(self.video_chip)
         lay.addWidget(self.audio_chip)
+        return seg
 
-        self.count_label = QLabel("")
-        self.count_label.setObjectName("CountLabel")
-        self.count_label.setToolTip("Library items matching the search and type filters")
-        lay.addWidget(self.count_label)
+    def _make_seg_button(self, text, icon_name, setting):
+        btn = QToolButton()
+        btn.setObjectName("SegButton")
+        btn.setCheckable(True)
+        btn.setText(text)
+        btn.setProperty("icon_name", icon_name)
+        btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        btn.setIconSize(QSize(14, 14))
+        btn.setChecked(bool(self.settings.get(setting, True)))
+        btn.setToolTip(f"Include {text.lower()} files")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        return btn
 
-        self.clear_btn = QToolButton()
-        self.clear_btn.setObjectName("IconButton")
-        self.clear_btn.setToolTip("Clear search and filters (Esc)")
-        self.clear_btn.clicked.connect(lambda: logger.info("Button: Clear filters"))
-        self.clear_btn.clicked.connect(self.reset_filters)
-        self.clear_btn.setVisible(False)
-        lay.addWidget(self.clear_btn)
+    def _build_nav(self):
+        self.nav_box = QWidget()
+        nav = QHBoxLayout(self.nav_box)
+        nav.setContentsMargins(0, 0, 0, 0)
+        nav.setSpacing(0)
+        self.prev_btn = _bar_button("Previous roll (Alt+←)")
+        self.prev_btn.clicked.connect(lambda: logger.info("Button: Prev roll"))
+        self.prev_btn.clicked.connect(self.prev_batch)
+        self.batch_label = _bar_button("Roll details (Ctrl+I)", "NavLabel")
+        self.batch_label.clicked.connect(lambda: logger.info("Button: roll details"))
+        self.batch_label.clicked.connect(self._show_batch_info)
+        self.next_btn = _bar_button("Next roll (Alt+→)")
+        self.next_btn.clicked.connect(lambda: logger.info("Button: Next roll"))
+        self.next_btn.clicked.connect(self.next_batch)
+        for w in (self.prev_btn, self.batch_label, self.next_btn):
+            nav.addWidget(w)
 
-        lay.addSpacing(4)
+        self.pages_box = QWidget()
+        pages = QHBoxLayout(self.pages_box)
+        pages.setContentsMargins(0, 0, 0, 0)
+        pages.setSpacing(0)
+        sep = QFrame()
+        sep.setObjectName("VSep")
+        sep.setFixedSize(1, 20)
+        self.chunk_prev = _bar_button("Previous page (PgUp)")
+        self.chunk_prev.clicked.connect(lambda: self._shift_chunk(-1))
+        self.view_label = QLabel("")
+        self.view_label.setObjectName("NavStatic")
+        self.chunk_next = _bar_button("Next page (PgDn)")
+        self.chunk_next.clicked.connect(lambda: self._shift_chunk(1))
+        pages.addWidget(sep)
+        pages.addSpacing(4)
+        for w in (self.chunk_prev, self.view_label, self.chunk_next):
+            pages.addWidget(w)
 
-        self.layout_btn = QToolButton()
-        self.layout_btn.setObjectName("IconButton")
+    def _build_actions(self, lay):
+        self.layout_btn = _bar_button("Layout: how many items each roll shows, or the endless feed",
+                                      "TextButton")
         self.layout_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.layout_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.layout_btn.setMenu(self._layout_menu)
-        self.layout_btn.setToolTip("Roll size: how many items each roll shows")
         lay.addWidget(self.layout_btn)
 
-        self.rand_btn = QPushButton("Randomize")
-        self.rand_btn.setObjectName("PrimaryButton")
-        self.rand_btn.setMinimumWidth(124)
+        self.rand_btn = QPushButton("Roll")
+        self.rand_btn.setObjectName("RollButton")
         self.rand_btn.setIconSize(QSize(16, 16))
+        self.rand_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.rand_btn.clicked.connect(lambda: logger.info("Button: Randomize"))
         self.rand_btn.clicked.connect(self.randomize)
         lay.addWidget(self.rand_btn)
 
-    def _make_chip(self, text, icon_name, setting):
-        chip = QToolButton()
-        chip.setObjectName("Chip")
-        chip.setCheckable(True)
-        chip.setText(text)
-        chip.setProperty("icon_name", icon_name)
-        chip.setProperty("full_text", text)
-        chip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        chip.setIconSize(QSize(16, 16))
-        chip.setChecked(bool(self.settings.get(setting, True)))
-        chip.setToolTip(f"Include {text.lower()} files")
-        chip.setCursor(Qt.CursorShape.PointingHandCursor)
-        return chip
+        self.settings_btn = _bar_button("Settings (Ctrl+,)")
+        self.settings_btn.clicked.connect(lambda _=False: self.open_settings())
+        lay.addWidget(self.settings_btn)
+
+        self.codec_btn = _bar_button("")
+        self.codec_btn.clicked.connect(lambda: self.open_settings("thumbnails"))
+        lay.addWidget(self.codec_btn)
+        self._refresh_codec_indicator()
 
     def _build_bottom_bar(self):
         bar = QWidget()
         bar.setObjectName("BottomBar")
         bar.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QHBoxLayout(bar)
-        lay.setContentsMargins(12, 6, 12, 6)
+        lay.setContentsMargins(10, 4, 10, 4)
         lay.setSpacing(4)
-
-        def icon_button(tip):
-            btn = QToolButton()
-            btn.setObjectName("IconButton")
-            btn.setToolTip(tip)
-            return btn
-
-        self.prev_btn = icon_button("Previous roll (Alt+←)")
-        self.prev_btn.clicked.connect(lambda: logger.info("Button: Prev roll"))
-        self.prev_btn.clicked.connect(self.prev_batch)
-        self.batch_label = QLabel("")
-        self.batch_label.setObjectName("MutedLabel")
-        self.next_btn = icon_button("Next roll (Alt+→)")
-        self.next_btn.clicked.connect(lambda: logger.info("Button: Next roll"))
-        self.next_btn.clicked.connect(self.next_batch)
-        self.info_btn = icon_button("Roll details (Ctrl+I)")
-        self.info_btn.clicked.connect(lambda: logger.info("Button: roll details"))
-        self.info_btn.clicked.connect(self._show_batch_info)
-        for w in (self.prev_btn, self.batch_label, self.next_btn):
-            lay.addWidget(w)
-        lay.addSpacing(4)
-        lay.addWidget(self.info_btn)
+        self._bottom_lay = lay
         lay.addStretch(1)
-
-        self.chunk_prev = icon_button("Previous page (PgUp)")
-        self.chunk_prev.clicked.connect(lambda: self._shift_chunk(-1))
-        self.view_label = QLabel("")
-        self.view_label.setObjectName("MutedLabel")
-        self.chunk_next = icon_button("Next page (PgDn)")
-        self.chunk_next.clicked.connect(lambda: self._shift_chunk(1))
-        self._page_widgets = (self.chunk_prev, self.view_label, self.chunk_next)
-        for w in self._page_widgets:
-            lay.addWidget(w)
         bar.setVisible(False)
         return bar
 
-    def _build_status_bar(self):
-        status = self.statusBar()
-        status.setSizeGripEnabled(False)
-        self.scan_progress = QProgressBar()
-        self.scan_progress.setRange(0, 0)
-        self.scan_progress.setTextVisible(False)
-        self.scan_progress.setFixedWidth(100)
-        self.scan_progress.setVisible(False)
-        self.scan_label = ElidedLabel("")
-        self.scan_label.setFixedWidth(220)
-        self.scan_label.setVisible(False)
-        self.codec_btn = QToolButton()
-        self.codec_btn.setObjectName("IconButton")
-        self.codec_btn.setText("Slow thumbnails")
-        self.codec_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.codec_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.codec_btn.clicked.connect(lambda: self.open_settings("thumbnails"))
-        # one always-visible container: QStatusBar does not re-layout when a permanent widget
-        # is shown or hidden later, but a container whose layout collapses does resize properly
-        box = QWidget()
-        box.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
-        box_lay = QHBoxLayout(box)
-        box_lay.setContentsMargins(0, 0, 4, 0)
-        box_lay.setSpacing(8)
-        box_lay.addWidget(self.codec_btn)
-        box_lay.addWidget(self.scan_progress)
-        box_lay.addWidget(self.scan_label)
-        status.addPermanentWidget(box)
-        self._refresh_codec_indicator()
+    def _place_nav(self, top):
+        """Roll and page navigation live in the toolbar, or at the bottom when narrow."""
+        target = self._top_lay if top else self._bottom_lay
+        if self.nav_box.parentWidget() is not None and self._nav_on_top == top:
+            return
+        self._nav_on_top = top
+        for w in (self.nav_box, self.pages_box):
+            old = w.parentWidget().layout() if w.parentWidget() else None
+            if old is not None:
+                old.removeWidget(w)
+        if top:
+            at = target.indexOf(self.layout_btn)
+            target.insertWidget(at, self.pages_box)
+            target.insertWidget(at, self.nav_box)
+        else:
+            target.insertWidget(0, self.nav_box)
+            target.addWidget(self.pages_box)
+
+    _nav_on_top = None
 
     def _refresh_icons(self):
-        self._search_icon_action.setIcon(icons.icon("search", "muted"))
+        self.brand.setPixmap(icons.pixmap("dice", "accent", 20, self.devicePixelRatioF()))
+        self._search_icon_action.setIcon(icons.icon("search", "faint", 14))
+        self.clear_action.setIcon(icons.icon("close", "faint", 14))
         self._sync_case_icon()
         for chip in (self.video_chip, self.audio_chip):
             self._style_chip(chip)
-        self.clear_btn.setIcon(icons.icon("close", "muted"))
-        self.layout_btn.setIcon(icons.icon("grid", "text"))
         self.rand_btn.setIcon(icons.icon("dice", "onAccent"))
-        self.prev_btn.setIcon(icons.icon("chevron-left", "text"))
-        self.next_btn.setIcon(icons.icon("chevron-right", "text"))
-        self.chunk_prev.setIcon(icons.icon("chevron-left", "text"))
-        self.chunk_next.setIcon(icons.icon("chevron-right", "text"))
-        self.info_btn.setIcon(icons.icon("info", "muted"))
-        self.codec_btn.setIcon(icons.icon("warning", "warning", 14))
+        self.prev_btn.setIcon(icons.icon("chevron-left", "muted"))
+        self.next_btn.setIcon(icons.icon("chevron-right", "muted"))
+        self.chunk_prev.setIcon(icons.icon("chevron-up", "muted"))
+        self.chunk_next.setIcon(icons.icon("chevron-down", "muted"))
+        self.settings_btn.setIcon(icons.icon("settings", "muted"))
+        self.codec_btn.setIcon(icons.icon("warning", "warning"))
         self.act_add_folder.setIcon(icons.icon("folder-plus", "text"))
         self.act_settings.setIcon(icons.icon("settings", "text"))
         self.act_rescan.setIcon(icons.icon("refresh", "text"))
         self.act_randomize.setIcon(icons.icon("dice", "text"))
         self.act_details.setIcon(icons.icon("info", "text"))
         self.act_shortcuts.setIcon(icons.icon("keyboard", "text"))
+        for (rows, cols), act in self._layout_actions.items():
+            act.setIcon(preset_icon(rows, cols))
+        self.act_feed.setIcon(icons.icon("feed", "muted"))
+        self._sync_layout_button()
 
     def _style_chip(self, chip):
-        role = "accent" if chip.isChecked() else "muted"
-        chip.setIcon(icons.icon(chip.property("icon_name"), role))
+        role = "accent" if chip.isChecked() else "faint"
+        chip.setIcon(icons.icon(chip.property("icon_name"), role, 14))
 
     def _sync_case_icon(self):
-        role = "accent" if self.case_action.isChecked() else "muted"
+        role = "accent" if self.case_action.isChecked() else "faint"
         self.case_action.setIcon(icons.icon("case", role))
 
     # --------------------------------------------------------- responsive
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._apply_responsive(self.width())
+        self._sync_chrome()
 
-    def _apply_responsive(self, width):
-        icon_only = width < NARROW_CHIPS
-        style = (Qt.ToolButtonStyle.ToolButtonIconOnly if icon_only
-                 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    def _sync_chrome(self):
+        """Toolbar contents for the current width and view (grid or feed)."""
+        width = self.width()
+        feed = self._view == "feed"
+        seg_style = (Qt.ToolButtonStyle.ToolButtonIconOnly if width < WIDE
+                     else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         for chip in (self.video_chip, self.audio_chip):
-            if chip.toolButtonStyle() != style:
-                chip.setToolButtonStyle(style)
-        self._count_fits = width >= NARROW_COUNT
-        self.count_label.setVisible(self._count_fits and self.library_known())
-        style = (Qt.ToolButtonStyle.ToolButtonIconOnly if width < NARROW_LAYOUT
-                 else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        if self.layout_btn.toolButtonStyle() != style:
-            self.layout_btn.setToolButtonStyle(style)
+            if chip.toolButtonStyle() != seg_style:
+                chip.setToolButtonStyle(seg_style)
+        self.brand.setVisible(width >= MEDIUM)
+        self.count_label.setVisible(width >= MEDIUM and self.library_known())
+        self.scan_label.setVisible(width >= NARROW and self.scan_worker is not None)
+        label = "Shuffle" if feed else "Roll"
+        self.rand_btn.setText(label if width >= MEDIUM else "")
+        self.rand_btn.setToolTip("Shuffle the feed (Ctrl+R)" if feed else self._roll_tip())
+        self.act_randomize.setText("&Shuffle feed" if feed else "&Randomize")
+        layout_style = (Qt.ToolButtonStyle.ToolButtonIconOnly if width < NARROW
+                        else Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        if self.layout_btn.toolButtonStyle() != layout_style:
+            self.layout_btn.setToolButtonStyle(layout_style)
+        narrow = width < NARROW
+        self._place_nav(top=not narrow)
+        show_nav = not feed and self.history.count() > 0
+        self.nav_box.setVisible(show_nav)
+        self.pages_box.setVisible(show_nav and self._chunk_count > 1)
+        self._bottom_bar.setVisible(narrow and show_nav)
 
     def library_known(self):
-        return getattr(self, "_library_total", 0) > 0
+        return self._library_total > 0
 
     # ------------------------------------------------------------- events
+
+    def eventFilter(self, _obj, event):
+        if event.type() in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress, QEvent.Type.Wheel):
+            self._last_active = time.time()
+        return False
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() != QEvent.Type.ActivationChange or self._view != "feed":
+            return
+        if not self.isActiveWindow():
+            self._save_feed()
+        elif time.time() - self._last_active > FEED_IDLE_S:
+            logger.info("Feed idle for over %d s: starting a fresh shuffle", FEED_IDLE_S)
+            self._start_feed(fresh=True)
+            self._last_active = time.time()
 
     def _on_search_text(self, text):
         logger.debug("Search text changed: %r", text)
@@ -463,7 +605,7 @@ class MainWindow(QMainWindow):
             chip.blockSignals(True)
             chip.setChecked(True)
             chip.blockSignals(False)
-            self.statusBar().showMessage("At least one media type must stay selected", 3000)
+            self._toast("At least one media type must stay selected.", 3000)
             return
         logger.info("Filter %s -> %s", which, on)
         self._style_chip(chip)
@@ -479,7 +621,11 @@ class MainWindow(QMainWindow):
         )
 
     def _update_clear_visibility(self):
-        self.clear_btn.setVisible(self._filters_dirty())
+        self.clear_action.setVisible(self._filters_dirty())
+
+    def _toast(self, text, ms=3000):
+        logger.debug("Toast: %s", text)
+        self.toast.show_message(text, ms)
 
     # ------------------------------------------------------------ filters
 
@@ -501,6 +647,14 @@ class MainWindow(QMainWindow):
     def _search_terms(self):
         return parse_query(self.search.text())
 
+    def _filters(self):
+        return {
+            "query": self.search.text(),
+            "ignore_case": self._ignore_case(),
+            "audio": self.audio_chip.isChecked(),
+            "video": self.video_chip.isChecked(),
+        }
+
     def _invalidate_pool(self):
         self._pool_cache.clear()
 
@@ -518,9 +672,30 @@ class MainWindow(QMainWindow):
         items = self._kind_pool(self._active_kinds())
         return rolling.filter_items(items, self.search.text(), self._ignore_case())
 
+    def _sync_roots(self):
+        roots = [str(p) for p in (self.settings.get("paths") or [])]
+        self._roots = sorted(
+            ((os.path.normcase(os.path.normpath(r)), os.path.normpath(r)) for r in roots),
+            key=lambda pair: -len(pair[0]),
+        )
+
+    def _folder_of(self, path):
+        """The card's second line: the item's folder relative to its library folder."""
+        folder = os.path.dirname(os.path.normpath(path))
+        norm = os.path.normcase(folder)
+        for key, root in self._roots:
+            if norm == key or norm.startswith(key.rstrip("\\/") + os.sep):
+                rel = os.path.relpath(folder, root)
+                return (os.path.basename(root.rstrip("\\/")) or root) if rel == "." else rel
+        return folder
+
     # ---------------------------------------------------------- randomize
 
     def randomize(self):
+        if self._view == "feed":
+            logger.info("Feed reshuffle requested")
+            self._start_feed(fresh=True)
+            return
         logger.info("Randomize requested: query=%r kinds=%s", self.search.text(),
                     self._active_kinds())
         if not self.rand_btn.isEnabled():
@@ -528,13 +703,13 @@ class MainWindow(QMainWindow):
             return
         if not self._active_kinds():
             logger.info("Randomize aborted: no media kind selected")
-            self.statusBar().showMessage("At least one media type must stay selected", 4000)
+            self._toast("At least one media type must stay selected.", 4000)
             return
         pool = self._filtered_pool()
         if not pool:
             logger.info("Randomize aborted: empty pool (library has %d items)",
                         self.library.total_count())
-            self.statusBar().showMessage(
+            self._toast(
                 "No library items match the current search and filters."
                 if self.library.total_count()
                 else "The library is empty. Add a folder first (Ctrl+O).",
@@ -542,14 +717,8 @@ class MainWindow(QMainWindow):
             )
             return
         rows, cols = self._stored_preset()
-        filters = {
-            "query": self.search.text(),
-            "ignore_case": self._ignore_case(),
-            "audio": self.audio_chip.isChecked(),
-            "video": self.video_chip.isChecked(),
-        }
         picks, info, sampler = rolling.roll(
-            self.library, self.settings.get, pool, rows=rows, cols=cols, filters=filters
+            self.library, self.settings.get, pool, rows=rows, cols=cols, filters=self._filters()
         )
         logger.info("Randomize: pool=%d wanted=%d picks=%d mode=%s", len(pool), rows * cols,
                     len(picks), sampler.mode)
@@ -559,9 +728,6 @@ class MainWindow(QMainWindow):
         self.batch_idx = self.history.append([p.path for p in picks], rows, cols, info)
         self.chunk_idx = 0
         self.render_current()
-        mode_txt = "pool window" if sampler.mode == "pool" else "time decay"
-        noun = "item" if len(picks) == 1 else "items"
-        self.statusBar().showMessage(f"Rolled {len(picks)} {noun} ({mode_txt}).", 3000)
 
     # --------------------------------------------------------- navigation
 
@@ -576,27 +742,41 @@ class MainWindow(QMainWindow):
         self.settings.set_many({"grid_rows": int(rows), "grid_cols": int(cols)})
         self.grid.set_layout(rows, cols)
         self.grid.trim_pool()
-        self._sync_layout_actions()
+        self._sync_layout_button()
 
-    def _sync_layout_actions(self):
-        preset = self._stored_preset()
-        grid_preset = self.grid.layout_size() if hasattr(self, "grid") else preset
-        shown = grid_preset if grid_preset in self._layout_actions else preset
+    def _shown_preset(self):
+        if (self.settings.get("layout_memory") or "sticky") == "creation":
+            return self._stored_preset()
+        shown = self.grid.layout_size()
+        return shown if shown in self._layout_actions else self._stored_preset()
+
+    def _sync_layout_button(self):
+        if self._view == "feed":
+            self.act_feed.setChecked(True)
+            self.layout_btn.setText("Feed")
+            self.layout_btn.setIcon(icons.icon("feed", "muted"))
+            return
+        shown = self._shown_preset()
         act = self._layout_actions.get(shown)
         if act is not None:
             act.setChecked(True)
         self.layout_btn.setText(rolling.preset_text(*shown))
+        self.layout_btn.setIcon(icons.icon("grid", "muted"))
 
     def render_current(self):
         started = time.perf_counter()
         batches = self.history.batches()
         n = len(batches)
+        if self._view == "feed":
+            self._update_actions()
+            self._sync_chrome()
+            return
         if n == 0:
             self._show_empty_state()
-            self._bottom_bar.setVisible(False)
             self._current_info = None
             self._chunk_count = 1
             self._update_actions()
+            self._sync_chrome()
             return
 
         self.batch_idx = min(max(0, self.batch_idx), n - 1)
@@ -607,7 +787,7 @@ class MainWindow(QMainWindow):
         tip = "Roll details (Ctrl+I)"
         if rolled:
             tip += f"\nRolled {rolled}"
-        self.info_btn.setToolTip(tip)
+        self.batch_label.setToolTip(tip)
 
         paths = batch["paths"]
         items = self.library.items_for_paths(paths)
@@ -629,45 +809,46 @@ class MainWindow(QMainWindow):
 
         logger.debug("Rendering roll %d/%d page %d/%d: %d of %d items",
                      self.batch_idx + 1, n, self.chunk_idx + 1, chunks, len(view), len(paths))
-        self._bottom_bar.setVisible(True)
-        self.batch_label.setText(f"Roll {self.batch_idx + 1} of {n}")
-        for widget in self._page_widgets:
-            widget.setVisible(chunks > 1)
-        self.view_label.setText(f"Page {self.chunk_idx + 1} of {chunks}")
+        self.batch_label.setText(f"{self.batch_idx + 1} / {n}")
+        self.view_label.setText(f"{self.chunk_idx + 1} / {chunks}")
         self._update_actions()
+        self._sync_chrome()
         logger.debug("render_current took %.1f ms", (time.perf_counter() - started) * 1000)
 
     def _update_actions(self):
         n = self.history.count()
-        has_prev = n > 0 and self.batch_idx > 0
-        has_next = n > 0 and self.batch_idx < n - 1
+        grid = self._view == "grid"
+        has_prev = grid and n > 0 and self.batch_idx > 0
+        has_next = grid and n > 0 and self.batch_idx < n - 1
         self.prev_btn.setEnabled(has_prev)
         self.next_btn.setEnabled(has_next)
         self.chunk_prev.setEnabled(self.chunk_idx > 0)
         self.chunk_next.setEnabled(self.chunk_idx < self._chunk_count - 1)
         self.act_prev_roll.setEnabled(has_prev)
         self.act_next_roll.setEnabled(has_next)
-        self.act_prev_page.setEnabled(self.chunk_idx > 0)
-        self.act_next_page.setEnabled(self.chunk_idx < self._chunk_count - 1)
-        self.act_details.setEnabled(n > 0)
-        self.info_btn.setEnabled(n > 0)
+        self.act_prev_page.setEnabled(grid and self.chunk_idx > 0)
+        self.act_next_page.setEnabled(grid and self.chunk_idx < self._chunk_count - 1)
+        self.act_details.setEnabled(grid and n > 0)
+        self.batch_label.setEnabled(n > 0)
         self.act_clear_history.setEnabled(n > 0)
-        total = getattr(self, "_library_total", self.library.total_count())
-        can_roll = total > 0
+        can_roll = self._library_total > 0
         self.rand_btn.setEnabled(can_roll)
         self.act_randomize.setEnabled(can_roll)
-        if can_roll:
-            self.rand_btn.setToolTip("Roll a new set (Ctrl+R)")
-        elif self.scan_worker is not None:
-            self.rand_btn.setToolTip("Waiting for the library to finish indexing")
-        else:
-            self.rand_btn.setToolTip("The library is empty. Add a folder first (Ctrl+O)")
+        if not can_roll:
+            self.rand_btn.setToolTip(self._roll_tip())
         scanning = self.scan_worker is not None
         self.act_rescan.setEnabled(not scanning and bool(self.settings.get("paths")))
         self.act_rescan.setText("&Rescan library" if not scanning else "Rescanning…")
 
+    def _roll_tip(self):
+        if self._library_total > 0:
+            return "Roll a new set (Ctrl+R)"
+        if self.scan_worker is not None:
+            return "Waiting for the library to finish indexing"
+        return "The library is empty. Add a folder first (Ctrl+O)"
+
     def _show_batch_info(self):
-        if not self.history.count():
+        if not self.history.count() or self._view != "grid":
             return
         logger.debug("Showing roll details for roll %d", self.batch_idx)
         title = f"Roll {self.batch_idx + 1} of {self.history.count()}"
@@ -685,13 +866,13 @@ class MainWindow(QMainWindow):
             video = audio = True
         self.video_chip.setChecked(video)
         self.audio_chip.setChecked(audio)
-        self.statusBar().showMessage("Applied the search and filters from that roll.", 4000)
+        self._toast("Applied the search and filters from that roll.", 4000)
 
     def _change_batch(self, delta):
         target = self.batch_idx + delta
         logger.info("Roll navigation %+d: %d -> %d of %d", delta, self.batch_idx, target,
                     self.history.count())
-        if 0 <= target < self.history.count():
+        if self._view == "grid" and 0 <= target < self.history.count():
             self.batch_idx = target
             self.chunk_idx = 0
             self.render_current()
@@ -704,17 +885,22 @@ class MainWindow(QMainWindow):
 
     def _shift_chunk(self, delta):
         target = self.chunk_idx + delta
-        if not 0 <= target < self._chunk_count:
+        if self._view != "grid" or not 0 <= target < self._chunk_count:
             return
         logger.info("Page shift %+d (from page %d)", delta, self.chunk_idx + 1)
         self.chunk_idx = target
         self.render_current()
 
+    def _pick_preset(self, rows, cols):
+        if self._view == "feed":
+            self._set_view("grid")
+        self._on_grid_changed(rows, cols)
+
     def _on_grid_changed(self, rows, cols):
         logger.info("Grid layout changed to %dx%d", rows, cols)
         if (self.settings.get("layout_memory") or "sticky") == "creation":
             self.settings.set_many({"grid_rows": rows, "grid_cols": cols})
-            self._sync_layout_actions_to(rows, cols)
+            self._sync_layout_button()
             return
         anchor_item = self.chunk_idx * self.grid.capacity()
         if 0 <= self.batch_idx < self.history.count():
@@ -724,10 +910,6 @@ class MainWindow(QMainWindow):
         self.chunk_idx = anchor_item // new_cap if new_cap else 0
         self.render_current()
 
-    def _sync_layout_actions_to(self, rows, cols):
-        self._layout_actions[(rows, cols)].setChecked(True)
-        self.layout_btn.setText(rolling.preset_text(rows, cols))
-
     def reset_filters(self):
         self.search.clear()
         self.case_action.setChecked(not bool(DEFAULTS["ignore_case"]))
@@ -735,7 +917,7 @@ class MainWindow(QMainWindow):
         self.audio_chip.setChecked(bool(DEFAULTS["filter_audio"]))
         self.update_pool_label()
         logger.info("Search and filters reset")
-        self.statusBar().showMessage("Search and filters cleared.", 3000)
+        self._toast("Search and filters cleared.", 2500)
 
     def _confirm(self, title, text, info, ok_text):
         box = QMessageBox(self)
@@ -772,9 +954,121 @@ class MainWindow(QMainWindow):
         ):
             self.library.reset_karma()
             self._invalidate_pool()
-            self.statusBar().showMessage(
-                "Karmic dice reset. Every item has full weight again.", 4000
-            )
+            self._toast("Karmic dice reset. Every item has full weight again.", 4000)
+
+    # --------------------------------------------------------------- feed
+
+    def _set_view(self, view):
+        if view == self._view:
+            self._sync_layout_button()
+            return
+        logger.info("View -> %s", view)
+        if self._view == "feed":
+            self._save_feed()
+            self.feed.stop()
+        self._view = view
+        self.settings.set("view", view)
+        if view == "feed":
+            self._views.setCurrentWidget(self.feed)
+            self.grid.clear_cards()
+            self._start_feed()
+            self.feed.setFocus()
+        else:
+            self._views.setCurrentWidget(self.grid)
+            self._feed_key = None
+            self.render_current()
+        self._sync_layout_button()
+        self._update_actions()
+        self._sync_chrome()
+
+    def _feed_filters_key(self):
+        f = self._filters()
+        return json.dumps([f["query"], f["ignore_case"], f["video"], f["audio"]])
+
+    def _feed_path(self):
+        return os.path.join(data_dir(), FEED_FILE)
+
+    def _load_feed_memory(self):
+        try:
+            with open(self._feed_path(), encoding="utf-8") as fh:
+                saved = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        if not isinstance(saved, dict) or saved.get("v") != 1:
+            return None
+        if time.time() - float(saved.get("savedAt") or 0) > FEED_IDLE_S:
+            return None
+        return saved
+
+    def _forget_feed(self):
+        try:
+            os.remove(self._feed_path())
+        except OSError:
+            pass
+
+    def _save_feed(self):
+        if self._view != "feed" or not self.feed.active() or self._feed_key is None:
+            return
+        snap = self.feed.snapshot()
+        if not snap:
+            return
+        data = {"v": 1, **snap, "key": self._feed_key, "filters": self._filters(),
+                "savedAt": self._last_active}
+        try:
+            atomic_write_json(self._feed_path(), data)
+        except OSError:
+            logger.warning("Could not save the feed position", exc_info=True)
+
+    def _start_feed(self, fresh=False, boot=False):
+        """Show the feed: the remembered one when it still fits, else a new shuffle.
+
+        boot: the app just started, so a remembered feed brings its search back (the
+        type and case filters are settings and must already match)."""
+        self._feed_save.stop()
+        saved = None if fresh else self._load_feed_memory()
+        if boot and saved and isinstance(saved.get("filters"), dict):
+            f = saved["filters"]
+            if (bool(f.get("video")) == self.video_chip.isChecked()
+                    and bool(f.get("audio")) == self.audio_chip.isChecked()
+                    and bool(f.get("ignore_case")) == self._ignore_case()):
+                self.search.setText(str(f.get("query") or ""))
+                self.update_pool_label()
+        key = self._feed_filters_key()
+        restore = saved if saved and saved.get("key") == key else None
+        if restore is None:
+            self._forget_feed()
+        self._feed_key = key
+        self._last_active = time.time()
+        pool = self._filtered_pool() if self._active_kinds() else []
+        if restore is None:
+            self.feed.start(pool, secrets.token_hex(5))
+            return
+        recent = [r for r in restore.get("recent") or [] if isinstance(r, dict)]
+        found = self.library.items_by_ids([r.get("id") for r in recent])
+        entries, anchor_pos, k = [], -1, 0
+        for j, r in enumerate(recent):
+            item = found[k] if k < len(found) else None
+            if item is None or item.id != r.get("id"):
+                continue  # removed from the library since
+            k += 1
+            entries.append((item, r.get("k"), int(r.get("c") or 0), float(r.get("ar") or 0) or
+                            (1.0 if item.kind == "audio" else 16 / 9)))
+            if j <= int(restore.get("anchor_pos", -1)):
+                anchor_pos = len(entries) - 1
+        logger.info("Restoring the feed: %d cards", len(entries))
+        self.feed.start(pool, str(restore.get("seed")), restore={
+            "entries": entries, "cycle": restore.get("cycle"), "after": restore.get("after"),
+            "anchor_pos": anchor_pos, "anchor_delta": restore.get("anchor_delta"),
+        })
+
+    def _feed_filters_changed(self):
+        if self._view == "feed" and self._feed_key is not None \
+                and self._feed_key != self._feed_filters_key():
+            logger.info("Filters changed: new feed")
+            self._start_feed(fresh=True)
+
+    def _show_feed_empty(self):
+        self._show_empty_state(target=self.feed)
 
     # -------------------------------------------------------------- pools
 
@@ -790,10 +1084,13 @@ class MainWindow(QMainWindow):
             matched = sum(counts.get(k, 0) for k in kinds)
         else:
             matched = len(self._filtered_pool())
-        self.count_label.setText(f"{matched:,} of {total:,}")
-        self.count_label.setVisible(getattr(self, "_count_fits", True) and total > 0)
+        noun = "item" if total == 1 else "items"
+        self.count_label.setText(f"{total:,} {noun}" if matched == total
+                                 else f"{matched:,} of {total:,}")
         self._update_clear_visibility()
         self._update_actions()
+        self._sync_chrome()
+        self._feed_filters_changed()
         logger.debug("Count label: %d of %d (kinds=%s, groups=%d)", matched, total, kinds,
                      len(groups))
 
@@ -856,35 +1153,34 @@ class MainWindow(QMainWindow):
             self._copy_path(item)
         elif chosen is act_copy_name:
             QApplication.clipboard().setText(item.title)
-            self.statusBar().showMessage("File name copied.", 2500)
+            self._toast("File name copied.", 2500)
         elif chosen is act_copy_file:
             if not copy_file_to_clipboard(item.path):
                 QApplication.clipboard().setMimeData(file_mime_data(item.path))
-            self.statusBar().showMessage("File copied to the clipboard.", 2500)
+            self._toast("File copied to the clipboard.", 2500)
         elif chosen is act_reveal:
             reveal_in_file_manager(item.path)
         elif chosen is act_remove:
             self.library.remove_paths([item.path])
             self._invalidate_pool()
+            self.feed.remove_item(item.id)
             self.render_current()
             self.update_pool_label()
-            self.statusBar().showMessage(
-                "Removed from the library index. Rescan (F5) to bring it back.", 5000
-            )
+            self._toast("Removed from the library index. Rescan (F5) to bring it back.", 5000)
 
     def _copy_path(self, item):
         QApplication.clipboard().setText(item.path)
-        self.statusBar().showMessage("Path copied.", 2500)
+        self._toast("Path copied.", 2500)
 
     def _launch_player(self, name, cmd, path):
         if not launch(cmd, path):
-            self.statusBar().showMessage(f"Could not start {name}. See the log for details.", 6000)
+            self._toast(f"Could not start {name}. See the log for details.", 6000)
 
     def _open_system(self, item):
         logger.info("Open with system default: %s", item.path)
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(item.path)):
             logger.warning("QDesktopServices.openUrl failed for %s", item.path)
-            self.statusBar().showMessage("No application could open that file.", 6000)
+            self._toast("No application could open that file.", 6000)
 
     def _open_default(self, item):
         wanted = self.settings.get("default_player") or ""
@@ -894,9 +1190,8 @@ class MainWindow(QMainWindow):
             return
         if wanted:
             logger.warning("Default player %r not found, using system default", wanted)
-            self.statusBar().showMessage(
-                f"Default player “{wanted}” was not found. Using the system default.", 5000
-            )
+            self._toast(f"Default player “{wanted}” was not found. Using the system default.",
+                        5000)
         self._open_system(item)
 
     # ------------------------------------------------------------- scans
@@ -909,7 +1204,7 @@ class MainWindow(QMainWindow):
         paths = [str(p) for p in (self.settings.get("paths") or [])]
         norm = [os.path.normcase(os.path.normpath(p)) for p in paths]
         if os.path.normcase(os.path.normpath(folder)) in norm:
-            self.statusBar().showMessage("That folder is already in your library.", 4000)
+            self._toast("That folder is already in your library.", 4000)
             return
         self.settings.set("paths", [*paths, folder])
         self.start_scan()
@@ -923,12 +1218,12 @@ class MainWindow(QMainWindow):
         worker.progressed.connect(self._on_scan_progress)
         worker.finished_scan.connect(self._on_scan_done)
         self.scan_worker = worker
-        self.scan_progress.setVisible(True)
+        self.scan_line.setVisible(True)
         self.scan_label.set_full_text("Starting scan…")
-        self.scan_label.setVisible(True)
         logger.info("Starting scan of %d root(s)", len(roots))
         self._update_actions()
-        if self.history.count() == 0:
+        self._sync_chrome()
+        if self._view == "grid" and self.history.count() == 0:
             self._show_empty_state()
         worker.start()
 
@@ -936,29 +1231,32 @@ class MainWindow(QMainWindow):
         logger.debug("Scan progress: %s", text)
         self.scan_label.set_full_text(text)
         if self._empty_kind == "scanning":
-            self.grid.set_empty_text(text)
+            self._current_view().set_empty_text(text)
 
     def _on_scan_done(self, processed, changed, removed, total):
         logger.info("Scan done: %d files, %d updated, %d removed, total %d",
                     processed, changed, removed, total)
-        self.scan_progress.setVisible(False)
-        self.scan_label.setVisible(False)
+        self.scan_line.setVisible(False)
         self.scan_worker = None
         self._invalidate_pool()
         sender = self.sender()
         if sender is not None:
             sender.deleteLater()
         self.update_pool_label()
-        if self.history.count() == 0 or changed or removed:
+        if self._view == "feed":
+            if self.feed.active():
+                self.feed.set_pool(self._filtered_pool() if self._active_kinds() else [])
+        elif self.history.count() == 0 or changed or removed:
             self.render_current()
-        self.statusBar().showMessage(f"Library updated: {total:,} items.", 4000)
+        self._sync_chrome()
+        self._toast(f"Library updated: {total:,} items.", 3500)
 
     def _refresh_codec_indicator(self):
         ffmpeg = resolve_tool(self.settings.get("ffmpeg_path") or "", "ffmpeg")
         self.codec_btn.setVisible(not ffmpeg)
         self.codec_btn.setToolTip(
-            "ffmpeg was not found, so video thumbnails use the slower built-in decoder.\n"
-            "Click to set it up under Settings ▸ Thumbnails."
+            "Slow thumbnails: ffmpeg was not found, so video thumbnails use the slower "
+            "built-in decoder.\nClick to set it up under Settings ▸ Thumbnails."
         )
 
     def _setup_rescan_timer(self):
@@ -970,31 +1268,41 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------- empty states
 
-    def _show_empty_state(self):
+    def _current_view(self):
+        return self.feed if self._view == "feed" else self.grid
+
+    def _show_empty_state(self, target=None):
+        target = target or self.grid
         total = self.library.total_count()
         if not self.settings.get("paths"):
             self._empty_kind = "no_folders"
-            self.grid.show_empty(
+            target.show_empty(
                 "folder-plus", "Build your library",
                 "Add a folder with videos or music to get started.", "Add folder…",
             )
         elif self.scan_worker is not None and total == 0:
             self._empty_kind = "scanning"
-            self.grid.show_empty(
+            target.show_empty(
                 "refresh", "Indexing your library…", self.scan_label.full_text() or "Starting scan…"
             )
         elif total == 0:
             self._empty_kind = "no_media"
-            self.grid.show_empty(
+            target.show_empty(
                 "folder", "No media found",
                 "None of your folders contain supported audio or video files.", "Open settings",
+            )
+        elif target is self.feed:
+            self._empty_kind = "no_match"
+            target.show_empty(
+                "search", "Nothing matches",
+                "No library items match the current search and filters.", "Clear filters",
             )
         else:
             self._empty_kind = "no_rolls"
             noun = "item" if total == 1 else "items"
-            self.grid.show_empty(
+            target.show_empty(
                 "dice", "Ready when you are",
-                f"{total:,} {noun} in your library. Press Randomize or Ctrl+R.", "Randomize",
+                f"{total:,} {noun} in your library. Press Roll or Ctrl+R.", "Roll",
             )
 
     def _on_empty_action(self):
@@ -1005,6 +1313,8 @@ class MainWindow(QMainWindow):
             self.open_settings("library")
         elif self._empty_kind == "no_rolls":
             self.randomize()
+        elif self._empty_kind == "no_match":
+            self.reset_filters()
 
     # ----------------------------------------------------------- settings
 
@@ -1020,7 +1330,7 @@ class MainWindow(QMainWindow):
             if paths_changed:
                 self.start_scan()
         self._update_actions()
-        if self.history.count() == 0 and not self.scan_worker:
+        if self._view == "grid" and self.history.count() == 0 and not self.scan_worker:
             self._show_empty_state()
 
     def _open_data_folder(self):
@@ -1034,11 +1344,10 @@ class MainWindow(QMainWindow):
             os.makedirs(folder, exist_ok=True)
         except OSError as exc:
             logger.warning("Cannot create %s", folder, exc_info=True)
-            self.statusBar().showMessage(f"Cannot create {folder}: {exc}", 6000)
+            self._toast(f"Cannot create {folder}: {exc}", 6000)
             return
         if not QDesktopServices.openUrl(QUrl.fromLocalFile(folder)):
             logger.warning("QDesktopServices.openUrl failed for folder %s", folder)
-        self.statusBar().showMessage(f"Opened {folder}", 4000)
 
     def _on_theme_chosen(self, key):
         logger.info("Theme chosen: %s", key)
@@ -1058,7 +1367,8 @@ class MainWindow(QMainWindow):
                 apply_theme(app, self.settings.get("theme"))
             self._sync_theme_actions()
         elif key == "card_details":
-            self.grid.set_card_details(self.settings.get("card_details"))
+            for view in (self.grid, self.feed):
+                view.set_card_details(self.settings.get("card_details"))
         elif key == "rescan_interval_sec":
             self._setup_rescan_timer()
         elif key in ("custom_players", "default_player"):
@@ -1066,7 +1376,10 @@ class MainWindow(QMainWindow):
         elif key in ("ffmpeg_path", "ffprobe_path"):
             self._refresh_codec_indicator()
         elif key == "paths":
+            self._sync_roots()
             self._update_actions()
+        elif key == "layout_memory":
+            self._sync_layout_button()
 
     # ------------------------------------------------------------ helpers
 
@@ -1076,12 +1389,13 @@ class MainWindow(QMainWindow):
 
     def _escape(self):
         logger.debug("Escape pressed")
+        view = self._current_view()
         if self.search.text():
             self.search.clear()
         elif self._filters_dirty():
             self.reset_filters()
-        elif self.grid.has_selection():
-            self.grid.clear_selection()
+        elif view.has_selection():
+            view.clear_selection()
         else:
             self.setFocus()
 
@@ -1101,7 +1415,9 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event):
         logger.info("Main window closing")
+        self._save_feed()
         self.settings.set("win_geometry", bytes(self.saveGeometry().toBase64()).decode("ascii"))
+        QApplication.instance().removeEventFilter(self)
         if self.scan_worker is not None:
             self.scan_worker.stop()
             self.scan_worker.wait(2000)

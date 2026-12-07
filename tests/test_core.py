@@ -126,6 +126,33 @@ def test_scale_filter_squares_pixels_then_fits_width():
     assert scale_filter(512) == "scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,512)':-2"
 
 
+def test_fit_grid_fits_flips_and_scrolls():
+    from librand.ui.layout_math import fit_grid
+
+    wide = fit_grid(1200, 700, 2, 3, 6)
+    assert (wide.rows, wide.cols, wide.flipped) == (2, 3, False)
+    assert wide.width <= 1200 and wide.height <= 700 + 0.01
+    assert abs(wide.card_w / wide.card_h - 16 / 9) < 1e-9
+    tall = fit_grid(600, 1000, 2, 3, 6)
+    assert (tall.rows, tall.cols, tall.flipped) == (3, 2, True)  # turned on its side
+    assert tall.width <= 600 and tall.height <= 1000 + 0.01
+    narrow = fit_grid(320, 400, 4, 5, 20)
+    assert narrow.cols < 5 and narrow.width <= 320  # too narrow: fewer columns, scrolls
+    few = fit_grid(1200, 700, 4, 4, 2)  # a short last page keeps the full layout's card size
+    assert few.cols == 4 and few.rows == 1
+
+
+def test_masonry_fills_the_shortest_column_and_caps_tall_cards():
+    from librand.ui.layout_math import Masonry, feed_columns
+
+    assert feed_columns(390) == 1 and feed_columns(1280) == 4 and feed_columns(5000) == 6
+    m = Masonry(2, 300, 6, 500)
+    assert m.place(16 / 9) == (0, 0, 168.75)
+    assert m.place(1.0) == (1, 0, 300)
+    assert m.place(16 / 9)[0:2] == (0, 174.75)
+    assert m.place(0.2)[2] == 500  # very tall: capped (letterboxed)
+
+
 def test_feed_order_pages_by_key_and_survives_pool_changes():
     from collections import namedtuple
 

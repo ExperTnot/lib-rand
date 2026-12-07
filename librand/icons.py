@@ -12,7 +12,7 @@ Public API:
 
 Names: search, case, dice, grid, chevron-left, chevron-right, chevron-down, info, play, folder,
 folder-plus, copy, trash, settings, refresh, video, audio, close, check, warning, plus, edit,
-history, image, external, keyboard, sliders.
+history, image, external, keyboard, sliders, chevron-up, more, feed.
 """
 
 import math
@@ -261,7 +261,24 @@ def _sliders(p):
         _dot(p, kx, y, 1.9)
 
 
+def _chev_u(p):
+    p.drawPath(_poly([(3.5, 10), (8, 5.5), (12.5, 10)]))
+
+
+def _more(p):
+    for x in (3.6, 8, 12.4):
+        _dot(p, x, 8, 1.25)
+
+
+def _feed(p):
+    """Masonry: two columns of cards with different heights."""
+    cards = ((2.2, 2.2, 5.2, 7), (2.2, 11.2, 5.2, 2.6), (8.6, 2.2, 5.2, 3.6), (8.6, 7.8, 5.2, 6))
+    for rect in cards:
+        p.drawRoundedRect(QRectF(*rect), 1.2, 1.2)
+
+
 _DRAW = {
+    "chevron-up": _chev_u, "more": _more, "feed": _feed,
     "search": _search, "case": _case, "dice": _dice, "grid": _grid,
     "chevron-left": _chev_l, "chevron-right": _chev_r, "chevron-down": _chev_d,
     "info": _info, "play": _play, "folder": _folder, "folder-plus": _folder_plus,

@@ -1,3 +1,10 @@
+"""A media card: thumbnail with the title overlaid, a type/size badge and a ⋯ button.
+
+The card paints everything itself (one widget per card, no child widgets), the same
+design as the web app's cards. Selection is a ring drawn in the RING px margin around
+the thumbnail, so views place cards RING px larger on each side than the thumbnail.
+"""
+
 import logging
 import math
 import sys
@@ -5,44 +12,37 @@ import uuid
 import weakref
 from pathlib import Path
 
-from PySide6.QtCore import (
-    QMimeData,
-    QPoint,
-    QPointF,
-    QRect,
-    QRectF,
-    QSize,
-    Qt,
-    QTimer,
-    QUrl,
-    Signal,
+from PySide6.QtCore import QMimeData, QPoint, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (
+    QColor,
+    QDrag,
+    QFont,
+    QFontMetrics,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPixmap,
 )
-from PySide6.QtGui import QColor, QDrag, QFont, QFontMetricsF, QPainter, QPainterPath, QPixmap
-from PySide6.QtWidgets import QApplication, QFrame, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
-from .. import icons
+from .. import icons, theme
 from ..thumbs import placeholder_image
 from ..winshell import start_file_drag
-from .elided_label import ElidedLabel
+from .elided_label import wrap_elided
 
 logger = logging.getLogger(__name__)
 
+RING = 3                 # selection ring margin around the thumbnail
+RADIUS = 8
 DRAG_PIXMAP_WIDTH = 160
-THUMB_RADIUS = 8
-BADGE_SIZE = 22
-BADGE_MARGIN = 6
-CHIP_MARGIN = 8
-CHIP_PAD_X = 6
-CHIP_PAD_Y = 2
-CHIP_FONT_PX = 11
-CHIP_RADIUS = 6
 PLACEHOLDER_SIZE = (384, 216)
 SMOOTH_DELAY_MS = 120
 SIZE_UNIT = 1000.0
 SIZE_DECIMALS_LIMIT = 100
 MIN_PAINT = 2
-BADGE_MIN_W = 60
-BADGE_MIN_H = 44
+SMALL_CARD = 200         # below: one title line, no folder, no size in the badge
+TINY_CARD = 130          # below: no badge, smaller ⋯
+COVER_TOLERANCE = 0.02   # image and box ratios this close: fill (cover) instead of letterbox
 
 
 def file_mime_data(path):
@@ -68,7 +68,7 @@ def human_size(num):
 def card_meta(item):
     ext = Path(item.path).suffix.lstrip(".").upper()
     size = human_size(item.size)
-    return f"{ext} \u00b7 {size}" if ext else size
+    return f"{ext} · {size}" if ext else size
 
 
 class _ResizeGate:
@@ -106,43 +106,60 @@ def resize_gate():
     return _gate[0]
 
 
-class ThumbView(QWidget):
-    """Paints an image cover-cropped into the card's rounded top, with a kind badge."""
+def _font(base, px, weight=QFont.Weight.Normal):
+    f = QFont(base)
+    f.setPixelSize(px)
+    f.setWeight(weight)
+    return f
 
-    def __init__(self, kind="video", parent=None):
+
+class MediaCard(QWidget):
+    activated = Signal(object)
+    menu_requested = Signal(object, object)
+    picked = Signal(object)
+
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(40)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self._kind = kind
+        self.item = None
+        self.token = uuid.uuid4().hex
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent, False)
+        self._folder = ""
+        self._fit = "cover"
         self._image = None
         self._has_real = False
         self._pm = None
         self._pm_key = None
         self._pm_fast = False
-        self._badge_kind = None
-        self._badge_pm = None
-        self._chip_text = ""
-        self._chip_visible = False
+        self._details = "hover"
+        self._hover = False
+        self._more_hover = False
+        self._marked = False
+        self._press_pos = None
+        self._ext = ""
+        self._size = ""
+        self._text_key = None
+        self._text = ("", "")
 
-    def has_image(self):
-        return self._has_real
+    # ------------------------------------------------------------------ content
 
-    def set_kind(self, kind):
-        if kind != self._kind:
-            self._kind = kind
-            self._badge_pm = None
-            self.update()
-
-    def set_chip(self, text):
-        if text != self._chip_text:
-            self._chip_text = text
-            self.update()
-
-    def set_chip_visible(self, visible):
-        visible = bool(visible)
-        if visible != self._chip_visible:
-            self._chip_visible = visible
-            self.update()
+    def set_item(self, item, folder=""):
+        """Re-target this (pooled) card at a new item; always issues a fresh thumbnail token."""
+        self.item = item
+        self.token = uuid.uuid4().hex
+        self._press_pos = None
+        self._folder = folder
+        self._ext = Path(item.path).suffix.lstrip(".").upper()
+        self._size = human_size(item.size)
+        self._text_key = None
+        placeholder = placeholder_image(item.kind, item.path, QSize(*PLACEHOLDER_SIZE))
+        self.set_image(placeholder, real=False)
+        self.setToolTip(
+            f"{item.title}\n{item.path}\n{card_meta(item)}\n"
+            "Double-click to play · drag into a player"
+        )
+        self.set_marked(False)
 
     def set_image(self, image, real=True):
         self._image = image
@@ -150,186 +167,225 @@ class ThumbView(QWidget):
         self._pm_key = None
         self.update()
 
+    def has_image(self):
+        return self._has_real
+
+    def set_fit(self, fit):
+        """"cover" fills the box (grid); "auto" letterboxes when the ratios differ (feed)."""
+        if fit != self._fit:
+            self._fit = fit
+            self._pm_key = None
+            self.update()
+
+    def set_details_mode(self, mode):
+        self._details = mode if mode in ("hover", "always", "never") else "hover"
+        self.update()
+
+    def set_marked(self, marked):
+        marked = bool(marked)
+        if marked != self._marked:
+            self._marked = marked
+            self.update()
+
+    def is_marked(self):
+        return self._marked
+
     def current_pixmap(self):
         return self._pm
+
+    # ----------------------------------------------------------------- geometry
+
+    def _box(self):
+        return QRectF(self.rect()).adjusted(RING, RING, -RING, -RING)
+
+    def _more_rect(self):
+        box = self._box()
+        size = 24 if box.width() < TINY_CARD else 28
+        return QRectF(box.right() - 4 - size, box.top() + 4, size, size)
+
+    def _show_more(self):
+        return self._hover or self._marked
+
+    def _show_badge(self):
+        if self._box().width() < TINY_CARD or self._details == "never":
+            return False
+        return self._details == "always" or self._hover or self._marked
+
+    # ------------------------------------------------------------------- paint
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         resize_gate().touch()
 
-    def _build_pixmap(self, dpr, fast):
+    def _build_pixmap(self, dpr, fast, box):
         img = self._image
-        tw = max(1, math.ceil(self.width() * dpr))
-        th = max(1, math.ceil(self.height() * dpr))
+        tw = max(1, math.ceil(box.width() * dpr))
+        th = max(1, math.ceil(box.height() * dpr))
         iw, ih = img.width(), img.height()
         if iw <= 0 or ih <= 0:
             return None
-        if iw * th > ih * tw:
-            cw, ch = max(1, round(ih * tw / th)), ih
-        else:
-            cw, ch = iw, max(1, round(iw * th / tw))
-        src = img.copy(QRect((iw - cw) // 2, (ih - ch) // 2, cw, ch))
         mode = (Qt.TransformationMode.FastTransformation if fast
                 else Qt.TransformationMode.SmoothTransformation)
-        pm = QPixmap.fromImage(src.scaled(tw, th, Qt.AspectRatioMode.IgnoreAspectRatio, mode))
+        letterbox = (self._fit == "auto" and self._has_real
+                     and abs((iw / ih) / (tw / th) - 1) > COVER_TOLERANCE)
+        if letterbox:
+            scaled = img.scaled(tw, th, Qt.AspectRatioMode.KeepAspectRatio, mode)
+        else:
+            scaled = img.scaled(tw, th, Qt.AspectRatioMode.KeepAspectRatioByExpanding, mode)
+            x = max(0, (scaled.width() - tw) // 2)
+            y = max(0, (scaled.height() - th) // 2)
+            scaled = scaled.copy(x, y, tw, th)
+        pm = QPixmap.fromImage(scaled)
         pm.setDevicePixelRatio(dpr)
         return pm
 
     def paintEvent(self, _event):
-        if self._image is None or self.width() < MIN_PAINT or self.height() < MIN_PAINT:
+        box = self._box()
+        if self.item is None or box.width() < MIN_PAINT or box.height() < MIN_PAINT:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        if self._marked:
+            soft = theme.color("accentSoft")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(soft)
+            p.drawRoundedRect(QRectF(self.rect()), RADIUS + RING, RADIUS + RING)
+            p.setBrush(theme.color("accent"))
+            p.drawRoundedRect(box.adjusted(-2, -2, 2, 2), RADIUS + 2, RADIUS + 2)
+        clip = QPainterPath()
+        clip.addRoundedRect(box, RADIUS, RADIUS)
+        p.setClipPath(clip)
+        p.fillRect(box, theme.color("card"))
+        self._paint_image(p, box)
+        self._paint_text(p, box)
+        if self._show_badge():
+            self._paint_badge(p, box)
+        if self._show_more():
+            self._paint_more(p)
+
+    def _paint_image(self, p, box):
+        if self._image is None:
             return
         dpr = self.devicePixelRatioF()
         gate = resize_gate()
-        key = (self.width(), self.height(), dpr, self._image.cacheKey())
+        key = (round(box.width()), round(box.height()), dpr, self._image.cacheKey(), self._fit)
         if self._pm is None or key != self._pm_key or (self._pm_fast and not gate.active):
             self._pm_fast = gate.active
-            self._pm = self._build_pixmap(dpr, self._pm_fast)
+            self._pm = self._build_pixmap(dpr, self._pm_fast, box)
             self._pm_key = key
             if self._pm_fast:
                 gate.defer(self)
         if self._pm is None:
             return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        clip = QPainterPath()
-        r = THUMB_RADIUS
-        clip.addRoundedRect(QRectF(0, 0, self.width(), self.height() + r), r, r)
-        p.setClipPath(clip)
-        p.drawPixmap(0, 0, self._pm)
-        self._paint_badge(p, dpr)
-        self._paint_chip(p)
+        pw = self._pm.width() / dpr
+        ph = self._pm.height() / dpr
+        if pw < box.width() - 0.5 or ph < box.height() - 0.5:
+            p.fillRect(box, QColor(0, 0, 0))  # letterbox
+        p.drawPixmap(QPointF(box.x() + (box.width() - pw) / 2, box.y() + (box.height() - ph) / 2),
+                     self._pm)
 
-    def _paint_badge(self, p, dpr):
-        if self.width() < BADGE_MIN_W or self.height() < BADGE_MIN_H:
-            return
-        rect = QRectF(BADGE_MARGIN, BADGE_MARGIN, BADGE_SIZE, BADGE_SIZE)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 140))
-        p.drawRoundedRect(rect, 6, 6)
-        if self._badge_pm is None or self._badge_kind != self._kind:
-            ic = icons.icon("video" if self._kind == "video" else "audio", "#ffffff", 14)
-            self._badge_pm = ic.pixmap(QSize(14, 14), dpr)
-            self._badge_kind = self._kind
-        pm = self._badge_pm
-        pos = rect.center() - QPointF(pm.width() / pm.devicePixelRatio() / 2,
-                                      pm.height() / pm.devicePixelRatio() / 2)
-        p.drawPixmap(pos, pm)
+    def _layout_text(self, width):
+        small = width < SMALL_CARD
+        key = (round(width), small, self.item.title, self._folder, self.font().family())
+        if key != self._text_key:
+            title_font = _font(self.font(), 12 if small else 13, QFont.Weight.DemiBold)
+            title = wrap_elided(self.item.title, QFontMetrics(title_font), int(width),
+                                1 if small else 2)
+            sub = ""
+            if not small and self._folder:
+                sub_fm = QFontMetrics(_font(self.font(), 11))
+                sub = sub_fm.elidedText(self._folder, Qt.TextElideMode.ElideRight, int(width))
+            self._text = (title, sub)
+            self._text_key = key
+        return self._text, small
 
-    def _paint_chip(self, p):
-        if not (self._chip_visible and self._chip_text):
-            return
-        font = QFont(self.font())
-        font.setPixelSize(CHIP_FONT_PX)
-        fm = QFontMetricsF(font)
-        w = fm.horizontalAdvance(self._chip_text) + 2 * CHIP_PAD_X
-        h = fm.height() + 2 * CHIP_PAD_Y
-        max_w = self.width() - 2 * CHIP_MARGIN
-        if max_w < BADGE_MIN_W or self.height() < BADGE_MIN_H:
-            return
-        w = min(w, max_w)
-        rect = QRectF(self.width() - CHIP_MARGIN - w, self.height() - CHIP_MARGIN - h, w, h)
+    def _paint_text(self, p, box):
+        pad_x = 6 if box.width() < SMALL_CARD else 8
+        (title, sub), small = self._layout_text(box.width() - 2 * pad_x)
+        title_font = _font(self.font(), 12 if small else 13, QFont.Weight.DemiBold)
+        sub_font = _font(self.font(), 11)
+        tfm, sfm = QFontMetrics(title_font), QFontMetrics(sub_font)
+        lines = title.split("\n") if title else []
+        text_h = len(lines) * tfm.lineSpacing() + (sfm.height() + 1 if sub else 0)
+        bottom_pad = 4 if small else 6
+        shade_h = text_h + bottom_pad + (16 if small else 22)
+        shade = QRectF(box.left(), box.bottom() - shade_h, box.width(), shade_h)
+        grad = QLinearGradient(shade.topLeft(), shade.bottomLeft())
+        grad.setColorAt(0.0, QColor(0, 0, 0, 0))
+        grad.setColorAt(0.45, QColor(0, 0, 0, 115))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 209))
+        p.fillRect(shade, grad)
+        y = box.bottom() - bottom_pad - text_h
+        p.setFont(title_font)
+        for line in lines:
+            base = y + tfm.ascent()
+            p.setPen(QColor(0, 0, 0, 128))
+            p.drawText(QPointF(box.left() + pad_x, base + 1), line)
+            p.setPen(QColor(255, 255, 255))
+            p.drawText(QPointF(box.left() + pad_x, base), line)
+            y += tfm.lineSpacing()
+        if sub:
+            p.setFont(sub_font)
+            p.setPen(QColor(255, 255, 255, 199))
+            p.drawText(QPointF(box.left() + pad_x, y + 1 + sfm.ascent()), sub)
+
+    def _paint_badge(self, p, box):
+        ext_font = _font(self.font(), 11, QFont.Weight.Bold)
+        size_font = _font(self.font(), 11, QFont.Weight.Medium)
+        efm, sfm = QFontMetrics(ext_font), QFontMetrics(size_font)
+        show_size = box.width() >= SMALL_CARD
+        ext = self._ext or ("VIDEO" if self.item.kind == "video" else "AUDIO")
+        w = efm.horizontalAdvance(ext) + 12
+        if show_size:
+            w += 5 + sfm.horizontalAdvance(self._size)
+        h = efm.height() + 2
+        rect = QRectF(box.left() + 6, box.top() + 6, w, h)
         p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QColor(0, 0, 0, 140))
-        p.drawRoundedRect(rect, CHIP_RADIUS, CHIP_RADIUS)
-        p.setFont(font)
+        p.setBrush(QColor(10, 11, 14, 158))
+        p.drawRoundedRect(rect, 5, 5)
+        p.setFont(ext_font)
         p.setPen(QColor(255, 255, 255))
-        text = fm.elidedText(self._chip_text, Qt.TextElideMode.ElideRight, w - 2 * CHIP_PAD_X)
-        p.drawText(rect, Qt.AlignmentFlag.AlignCenter, text)
+        base = rect.top() + 1 + efm.ascent()
+        p.drawText(QPointF(rect.left() + 6, base), ext)
+        if show_size:
+            p.setFont(size_font)
+            p.setPen(QColor(255, 255, 255, 217))
+            p.drawText(QPointF(rect.left() + 6 + efm.horizontalAdvance(ext) + 5, base), self._size)
 
+    def _paint_more(self, p):
+        rect = self._more_rect()
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(10, 11, 14, 200 if self._more_hover else 140))
+        p.drawRoundedRect(rect, 7, 7)
+        pm = icons.pixmap("more", "#ffffff", 16, self.devicePixelRatioF())
+        p.drawPixmap(QPointF(rect.center().x() - 8, rect.center().y() - 8), pm)
 
-class MediaCard(QFrame):
-    activated = Signal(object)
-    menu_requested = Signal(object, object)
-    picked = Signal(object)
-
-    def __init__(self, item=None, parent=None):
-        super().__init__(parent)
-        self.setObjectName("MediaCard")
-        self.item = None
-        self.token = uuid.uuid4().hex
-        self._press_pos = None
-        self._marked = False
-        self.setProperty("selected", False)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumSize(120, 90)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 2)
-        layout.setSpacing(0)
-        self.thumb = ThumbView()
-        self.title = ElidedLabel("")
-        self.title.setObjectName("CardTitle")
-        self._details = "hover"
-        self._hover = False
-        self._text = text = QWidget()
-        text_lay = QVBoxLayout(text)
-        text_lay.setContentsMargins(10, 8, 10, 8)
-        text_lay.setSpacing(0)
-        text_lay.addWidget(self.title)
-        layout.addWidget(self.thumb, 1)
-        layout.addWidget(text, 0)
-        if item is not None:
-            self.set_item(item)
-
-    def set_item(self, item):
-        """Re-target this (pooled) card at a new item; always issues a fresh thumbnail token."""
-        self.item = item
-        self.token = uuid.uuid4().hex
-        self._press_pos = None
-        self.thumb.set_kind(item.kind)
-        self.thumb.set_image(
-            placeholder_image(item.kind, item.path, QSize(*PLACEHOLDER_SIZE)), real=False
-        )
-        self.title.set_full_text(item.title)
-        meta = card_meta(item)
-        self.thumb.set_chip(meta)
-        self._hover = self.underMouse()
-        self._sync_chip()
-        self.setToolTip(
-            f"{item.title}\n{item.path}\n{meta}\nDouble-click to play \u00b7 drag into a player"
-        )
-        self.set_marked(False)
-
-    def set_image(self, image):
-        self.thumb.set_image(image)
-
-    def set_details_mode(self, mode):
-        self._details = mode if mode in ("hover", "always", "never") else "hover"
-        self._sync_chip()
-
-    def _sync_chip(self):
-        if self._details == "always":
-            show = True
-        elif self._details == "hover":
-            show = self._hover or self._marked
-        else:
-            show = False
-        self.thumb.set_chip_visible(show)
+    # ------------------------------------------------------------------- mouse
 
     def enterEvent(self, event):
         self._hover = True
-        self._sync_chip()
+        self.update()
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hover = False
-        self._sync_chip()
+        self._more_hover = False
+        self.update()
         super().leaveEvent(event)
 
-    def set_marked(self, marked):
-        marked = bool(marked)
-        if marked == self._marked and self.property("selected") == marked:
-            return
-        self._marked = marked
-        self._sync_chip()
-        self.setProperty("selected", marked)
-        style = self.style()
-        style.unpolish(self)
-        style.polish(self)
-
     def mousePressEvent(self, event):
+        if self.item is None:
+            return
         if event.button() == Qt.MouseButton.LeftButton:
-            self._press_pos = event.position().toPoint()
+            pos = event.position()
+            if self._more_rect().contains(pos):
+                self._press_pos = None
+                self.picked.emit(self.item)
+                anchor = self._more_rect().bottomLeft().toPoint() + QPoint(0, 4)
+                self.menu_requested.emit(self.item, self.mapToGlobal(anchor))
+                return
+            self._press_pos = pos.toPoint()
             logger.info("Card pressed: %s", self.item.path)
             self.picked.emit(self.item)
         else:
@@ -337,6 +393,10 @@ class MediaCard(QFrame):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        over = self._more_rect().contains(event.position())
+        if over != self._more_hover:
+            self._more_hover = over
+            self.update()
         if (self._press_pos is not None
                 and event.buttons() & Qt.MouseButton.LeftButton
                 and (event.position().toPoint() - self._press_pos).manhattanLength()
@@ -350,7 +410,7 @@ class MediaCard(QFrame):
         super().mouseReleaseEvent(event)
 
     def _drag_pixmap(self):
-        thumb = self.thumb.current_pixmap()
+        thumb = self._pm
         if thumb is None or thumb.isNull():
             return None
         img = thumb.toImage()
@@ -383,17 +443,20 @@ class MediaCard(QFrame):
         if preview is not None:
             drag.setPixmap(preview)
             drag.setHotSpot(QPoint(preview.width() // 2, preview.height() // 2))
-        self._press_pos = None
         result = drag.exec(Qt.DropAction.CopyAction)
         logger.info("Drag finished: %s -> %s", self.item.path, result)
 
     def mouseDoubleClickEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton:
+        if self.item is not None and event.button() == Qt.MouseButton.LeftButton:
+            if self._more_rect().contains(event.position()):
+                return
             logger.info("Card double-clicked: %s", self.item.path)
             self.activated.emit(self.item)
         super().mouseDoubleClickEvent(event)
 
     def contextMenuEvent(self, event):
         event.accept()
+        if self.item is None:
+            return
         logger.info("Card context menu: %s", self.item.path)
         self.menu_requested.emit(self.item, event.globalPos())

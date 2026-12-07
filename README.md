@@ -18,9 +18,19 @@ that deprioritizes anything you have seen recently. Cross-platform
   clears everything. The randomizer only rolls from media that matches.
 - **Dynamic thumbnail grid** — layouts of 1, 2, 4, 6, 9, 12, 16, 20, 30, 48
   items per page, picked from the layout button or **View ▸ Layout**. Cards
-  resize fluidly; file type and size appear on hover (configurable in
-  Settings ▸ Appearance). Keyboard: arrows move the selection, Enter plays,
+  keep a 16:9 shape and the roll is fitted to the window; in a tall window a
+  wide layout turns on its side (2×3 shows as 3 rows of 2) when that gives
+  bigger cards. Titles and folders sit on the thumbnail; file type and size
+  appear on hover (configurable in Settings ▸ Appearance) and the ⋯ button
+  opens the card menu. Keyboard: arrows move the selection, Enter plays,
   Ctrl+C copies the path, the menu key opens the card menu.
+- **Feed** — **Layout ▸ Feed** shows an endless shuffle of everything that
+  matches the search and filters, in columns that follow the window width.
+  Thumbnails keep their own shape (nothing is cropped). When every match has
+  been shown it reshuffles and keeps going. The feed and your place in it are
+  remembered across restarts until you shuffle (Ctrl+R), change the filters or
+  leave it alone for 2 hours. It never touches roll history or karma. Cards
+  far behind you are let go, so long sessions stay fast.
 - **Karmic dice** — two strategies, switchable anytime in Settings:
   - *Pool window* (default): the last N picks (N as count or % of library)
     are pushed out — the most recent at ~0% chance, ramping linearly back to
@@ -30,7 +40,8 @@ that deprioritizes anything you have seen recently. Cross-platform
   No item repeats within a single roll either way. Reset the memory with
   **Library ▸ Reset karmic dice**.
 - **Roll history** — every roll is kept and shown; step through previous
-  rolls with ‹ › in the bottom bar (Alt+←/→). Each roll remembers its exact
+  rolls with ‹ › in the toolbar (Alt+←/→; in a narrow window they move to a
+  bar at the bottom). Each roll remembers its exact
   media set and grid layout. When a roll has more items than the layout
   shows, a page switcher appears (PgUp/PgDn). The ⓘ button (Ctrl+I) shows how
   the roll was generated (search, filters, strategy, layout, time) and can
@@ -41,7 +52,7 @@ that deprioritizes anything you have seen recently. Cross-platform
   seeks ~12% into the video); falls back to Qt's native decoder; audio shows
   embedded cover art (via mutagen) or a generated placeholder. Everything is
   cached on disk keyed by file identity, plus an in-memory LRU. If ffmpeg is
-  missing, a "Slow thumbnails" hint appears in the status bar; Settings ▸
+  missing, a warning button appears in the toolbar; Settings ▸
   Thumbnails shows which tools are in use and can clear the cache.
 - **Open in your player** — double-click (or Enter) plays with the system
   default or a player you choose in Settings ▸ Players; drag a card straight
