@@ -42,8 +42,11 @@ def resolve_tool(configured, name):
     return shutil.which(name)
 
 
+THUMB_VERSION = 2  # bump when thumbnails change (2: square pixels for anamorphic video)
+
+
 def cache_key(path, size, mtime, width):
-    raw = f"{os.path.normcase(path)}|{size}|{mtime}|{width}"
+    raw = f"{os.path.normcase(path)}|{size}|{mtime}|{width}|v{THUMB_VERSION}"
     return hashlib.sha1(raw.encode("utf-8", "surrogateescape")).hexdigest()
 
 
@@ -110,13 +113,19 @@ def _run_ffmpeg(args, dst, label):
                 pass
 
 
+def scale_filter(width):
+    """Square the pixels first (anamorphic video would come out squashed), then fit the
+    width; both sides stay even for the JPEG encoder. An unset sample aspect counts as 1."""
+    return f"scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,{int(width)})':-2"
+
+
 def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
     duration = probe_duration(ffprobe, src) if ffprobe else probe_duration_ffmpeg(ffmpeg, src)
     seeks = []
     if duration:
         seeks.append(max(0.3, min(duration * 0.12, 240.0)))
     seeks += [5.0, 0.0]
-    vf = f"scale='min(iw,{int(width)})':-2"
+    vf = scale_filter(width)
     for seek_s in seeks:
         args = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{seek_s:.3f}", "-i", src, "-frames:v", "1",
@@ -128,7 +137,7 @@ def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
 
 def extract_cover_ffmpeg(ffmpeg, src, dst, width):
     """Write an audio file's embedded cover (scaled to width) as JPEG."""
-    vf = f"scale='min(iw,{int(width)})':-2"
+    vf = scale_filter(width)
     args = [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
             "-i", src, "-an", "-frames:v", "1", "-vf", vf, "-q:v", "4"]
     return _run_ffmpeg(args, dst, f"cover {src}")

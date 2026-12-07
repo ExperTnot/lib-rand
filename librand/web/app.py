@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from .. import __version__
 from ..constants import DEFAULTS, GRID_PRESETS, RESCAN_INTERVALS, THUMB_QUALITY
+from ..core import media
 from ..core import roll as rolling
 from .auth import LINK_TTL_S, SESSION_COOKIE, SESSION_TTL_S, Signer
 from .state import AppState, PathError
@@ -139,7 +140,7 @@ def _item_json(state, signer, item):
         "name": name or rel,
         "folder": folder,
         "playable": ext in BROWSER_TYPES,
-        "v": f"{int(item.mtime)}-{item.size}",
+        "v": f"{int(item.mtime)}-{item.size}-{media.THUMB_VERSION}",
         "file": _file_url(signer, item),
     }
 

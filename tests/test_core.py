@@ -118,3 +118,9 @@ def test_auth_tokens_expire_and_bind_purpose():
     assert not signer.verify("file:1", token, now=1061)
     assert not signer.verify("file:2", token, now=1030)
     assert not Signer("secret", "other").verify("file:1", token, now=1030)
+
+
+def test_scale_filter_squares_pixels_then_fits_width():
+    from librand.core.media import scale_filter
+
+    assert scale_filter(512) == "scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,512)':-2"
