@@ -827,23 +827,37 @@ function copyText(text, label) {
 }
 
 /* execCommand copy; the contentEditable dance is what iOS Safari needs over plain http. */
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+
+/* Plain-http fallback (no Clipboard API there): copy from a focused, selected textarea. */
 function legacyCopy(text) {
+  const before = document.activeElement;
   const ta = document.createElement("textarea");
   ta.value = text;
-  ta.contentEditable = "true";
-  ta.readOnly = false;
-  ta.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;font-size:16px";
+  ta.setAttribute("aria-hidden", "true");
+  // Inside the viewport but invisible; 16px stops iOS from zooming in on focus.
+  ta.style.cssText = "position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;outline:0;box-shadow:none;background:transparent;opacity:0;font-size:16px";
   document.body.appendChild(ta);
-  const range = document.createRange();
-  range.selectNodeContents(ta);
-  const sel = window.getSelection();
-  sel.removeAllRanges();
-  sel.addRange(range);
+  if (isIOS) {
+    // iOS Safari only copies a contentEditable selection made with a Range.
+    ta.contentEditable = "true";
+    const range = document.createRange();
+    range.selectNodeContents(ta);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+  } else {
+    ta.readOnly = true;
+    ta.focus({ preventScroll: true });
+    ta.select();
+  }
   ta.setSelectionRange(0, text.length);
   let ok = false;
   try { ok = document.execCommand("copy"); } catch { ok = false; }
-  sel.removeAllRanges();
+  window.getSelection().removeAllRanges();
   ta.remove();
+  if (before && before.isConnected && typeof before.focus === "function") before.focus({ preventScroll: true });
   return ok;
 }
 
