@@ -1,0 +1,14 @@
+{
+  "name": "lib·rand",
+  "short_name": "lib·rand",
+  "description": "Random media roulette for your library",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#141519",
+  "theme_color": "#141519",
+  "icons": [
+    { "src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml" },
+    { "src": "/static/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }
+  ]
+}

@@ -1,0 +1,11 @@
+**/__pycache__
+**/*.pyc
+.venv
+.git
+.github
+.ruff_cache
+.pytest_cache
+.claude
+tests
+dist
+build

@@ -7,3 +7,5 @@ build/
 *.spec
 *.egg-info/
 .DS_Store
+webdata/
+.pytest_cache/

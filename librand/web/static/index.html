@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#111216">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="lib·rand">
+  <title>lib·rand</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+  <link rel="manifest" href="/static/manifest.webmanifest">
+  <link rel="stylesheet" href="/static/app.css">
+  <script>
+    try {
+      var t = localStorage.getItem("librand.theme");
+      if (t === "dark" || t === "light") document.documentElement.dataset.theme = t;
+    } catch (e) { /* storage unavailable */ }
+  </script>
+</head>
+<body>
+  <div id="app" hidden>
+    <!-- Top bar: everything on desktop; search + settings on phones. -->
+    <header class="topbar" id="topbar">
+      <span class="brand desk-only" aria-hidden="true" data-icon="dice"></span>
+      <div class="search" role="search">
+        <span class="search-icon" data-icon="search"></span>
+        <input id="search" type="search" placeholder="Search" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Search (space = AND, | = OR)" title="space = AND, | = OR">
+        <span class="search-count phone-only" data-bind="count-short"></span>
+        <button class="search-clear" type="button" data-act="clear-filters" aria-label="Clear search and filters" title="Clear search and filters (Esc)" data-icon="close" hidden></button>
+        <button class="case-btn" type="button" data-act="toggle-case" aria-pressed="false" title="Match case">Aa</button>
+      </div>
+      <div class="seg desk-only" role="group" aria-label="Media types">
+        <button type="button" data-act="toggle-video" aria-pressed="true" aria-label="Video" title="Video"><span data-icon="video"></span><span class="lbl">Video</span></button>
+        <button type="button" data-act="toggle-audio" aria-pressed="true" aria-label="Audio" title="Audio"><span data-icon="audio"></span><span class="lbl">Audio</span></button>
+      </div>
+      <span class="count desk-only" data-bind="count"></span>
+      <span class="grow desk-only"></span>
+      <div class="nav desk-only" data-bind="nav">
+        <button class="ibtn" type="button" data-act="prev-roll" aria-label="Previous roll" title="Previous roll (Alt+←)" data-icon="chevron-left"></button>
+        <button class="nav-label" type="button" data-act="roll-info" title="Roll details (Ctrl+I)" data-bind="roll-label"></button>
+        <button class="ibtn" type="button" data-act="next-roll" aria-label="Next roll" title="Next roll (Alt+→)" data-icon="chevron-right"></button>
+      </div>
+      <div class="nav pages desk-only" data-bind="pages">
+        <button class="ibtn" type="button" data-act="prev-page" aria-label="Previous page" title="Previous page (PgUp)" data-icon="chevron-up"></button>
+        <span class="nav-label static" data-bind="page-label"></span>
+        <button class="ibtn" type="button" data-act="next-page" aria-label="Next page" title="Next page (PgDn)" data-icon="chevron-down"></button>
+      </div>
+      <button class="tbtn desk-only" type="button" data-act="layout" data-bind="layout-btn" aria-haspopup="dialog"><span data-icon="grid"></span><span data-bind="layout-text"></span></button>
+      <button class="roll-btn desk-only" type="button" data-act="roll" data-bind="roll-btn" aria-label="Randomize"><span data-icon="dice"></span><span>Roll</span></button>
+      <button class="ibtn" type="button" data-act="settings" aria-label="Settings" title="Settings (Ctrl+,)" data-icon="settings"></button>
+      <div class="scan-line" data-bind="scan" hidden><span class="scan-fill"></span><span class="scan-text" data-bind="scan-text"></span></div>
+    </header>
+
+    <main id="main">
+      <div id="grid" class="grid" role="listbox" aria-label="Rolled media"></div>
+      <div id="empty" class="empty" hidden>
+        <span class="empty-icon"></span>
+        <h2 id="empty-title"></h2>
+        <p id="empty-text"></p>
+        <button id="empty-action" class="pbtn" type="button" hidden></button>
+      </div>
+    </main>
+
+    <!-- Phone dock: thumb-reach controls. -->
+    <nav class="dock phone-only" id="dock" aria-label="Rolls">
+      <div class="page-pill" data-bind="pages" hidden>
+        <button class="ibtn" type="button" data-act="prev-page" aria-label="Previous page" data-icon="chevron-left"></button>
+        <span data-bind="page-label"></span>
+        <button class="ibtn" type="button" data-act="next-page" aria-label="Next page" data-icon="chevron-right"></button>
+      </div>
+      <div class="dock-row">
+        <div class="nav" data-bind="nav">
+          <button class="ibtn" type="button" data-act="prev-roll" aria-label="Previous roll" data-icon="chevron-left"></button>
+          <button class="nav-label" type="button" data-act="roll-info" aria-label="Roll details" data-bind="roll-label"></button>
+          <button class="ibtn" type="button" data-act="next-roll" aria-label="Next roll" data-icon="chevron-right"></button>
+        </div>
+        <button class="roll-fab" type="button" data-act="roll" data-bind="roll-btn" aria-label="Randomize"><span data-icon="dice"></span></button>
+        <div class="dock-end">
+          <button class="ibtn labeled" type="button" data-act="layout" data-bind="layout-btn" aria-label="Layout"><span data-icon="grid"></span><small data-bind="layout-text"></small></button>
+          <button class="ibtn labeled" type="button" data-act="filters" aria-label="Filters"><span data-icon="filter"></span><small>Filter</small><i class="dot" data-bind="filter-dot" hidden></i></button>
+        </div>
+      </div>
+    </nav>
+  </div>
+
+  <div id="login" class="login" hidden>
+    <form id="login-form" class="login-card">
+      <span class="brand big" data-icon="dice"></span>
+      <h1>lib<span class="accent">·</span>rand</h1>
+      <input id="login-password" type="password" placeholder="Password" autocomplete="current-password" required aria-label="Password">
+      <button class="pbtn wide" type="submit">Unlock</button>
+      <p id="login-error" class="login-error" role="alert"></p>
+    </form>
+  </div>
+
+  <div id="layer"></div>
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

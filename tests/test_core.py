@@ -1,0 +1,120 @@
+import random
+from pathlib import Path
+
+from librand.core import roll as rolling
+from librand.core.scan import run_scan
+from librand.core.store import History, SettingsStore
+from librand.database import Library, MediaItem
+from librand.karma import KarmicSampler
+from librand.search import matches_query, parse_query
+
+
+def make_tree(root: Path):
+    files = [
+        "a/summer 2023.mp4", "a/winter 2023.mkv", "b/song.mp3", "b/notes.txt",
+        "b/deep/Clip.MOV", ".hidden/secret.mp4",
+    ]
+    for rel in files:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * 10)
+    return files
+
+
+def test_parse_and_match():
+    groups = parse_query("summer 2023 | winter")
+    assert groups == [["summer", "2023"], ["winter"]]
+    assert matches_query("Summer 2023", "/x", groups, ignore_case=True)
+    assert not matches_query("Summer 2023", "/x", groups, ignore_case=False)
+    assert matches_query("x", "/winter/x", groups, ignore_case=False)
+    assert matches_query("anything", "/x", [], ignore_case=True)
+
+
+def test_sampler_never_repeats_within_roll():
+    items = [MediaItem(i, f"/p{i}", f"t{i}", "video", 1, 0, 0, 0) for i in range(20)]
+    sampler = KarmicSampler(rng=random.Random(1))
+    picks = sampler.sample(items, 20, now=1000)
+    assert len({p.id for p in picks}) == 20
+
+
+def test_pool_window_pushes_recent_picks_out():
+    items = [MediaItem(i, f"/p{i}", f"t{i}", "video", 1, 0, 0, 0) for i in range(4)]
+    sampler = KarmicSampler(mode="pool", pool_window=3, rng=random.Random(7))
+    sampler.set_recent_ranks({0: 0})  # item 0 was the most recent pick
+    counts = dict.fromkeys(range(4), 0)
+    for _ in range(2000):
+        counts[sampler.sample(items, 1, now=0)[0].id] += 1
+    assert counts[0] < 20
+
+
+def test_scan_indexes_media_and_drops_stale(tmp_path):
+    media = tmp_path / "media"
+    make_tree(media)
+    lib = Library(tmp_path / "lib.db")
+    processed, _changed, removed, total = run_scan(lib, [media])
+    assert (processed, removed, total) == (4, 0, 4)
+    assert lib.kind_counts() == {"video": 3, "audio": 1}
+    (media / "b" / "song.mp3").unlink()
+    _processed, _changed, removed, total = run_scan(lib, [media])
+    assert (removed, total) == (1, 3)
+    _processed, _changed, removed, total = run_scan(lib, [])
+    assert total == 0
+
+
+def test_roll_records_picks_and_info(tmp_path):
+    media = tmp_path / "media"
+    make_tree(media)
+    lib = Library(tmp_path / "lib.db")
+    run_scan(lib, [media])
+    store = SettingsStore(tmp_path / "settings.json")
+    pool = rolling.filter_items(lib.pool(["video", "audio"]), "2023", ignore_case=True)
+    assert len(pool) == 2
+    picks, info, _sampler = rolling.roll(
+        lib, store.get, pool, rows=1, cols=2,
+        filters={"query": "2023", "ignore_case": True, "audio": True, "video": True},
+    )
+    assert len(picks) == 2
+    assert info["query"] == "2023"
+    assert info["layout"] == rolling.preset_text(1, 2)
+    assert info["pool_size"] == 2
+    assert all(it.pick_count == 1 for it in lib.items_for_paths([p.path for p in picks]))
+
+
+def test_settings_store_roundtrip(tmp_path):
+    path = tmp_path / "s.json"
+    store = SettingsStore(path)
+    assert store.get("karma_mode") == "pool"
+    assert store.set_many({"karma_mode": "time", "theme": "system"}) == ["karma_mode"]
+    assert SettingsStore(path).get("karma_mode") == "time"
+
+
+def test_history_roundtrip_and_validation(tmp_path):
+    path = tmp_path / "h.json"
+    hist = History(path)
+    hist.append(["/a", "/b"], 2, 3, {"query": ""})
+    assert hist.set_batch_layout(0, 3, 3)
+    reloaded = History(path)
+    assert reloaded.count() == 1 and reloaded.batch(0)["rows"] == 3
+    path.write_text('{"batches": [{"paths": ["/a"], "rows": 7, "cols": 7, "info": {"x": 1}}]}')
+    assert History(path).count() == 0
+
+
+def test_scan_keeps_index_when_a_root_is_missing(tmp_path):
+    media = tmp_path / "media"
+    make_tree(media)
+    lib = Library(tmp_path / "lib.db")
+    run_scan(lib, [media / "a", media / "b"])
+    assert lib.total_count() == 4
+    _processed, _changed, removed, total = run_scan(lib, [media / "a", media / "gone"])
+    assert (removed, total) == (0, 4)
+
+
+def test_auth_tokens_expire_and_bind_purpose():
+    from librand.web.auth import Signer
+
+    signer = Signer("secret", "pw")
+    token = signer.sign("file:1", 60, now=1000)
+    assert signer.verify("file:1", token, now=1030)
+    assert not signer.verify("file:1", token, now=1061)
+    assert not signer.verify("file:2", token, now=1030)
+    assert not Signer("secret", "other").verify("file:1", token, now=1030)

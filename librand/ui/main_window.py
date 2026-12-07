@@ -24,13 +24,13 @@ from PySide6.QtWidgets import (
 
 from .. import icons, theme
 from ..constants import DEFAULTS, GRID_PRESETS
+from ..core import roll as rolling
 from ..database import Library
 from ..history import HistoryModel
-from ..karma import KarmicSampler
 from ..logging_setup import log_dir
 from ..players import detect_players, launch, merge_custom_players, reveal_in_file_manager
 from ..scanner import ScanWorker
-from ..search import matches_query, parse_query
+from ..search import parse_query
 from ..settings import Settings, data_dir
 from ..theme import apply_theme
 from ..thumbs import ThumbManager, resolve_tool
@@ -47,13 +47,9 @@ logger = logging.getLogger(__name__)
 NARROW_CHIPS = 860
 NARROW_COUNT = 720
 NARROW_LAYOUT = 640
-TIMES = "\u00d7"
-KINDS = ("video", "audio")
 THEME_CHOICES = [("system", "System"), ("dark", "Dark"), ("light", "Light")]
 
 
-def _preset_text(rows, cols):
-    return f"{rows}{TIMES}{cols}"
 
 
 class MainWindow(QMainWindow):
@@ -203,7 +199,7 @@ class MainWindow(QMainWindow):
         self._layout_group.setExclusive(True)
         self._layout_actions = {}
         for rows, cols in GRID_PRESETS:
-            act = QAction(f"{rows} {TIMES} {cols}  ({rows * cols})", self)
+            act = QAction(f"{rows} {rolling.TIMES} {cols}  ({rows * cols})", self)
             act.setCheckable(True)
             act.setActionGroup(self._layout_group)
             act.triggered.connect(
@@ -489,11 +485,7 @@ class MainWindow(QMainWindow):
 
     def _stored_preset(self):
         """The user-selected layout preset, validated against the known list."""
-        try:
-            preset = (int(self.settings.get("grid_rows")), int(self.settings.get("grid_cols")))
-        except (TypeError, ValueError):
-            preset = None
-        return preset if preset in GRID_PRESETS else GRID_PRESETS[3]
+        return rolling.valid_preset(self.settings.get("grid_rows"), self.settings.get("grid_cols"))
 
     def _active_kinds(self):
         kinds = []
@@ -524,41 +516,9 @@ class MainWindow(QMainWindow):
 
     def _filtered_pool(self):
         items = self._kind_pool(self._active_kinds())
-        groups = self._search_terms()
-        if groups:
-            ignore_case = self._ignore_case()
-            items = [it for it in items if matches_query(it.title, it.path, groups, ignore_case)]
-        return items
+        return rolling.filter_items(items, self.search.text(), self._ignore_case())
 
     # ---------------------------------------------------------- randomize
-
-    def _make_sampler(self):
-        mode = self.settings.get("karma_mode") or "pool"
-        sampler = KarmicSampler(
-            mode=mode,
-            half_life_hours=max(0.05, float(self.settings.get("half_life_hours") or 6.0)),
-            pool_window=self._pool_window_size(),
-        )
-        if sampler.mode == "pool":
-            sampler.set_recent_ranks(self.library.recent_pick_ranks(sampler.pool_window))
-        return sampler
-
-    def _pool_window_size(self):
-        value = int(self.settings.get("pool_window_value") or 20)
-        unit = self.settings.get("pool_window_unit") or "percent"
-        if unit == "percent":
-            total = max(1, self.library.total_count())
-            value = round(total * min(100, max(1, value)) / 100)
-        return max(1, value)
-
-    def _randomness_description(self, sampler):
-        if sampler.mode != "pool":
-            hl = float(self.settings.get("half_life_hours") or 6.0)
-            return f"Time cooldown — half-life {hl:g} h"
-        unit = str(self.settings.get("pool_window_unit") or "percent")
-        raw_value = int(self.settings.get("pool_window_value") or 20)
-        unit_txt = "% of library" if unit == "percent" else "rolls"
-        return f"Pool window — last {raw_value} {unit_txt} (≈{sampler.pool_window} items)"
 
     def randomize(self):
         logger.info("Randomize requested: query=%r kinds=%s", self.search.text(),
@@ -582,25 +542,20 @@ class MainWindow(QMainWindow):
             )
             return
         rows, cols = self._stored_preset()
-        sampler = self._make_sampler()
-        now = time.time()
-        picks = sampler.sample(pool, rows * cols, now)
-        logger.info("Randomize: pool=%d wanted=%d picks=%d mode=%s", len(pool), rows * cols,
-                    len(picks), sampler.mode)
-        if not picks:
-            return
-        self.library.record_picks([p.id for p in picks], now)
-        self._invalidate_pool()
-        info = {
+        filters = {
             "query": self.search.text(),
             "ignore_case": self._ignore_case(),
             "audio": self.audio_chip.isChecked(),
             "video": self.video_chip.isChecked(),
-            "randomness": self._randomness_description(sampler),
-            "layout": _preset_text(rows, cols),
-            "rolled": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now)),
-            "pool_size": len(pool),
         }
+        picks, info, sampler = rolling.roll(
+            self.library, self.settings.get, pool, rows=rows, cols=cols, filters=filters
+        )
+        logger.info("Randomize: pool=%d wanted=%d picks=%d mode=%s", len(pool), rows * cols,
+                    len(picks), sampler.mode)
+        if not picks:
+            return
+        self._invalidate_pool()
         self.batch_idx = self.history.append([p.path for p in picks], rows, cols, info)
         self.chunk_idx = 0
         self.render_current()
@@ -630,7 +585,7 @@ class MainWindow(QMainWindow):
         act = self._layout_actions.get(shown)
         if act is not None:
             act.setChecked(True)
-        self.layout_btn.setText(_preset_text(*shown))
+        self.layout_btn.setText(rolling.preset_text(*shown))
 
     def render_current(self):
         started = time.perf_counter()
@@ -771,7 +726,7 @@ class MainWindow(QMainWindow):
 
     def _sync_layout_actions_to(self, rows, cols):
         self._layout_actions[(rows, cols)].setChecked(True)
-        self.layout_btn.setText(_preset_text(rows, cols))
+        self.layout_btn.setText(rolling.preset_text(rows, cols))
 
     def reset_filters(self):
         self.search.clear()
@@ -828,7 +783,7 @@ class MainWindow(QMainWindow):
         self._library_total = total
         kinds = self._active_kinds()
         groups = self._search_terms()
-        if not groups and len(kinds) == len(KINDS):
+        if not groups and len(kinds) == len(rolling.KINDS):
             matched = total
         elif not groups:
             counts = self.library.kind_counts()

@@ -172,6 +172,15 @@ class Library:
                      len(found), (time.perf_counter() - started) * 1000)
         return found
 
+    def items_by_ids(self, ids):
+        ids = [int(i) for i in ids]
+        if not ids:
+            return []
+        placeholders = ",".join("?" * len(ids))
+        sql = f"SELECT {_ITEM_COLUMNS} FROM media WHERE id IN ({placeholders})"
+        by_id = {row[0]: MediaItem(*row) for row in self._conn().execute(sql, ids).fetchall()}
+        return [by_id[i] for i in ids if i in by_id]
+
     def recent_pick_ranks(self, limit):
         sql = (
             "SELECT id FROM media WHERE last_picked > 0 "

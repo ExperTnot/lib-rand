@@ -58,6 +58,90 @@ that deprioritizes anything you have seen recently. Cross-platform
 > menu from inside a Qt window requires fragile COM interop, so lib·rand ships
 > its own menu covering the common actions instead.
 
+## Web app (Docker / TrueNAS / phone)
+
+The same library, search, filters, karmic dice and roll history also run as a
+small web app, so you can roll from a phone or tablet. It runs in a container
+on the NAS and you open it in Safari (or any browser).
+
+### Run it with Dockge (TrueNAS)
+
+Paste this stack into Dockge (or use `docker/compose.yaml`) and set the two
+folders:
+
+```yaml
+services:
+  librand:
+    image: ghcr.io/<github-user>/lib-rand:latest
+    container_name: librand
+    environment:
+      - PUID=568                     # TrueNAS "apps" user; needs read access to the media
+      - PGID=568
+      - TZ=Europe/Berlin
+      - LIBRAND_PASSWORD=change-me   # leave empty to disable the login
+    volumes:
+      - /mnt/apps_nvme/librand:/config            # settings, index, history, thumbnails
+      - /mnt/tank/shared_files:/media:ro          # SMB root, read-only
+    ports:
+      - 8765:8765
+    restart: unless-stopped
+```
+
+Then open `http://<nas-ip>:8765`, go to **Settings ▸ Library ▸ Add folder…**
+and pick folders inside `/media`. Every folder you add joins one pool.
+
+- `/config` holds `settings.json`, `library.db`, `history.json`, the
+  thumbnail cache and `secret.key` (signs logins and player links).
+- `/media` is mounted read-only; the app never changes your files.
+  "Remove from library" only removes the index entry.
+- The container starts as root only to `chown` `/config` to `PUID:PGID`,
+  then drops to that user. If folders show "Cannot read folder", give that
+  user read access to the dataset (or set `PUID`/`PGID` to your SMB user).
+  Only `PUID`/`PGID` are used: access granted through other groups is not
+  kept.
+- The login is meant for a home network: a session lasts 30 days and
+  "Log out" only clears it on that device. Change `LIBRAND_PASSWORD` to end
+  every session and every shared player link at once.
+- If a media folder is missing or unreadable during a scan (e.g. the dataset
+  is not mounted yet), nothing is removed from the index, so karma and
+  history survive.
+- The image is built by GitHub Actions on every push to `main` and published
+  to `ghcr.io/<owner>/lib-rand`. Make the package public (GitHub ▸ Packages ▸
+  lib-rand ▸ Package settings) or log in to ghcr.io on the NAS. To update,
+  hit **Update** in Dockge.
+
+### What works in the browser
+
+Everything from the desktop app except the parts that need a local desktop:
+search with `space` = AND / `|` = OR, match case, Video/Audio chips, match
+counter, all grid layouts, both karmic dice strategies, roll history with
+pages and roll details (incl. re-applying a roll's search), folder management,
+rescans (manual, on start, automatic), reset karma, clear history, themes and
+the keyboard shortcuts.
+
+Playing: tap a card to play it in the browser (MP4, MOV, M4V, MP3, M4A, AAC,
+WAV, FLAC — with seeking). Formats Safari can't decode (MKV, AVI, WMV, …) open
+in **VLC** or **Infuse** on the phone through the card menu (⋯ or long-press),
+which also has copy link/path/name, download and remove. Settings ▸ Playback
+picks what a tap does. Player links carry a signed token valid for 24 hours,
+so VLC/Infuse don't need the password.
+
+Not available in the browser: drag to a player window, custom player
+programs, "Show in folder". The phone keeps its own index and roll history,
+separate from the desktop app's.
+
+Tip: in Safari use **Share ▸ Add to Home Screen** for a full-screen app icon.
+
+### Run the web app locally (development)
+
+```bat
+uv run --extra web python -m librand.web --media Z:\ --config .\webdata --port 8765
+```
+
+Environment variables: `LIBRAND_MEDIA_ROOT`, `LIBRAND_CONFIG`, `LIBRAND_PORT`,
+`LIBRAND_HOST`, `LIBRAND_PASSWORD`, `LIBRAND_LOG_LEVEL` (default `INFO`).
+Tests: `uv run pytest`.
+
 ## Install & run
 
 Requires Python 3.10+. With [uv](https://docs.astral.sh/uv/) installed,

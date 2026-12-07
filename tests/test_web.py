@@ -1,0 +1,183 @@
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from librand.web.app import create_app
+from librand.web.config import from_env
+
+FILTERS = {"query": "", "ignore_case": True, "video": True, "audio": True}
+
+
+def make_media(root):
+    for rel in ["shows/ep 01.mp4", "shows/ep 02.mkv", "music/track.mp3", "other/readme.txt"]:
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(bytes(range(256)) * 4)
+
+
+def wait_scan(client):
+    for _ in range(100):
+        status = client.get("/api/scan").json()
+        if not status["running"]:
+            return status
+        time.sleep(0.05)
+    raise AssertionError("scan did not finish")
+
+
+@pytest.fixture
+def media(tmp_path):
+    root = tmp_path / "media"
+    make_media(root)
+    return root
+
+
+def client_for(tmp_path, media, password=""):
+    config = from_env(config_dir=str(tmp_path / "config"), media_root=str(media),
+                      password=password, secret="s" * 64)
+    return TestClient(create_app(config))
+
+
+def test_full_flow(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        assert c.get("/api/auth").json() == {"required": False, "ok": True}
+        names = [d["name"] for d in c.get("/api/browse").json()["dirs"]]
+        assert names == ["music", "other", "shows"]
+        assert c.post("/api/folders", json={"path": "shows"}).status_code == 200
+        wait_scan(c)
+        assert c.post("/api/folders", json={"path": "music"}).status_code == 200
+        assert c.post("/api/folders", json={"path": "music"}).status_code == 409
+        wait_scan(c)
+        state = c.get("/api/state").json()
+        assert state["total"] == 3 and [f["path"] for f in state["folders"]] == ["shows", "music"]
+
+        count = c.post("/api/count", json={**FILTERS, "query": "ep | track", "audio": False})
+        assert count.json() == {"matched": 2, "total": 3}
+
+        assert c.post("/api/settings", json={"grid_rows": 1, "grid_cols": 2}).status_code == 200
+        rolled = c.post("/api/roll", json=FILTERS).json()
+        assert rolled == {"index": 0, "count": 2}
+        roll = c.get("/api/history/-1").json()
+        assert (roll["rows"], roll["cols"], len(roll["items"])) == (1, 2, 2)
+        item = roll["items"][0]
+
+        ranged = c.get(item["file"], headers={"Range": "bytes=0-9"})
+        assert ranged.status_code == 206 and len(ranged.content) == 10
+
+        assert c.post("/api/layout", json={"rows": 1, "cols": 1, "batch": 0}).status_code == 200
+        assert c.get("/api/history/0").json()["rows"] == 1
+
+        assert c.delete(f"/api/media/{item['id']}").status_code == 200
+        assert c.get("/api/state").json()["total"] == 2
+        assert c.post("/api/folders/remove", json={"path": "music"}).status_code == 200
+        wait_scan(c)
+        assert c.delete("/api/history").status_code == 200
+        assert c.get("/api/state").json()["rolls"] == 0
+
+
+def test_rejects_paths_outside_media(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        for bad in ["..", "../..", "shows/../../x", "/../etc"]:
+            assert c.get("/api/browse", params={"path": bad}).status_code in (400, 404)
+        assert c.post("/api/folders", json={"path": ".."}).status_code == 400
+
+
+def test_settings_validation(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        assert c.post("/api/settings", json={"grid_rows": 7}).status_code == 400
+        assert c.post("/api/settings", json={"karma_mode": "chaos"}).status_code == 400
+        assert c.post("/api/settings", json={"paths": ["/etc"]}).status_code == 400
+        assert c.post("/api/settings", json={"thumb_width": 9999}).status_code == 200
+        assert c.get("/api/state").json()["settings"]["thumb_width"] == 768
+
+
+def test_password_protects_api_but_not_player_links(tmp_path, media):
+    with client_for(tmp_path, media, password="hunter2") as c:
+        assert c.get("/api/state").status_code == 401
+        assert c.post("/api/login", json={"password": "nope"}).status_code == 401
+        assert c.post("/api/login", json={"password": "hunter2"}).status_code == 200
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        c.post("/api/roll", json=FILTERS)
+        item = c.get("/api/history/-1").json()["items"][0]
+
+    with client_for(tmp_path, media, password="hunter2") as anon:
+        assert anon.get("/api/state").status_code == 401
+        assert anon.get(item["file"]).status_code == 200
+        tampered = item["file"].replace(f"/media/{item['id']}/", f"/media/{item['id'] + 1}/")
+        assert anon.get(tampered).status_code == 401
+        no_token = item["file"].split("?")[0]
+        assert anon.get(no_token).status_code == 401
+
+    with client_for(tmp_path, media, password="changed") as other:
+        assert other.get(item["file"]).status_code == 401
+
+
+def test_null_byte_and_cross_site_writes_are_refused(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        assert c.get("/api/browse", params={"path": "a\x00b"}).status_code == 400
+        assert c.post("/api/folders", json={"path": "shows\x00"}).status_code == 400
+        evil = {"Origin": "http://evil.example"}
+        assert c.post("/api/karma/reset", headers=evil).status_code == 403
+        same = {"Origin": "http://testserver"}
+        assert c.post("/api/karma/reset", headers=same).status_code == 200
+
+
+def test_player_link_only_opens_its_file(tmp_path, media):
+    with client_for(tmp_path, media, password="pw") as c:
+        c.post("/api/login", json={"password": "pw"})
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        c.post("/api/roll", json=FILTERS)
+        item = c.get("/api/history/-1").json()["items"][0]
+    token = item["file"].split("?t=")[1]
+    with client_for(tmp_path, media, password="pw") as anon:
+        assert anon.head(item["file"]).status_code == 200
+        assert anon.get(f"/api/media/{item['id']}/thumb?t={token}").status_code == 401
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need admin rights on Windows")
+def test_symlinks_out_of_media_are_refused(tmp_path, media):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.mp4").write_bytes(b"x" * 100)
+    (media / "escape").symlink_to(outside, target_is_directory=True)
+    (media / "shows" / "leak.mp4").symlink_to(outside / "secret.mp4")
+    with client_for(tmp_path, media) as c:
+        assert c.get("/api/browse", params={"path": "escape"}).status_code == 400
+        assert c.post("/api/folders", json={"path": "escape"}).status_code == 400
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        c.post("/api/settings", json={"grid_rows": 1, "grid_cols": 3})
+        c.post("/api/roll", json=FILTERS)
+        items = c.get("/api/history/-1").json()["items"]
+        leak = next(it for it in items if it["name"] == "leak.mp4")
+        assert c.get(leak["file"]).status_code == 403
+
+
+def test_thumbnails_are_generated_once_and_failures_cached(tmp_path, media, monkeypatch):
+    from librand.core import media as media_mod
+
+    calls = []
+
+    def fake_frame(_ffmpeg, _ffprobe, src, dst, _width):
+        calls.append(src)
+        if src.endswith(".mkv"):
+            return False
+        with open(dst, "wb") as fh:
+            fh.write(b"\xff\xd8" + b"0" * 1000)
+        return True
+
+    monkeypatch.setattr(media_mod, "extract_video_frame_ffmpeg", fake_frame)
+    monkeypatch.setattr(media_mod, "resolve_tool", lambda _cfg, name: f"/fake/{name}")
+    with client_for(tmp_path, media) as c:
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        c.post("/api/settings", json={"grid_rows": 1, "grid_cols": 2})
+        c.post("/api/roll", json=FILTERS)
+        items = {it["ext"]: it for it in c.get("/api/history/-1").json()["items"]}
+        for _ in range(2):
+            assert c.get(f"/api/media/{items['mp4']['id']}/thumb").status_code == 200
+            assert c.get(f"/api/media/{items['mkv']['id']}/thumb").status_code == 204
+        assert len(calls) == 2

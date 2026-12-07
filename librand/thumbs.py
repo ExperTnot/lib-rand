@@ -1,11 +1,6 @@
-import base64
-import hashlib
 import logging
 import os
 import queue
-import shutil
-import subprocess
-import sys
 import threading
 import time
 import zlib
@@ -25,15 +20,18 @@ from PySide6.QtCore import (
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter
 
 from . import icons
+from .core.media import (
+    cache_key,
+    cover_art_bytes,
+    extract_video_frame_ffmpeg,
+    resolve_tool,
+)
 from .settings import cache_dir
 
 logger = logging.getLogger(__name__)
 
-FFMPEG_TIMEOUT_S = 30
-PROBE_TIMEOUT_S = 20
-MIN_JPEG_BYTES = 512
-JPEG_QUALITY = 88
 MEM_CACHE_CAP = 256
+JPEG_QUALITY = 88
 
 GRABBER_POLL_MS = 100
 GRABBER_TIMEOUT_S = 9.0
@@ -43,115 +41,12 @@ SHUTDOWN_WAIT_MS = 3000
 STOP_SENTINEL = "__quit__"
 
 
-def _creation_flags():
-    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-
-
-def _search_bases():
-    bases = []
-    if getattr(sys, "frozen", False):
-        bases.append(os.path.dirname(os.path.abspath(sys.executable)))
-    bases.append(os.path.dirname(os.path.abspath(__file__)))
-    return bases
-
-
-def resolve_tool(configured, name):
-    exe = name + ".exe" if sys.platform == "win32" else name
-    if configured and os.path.isfile(configured):
-        return configured
-    for base in _search_bases():
-        candidate = os.path.join(base, exe)
-        if os.path.isfile(candidate):
-            return candidate
-    return shutil.which(name)
-
-
-def cache_key(path, size, mtime, width):
-    raw = f"{os.path.normcase(path)}|{size}|{mtime}|{width}"
-    return hashlib.sha1(raw.encode("utf-8", "surrogateescape")).hexdigest()
-
-
-def probe_duration(ffprobe, src):
-    try:
-        out = subprocess.run(
-            [ffprobe, "-v", "error", "-show_entries", "format=duration",
-             "-of", "csv=p=0", src],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
-            creationflags=_creation_flags(), timeout=PROBE_TIMEOUT_S,
-        )
-        value = float(out.stdout.decode("ascii", "ignore").strip())
-        logger.debug("ffprobe rc=%s duration=%s for %s", out.returncode, value, src)
-        return value if value > 0 else None
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        logger.debug("ffprobe failed for %s: %r", src, exc)
-        return None
-
-
-def extract_video_frame_ffmpeg(ffmpeg, ffprobe, src, dst, width):
-    duration = probe_duration(ffprobe, src) if ffprobe else None
-    seeks = []
-    if duration:
-        seeks.append(max(0.3, min(duration * 0.12, 240.0)))
-    seeks += [5.0, 0.0]
-    vf = f"scale='min(iw,{int(width)})':-2"
-    for seek_s in seeks:
-        try:
-            proc = subprocess.run(
-                [ffmpeg, "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
-                 "-ss", f"{seek_s:.3f}", "-i", src, "-frames:v", "1",
-                 "-vf", vf, "-q:v", "4", dst],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-                creationflags=_creation_flags(), timeout=FFMPEG_TIMEOUT_S,
-            )
-            ok = os.path.isfile(dst) and os.path.getsize(dst) > MIN_JPEG_BYTES
-            logger.debug("ffmpeg rc=%s seek=%.3f ok=%s for %s", proc.returncode, seek_s, ok, src)
-            if ok:
-                return True
-            if os.path.exists(dst):
-                os.unlink(dst)
-        except (OSError, subprocess.SubprocessError) as exc:
-            logger.debug("ffmpeg failed at seek=%.3f for %s: %r", seek_s, src, exc)
-            continue
-    return False
-
-
-def _cover_from_tags(tags):
-    data = None
-    pictures = getattr(tags, "pictures", None)
-    if pictures:
-        data = pictures[0].data
-    elif hasattr(tags, "getall"):
-        frames = tags.getall("APIC")
-        if frames:
-            data = min(frames, key=lambda f: getattr(f, "type", 0)).data
-        else:
-            blocks = tags.get("metadata_block_picture")
-            if blocks:
-                from mutagen.flac import Picture
-                data = Picture(base64.b64decode(blocks[0])).data
-    elif hasattr(tags, "get"):
-        covr = tags.get("covr")
-        if covr:
-            data = bytes(covr[0])
+def extract_cover_art(src):
+    data = cover_art_bytes(src)
     if not data:
         return None
     img = QImage.fromData(data)
     return None if img.isNull() else img
-
-
-def extract_cover_art(src):
-    try:
-        import mutagen
-    except ImportError:
-        return None
-    try:
-        audio = mutagen.File(src)
-    except Exception:
-        logger.debug("mutagen could not read %s", src, exc_info=True)
-        return None
-    if audio is None or getattr(audio, "tags", None) is None:
-        return None
-    return _cover_from_tags(audio.tags)
 
 
 class NativeGrabber(QThread):
