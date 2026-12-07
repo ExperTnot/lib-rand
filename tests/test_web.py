@@ -188,7 +188,8 @@ def test_player_links_survive_double_decoding(tmp_path):
 
     root = tmp_path / "media"
     (root / "Shows [2024]").mkdir(parents=True)
-    (root / "Shows [2024]" / "Ep 01 – Café & Co #1 (50%).MP4").write_bytes(b"x" * 64)
+    name = f"Ep 01 {chr(0x2013)} Caf{chr(0xE9)} & Co #1 (50%).MP4"  # en dash, e-acute
+    (root / "Shows [2024]" / name).write_bytes(b"x" * 64)
     with client_for(tmp_path, root, password="pw") as c:
         c.post("/api/login", json={"password": "pw"})
         c.post("/api/folders", json={"path": "Shows [2024]"})
@@ -201,3 +202,59 @@ def test_player_links_survive_double_decoding(tmp_path):
         got = anon.get(link)
         assert got.status_code == 200
         assert "Caf%C3%A9" in got.headers["content-disposition"]  # real name kept
+
+
+def _feed(c, **kw):
+    body = {**FILTERS, "seed": "s1", "cycle": 0, "after": None, "limit": 2, **kw}
+    return c.post("/api/feed", json=body)
+
+
+def test_feed_pages_cover_the_pool_once_and_write_nothing(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        c.post("/api/folders", json={"path": "shows"})
+        c.post("/api/folders", json={"path": "music"})
+        wait_scan(c)
+        seen, after = [], None
+        while True:
+            page = _feed(c, after=after).json()
+            assert page["pool"] == 3
+            seen += [it["id"] for it in page["items"]]
+            if not page["more"]:
+                break
+            after = page["items"][-1]["key"]
+        assert sorted(seen) == sorted(set(seen)) and len(seen) == 3
+        again = [it["id"] for it in _feed(c, limit=60).json()["items"]]
+        assert again == seen  # same seed + cycle = same order
+        other = [it["id"] for it in _feed(c, limit=60, cycle=1).json()["items"]]
+        assert sorted(other) == sorted(seen)  # the next cycle is a fresh shuffle of the same pool
+        music = _feed(c, limit=60, query="track").json()
+        assert [it["name"] for it in music["items"]] == ["track.mp3"] and music["pool"] == 1
+        state = c.get("/api/state").json()
+        assert state["rolls"] == 0
+
+
+def test_feed_cursor_survives_removed_items(tmp_path, media):
+    with client_for(tmp_path, media) as c:
+        c.post("/api/folders", json={"path": "shows"})
+        c.post("/api/folders", json={"path": "music"})
+        wait_scan(c)
+        full = [it["id"] for it in _feed(c, limit=60).json()["items"]]
+        first = _feed(c, limit=1).json()
+        assert c.delete(f"/api/media/{full[1]}").status_code == 200
+        after = first["items"][0]["key"]
+        rest = [it["id"] for it in _feed(c, limit=60, after=after).json()["items"]]
+        assert rest == full[2:]
+
+
+def test_feed_validation_and_items_refresh(tmp_path, media):
+    with client_for(tmp_path, media, password="pw") as c:
+        assert _feed(c).status_code == 401
+        c.post("/api/login", json={"password": "pw"})
+        assert _feed(c, limit=61).status_code == 422
+        assert _feed(c, seed="x" * 33).status_code == 422
+        assert _feed(c, video=False, audio=False).status_code == 400
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        ids = [it["id"] for it in _feed(c, limit=60).json()["items"]]
+        got = c.post("/api/items", json={"ids": [ids[1], 999, ids[0]]}).json()["items"]
+        assert [it["id"] for it in got] == [ids[1], ids[0]] and "?t=" in got[0]["file"]

@@ -247,6 +247,25 @@ main {
   .more { width: 24px; height: 24px; }
 }
 
+/* --------------------------------------------------------------------- feed */
+
+/* Masonry: cards keep the grid look; the box takes the thumbnail's own ratio (--ar),
+   so object-fit: contain shows the whole image, never cropped. */
+.feed { display: flex; align-items: flex-start; gap: var(--gap); }
+.feed-col { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: var(--gap); }
+.card.feed { aspect-ratio: var(--ar, 16 / 9); max-height: 85vh; max-height: 85svh; }
+.card.feed img { object-fit: contain; transition: none; }
+.card.feed img.loaded { background: #000; } /* letterbox when a very tall card is capped */
+.card.feed:hover img.loaded { transform: none; }
+.feed-spacer {
+  flex: none; display: flex; align-items: flex-end; justify-content: center;
+  padding-bottom: 12px; overflow: hidden; color: var(--faint); font-size: 12px; text-align: center;
+}
+.feed-foot { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px 8px; color: var(--muted); font-size: 12.5px; }
+.card { scroll-margin-top: calc(var(--bar-h) + var(--safe-top) + 12px); scroll-margin-bottom: calc(var(--bottom-h) + 12px); }
+.preset .feed-mini { display: grid; place-items: center; }
+.preset .feed-mini svg.ic { width: 30px; height: 30px; }
+
 /* -------------------------------------------------------------------- empty */
 
 .empty { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 14vh 24px 0; color: var(--muted); }

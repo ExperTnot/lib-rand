@@ -14,7 +14,7 @@ import anyio.to_thread
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import __version__
 from ..constants import DEFAULTS, GRID_PRESETS, RESCAN_INTERVALS, THUMB_QUALITY
@@ -69,6 +69,17 @@ class Filters(BaseModel):
 
     def kinds(self):
         return [k for k in rolling.KINDS if getattr(self, k)]
+
+
+class FeedBody(Filters):
+    seed: str = Field(min_length=1, max_length=32)
+    cycle: int = Field(0, ge=0)
+    after: str | None = Field(None, max_length=32)
+    limit: int = Field(24, ge=1, le=60)
+
+
+class IdsBody(BaseModel):
+    ids: list[int] = Field(max_length=200)
 
 
 class LoginBody(BaseModel):
@@ -367,6 +378,23 @@ def create_app(config):  # noqa: PLR0915 (route registration)
                 state.history.set_batch_layout(body.batch, body.rows, body.cols)
             state.settings.set_many({"grid_rows": body.rows, "grid_cols": body.cols})
         return {"ok": True, "memory": memory}
+
+    @app.post("/api/feed")
+    def feed(body: FeedBody):
+        """Endless shuffle of the matching items; read-only (no history, no karma)."""
+        if not body.kinds():
+            raise HTTPException(400, "At least one media type must stay selected")
+        pool = _pool(state, body)
+        page, more = rolling.feed_page(
+            pool, seed=body.seed, cycle=body.cycle, after=body.after, limit=body.limit)
+        items = [{**_item_json(state, signer, it), "key": key} for key, it in page]
+        return {"items": items, "more": more, "pool": len(pool)}
+
+    @app.post("/api/items")
+    def items_by_ids(body: IdsBody):
+        """Current data (with fresh player links) for known ids, in the given order."""
+        found = {it.id: it for it in state.library.items_by_ids(body.ids)}
+        return {"items": [_item_json(state, signer, found[i]) for i in body.ids if i in found]}
 
     @app.post("/api/karma/reset")
     def reset_karma():

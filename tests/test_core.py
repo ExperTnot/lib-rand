@@ -124,3 +124,21 @@ def test_scale_filter_squares_pixels_then_fits_width():
     from librand.core.media import scale_filter
 
     assert scale_filter(512) == "scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,512)':-2"
+
+
+def test_feed_order_pages_by_key_and_survives_pool_changes():
+    from collections import namedtuple
+
+    from librand.core.roll import FeedOrder
+
+    It = namedtuple("It", "id")
+    order = FeedOrder([It(i) for i in range(10)], "seed")
+    first, more = order.page(0, None, 4)
+    rest, more2 = order.page(0, first[-1][0], 100)
+    assert more and not more2 and len(first) + len(rest) == 10
+    assert len({it.id for _, it in first + rest}) == 10
+    order.set_pool([It(i) for i in range(10) if i != rest[0][1].id])
+    again, _ = order.page(0, first[-1][0], 100)
+    assert [it.id for _, it in again] == [it.id for _, it in rest[1:]]
+    other, _ = order.page(1, None, 100)
+    assert [it.id for _, it in other] != [it.id for _, it in first + rest]

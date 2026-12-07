@@ -12,6 +12,7 @@ const ICONS = {
   "chevron-down": '<path d="M4 6l4 4 4-4"/>',
   "chevron-up": '<path d="M4 10l4-4 4 4"/>',
   filter: '<path d="M2.5 4h11M4.5 8h7M6.5 12h3"/>',
+  feed: '<rect x="2.5" y="2" width="5" height="7" rx="1"/><rect x="2.5" y="11" width="5" height="3" rx="1"/><rect x="8.5" y="2" width="5" height="3.5" rx="1"/><rect x="8.5" y="7.5" width="5" height="6.5" rx="1"/>',
   info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.3V11"/><circle class="f" cx="8" cy="5" r=".9"/>',
   play: '<path class="f" d="M5 3.3v9.4a.5.5 0 0 0 .76.43l7.4-4.7a.5.5 0 0 0 0-.86l-7.4-4.7A.5.5 0 0 0 5 3.3Z"/>',
   folder: '<path d="M2 4.6c0-.6.5-1.1 1.1-1.1h3.1l1.5 1.6h5.2c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.1c-.6 0-1.1-.5-1.1-1.1Z"/>',
@@ -150,6 +151,7 @@ const S = {
   rollLoadedAt: 0,       // player links in a roll expire after 24 h
   lastScanRunning: false,
   emptyKind: "",
+  view: "grid",          // "grid" (rolls) or "feed" (endless shuffle)
 };
 
 const D = {}; // DOM refs
@@ -365,6 +367,7 @@ function setKind(kind, on) {
   syncFilterUI();
   saveSettings({ [`filter_${kind}`]: on });
   refreshCount();
+  feedFiltersChanged();
 }
 
 function setCase(matchCase) {
@@ -372,6 +375,7 @@ function setCase(matchCase) {
   syncFilterUI();
   saveSettings({ ignore_case: !matchCase });
   refreshCount();
+  feedFiltersChanged();
 }
 
 function resetFilters(quiet = false) {
@@ -379,6 +383,7 @@ function resetFilters(quiet = false) {
   syncFilterUI();
   saveSettings({ ignore_case: true, filter_video: true, filter_audio: true });
   refreshCount();
+  feedFiltersChanged();
   if (!quiet) toast("Search and filters cleared.");
 }
 
@@ -407,6 +412,7 @@ function displayGrid(layout = shownLayout()) {
 }
 
 function layoutLabel() {
+  if (S.view === "feed") return "Feed";
   const l = fixedMemory() ? newRollLayout() : shownLayout();
   return presetText(l.rows, l.cols);
 }
@@ -414,20 +420,26 @@ function layoutLabel() {
 function openLayoutPicker(anchor) {
   const presets = (S.server && S.server.presets) || [];
   const cur = fixedMemory() ? newRollLayout() : shownLayout();
+  const grid = S.view === "grid";
+  const pickPreset = (r, c) => { setView("grid"); changeLayout(r, c); };
   if (!isPhone()) {
-    popover(anchor, presets.map(([r, c]) => ({
-      label: `${r} ${TIMES} ${c}`,
-      hint: String(r * c),
-      checked: r === cur.rows && c === cur.cols,
-      action: () => changeLayout(r, c),
-    })));
+    popover(anchor, [
+      ...presets.map(([r, c]) => ({
+        label: `${r} ${TIMES} ${c}`,
+        hint: String(r * c),
+        checked: grid && r === cur.rows && c === cur.cols,
+        action: () => pickPreset(r, c),
+      })),
+      "-",
+      { label: "Feed", hint: "endless", checked: !grid, action: () => setView("feed") },
+    ]);
     return;
   }
   const portrait = isPortraitPhone();
   const tiles = presets.map(([r, c]) => {
     const shown = displayGrid({ rows: r, cols: c });
     const cells = "<i></i>".repeat(r * c);
-    const on = r === cur.rows && c === cur.cols;
+    const on = grid && r === cur.rows && c === cur.cols;
     return `<button class="preset" type="button" data-r="${r}" data-c="${c}" aria-pressed="${on}" aria-label="${r} by ${c}">
       <span class="mini" style="grid-template-columns:repeat(${shown.cols},1fr);grid-template-rows:repeat(${shown.rows},1fr)">${cells}</span>
       <b>${presetText(r, c)}</b><small>${plural(r * c, "item")}</small></button>`;
@@ -436,12 +448,15 @@ function openLayoutPicker(anchor) {
     portrait ? "Wide layouts are shown on their side in portrait so the cards stay big." : "",
     fixedMemory() ? "Fixed layouts: this applies to new rolls." : "",
   ].filter(Boolean).map((t) => `<p class="note">${esc(t)}</p>`).join("");
-  const s = sheet({ title: "Layout", body: `<div class="presets">${tiles}</div>${notes}`, focus: '.preset[aria-pressed="true"]' });
+  const feedTile = `<button class="preset" type="button" data-feed-view aria-pressed="${!grid}" aria-label="Feed, endless scrolling">
+      <span class="mini feed-mini">${icon("feed")}</span><b>Feed</b><small>endless</small></button>`;
+  const s = sheet({ title: "Layout", body: `<div class="presets">${tiles}${feedTile}</div>${notes}`, focus: '.preset[aria-pressed="true"]' });
   s.body.addEventListener("click", (e) => {
     const b = e.target.closest(".preset");
     if (!b) return;
     s.close();
-    changeLayout(Number(b.dataset.r), Number(b.dataset.c));
+    if (b.hasAttribute("data-feed-view")) setView("feed");
+    else pickPreset(Number(b.dataset.r), Number(b.dataset.c));
   });
 }
 
@@ -494,6 +509,7 @@ function syncBottomHeight() {
 /* Size cards so the whole page fits the viewport, like the desktop grid. Cards are
    16:9 with the title on the image, so a card is exactly width × 9/16 tall. */
 function fitGrid() {
+  if (S.view === "feed") return;
   const { rows, cols } = displayGrid();
   const cs = getComputedStyle(D.main);
   const mainW = D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
@@ -528,6 +544,7 @@ function cardHTML(item, index) {
 }
 
 function renderRoll() {
+  if (S.view === "feed") { renderChrome(); return; }
   const items = pageItems();
   D.empty.hidden = true;
   S.emptyKind = "";
@@ -546,8 +563,24 @@ function renderRoll() {
   fitGrid();
 }
 
+/* The cards on screen: the roll's page, or the placed feed cards (in feed order). */
+function ctxList() { return S.view === "feed" ? (F ? F.placed : []) : pageItems(); }
+function cardAt(i) { return S.view === "feed" ? (F && F.els[i]) || null : D.grid.children[i] || null; }
+
 /* Roving tabindex: exactly one card is in the tab order. */
+let markedCard = null;
 function markSelected() {
+  if (S.view === "feed") {
+    // Only touch the cards that change; the feed can hold many.
+    if (markedCard) { markedCard.classList.remove("selected"); markedCard.setAttribute("aria-selected", "false"); markedCard.tabIndex = -1; }
+    const cur = cardAt(S.selected >= 0 ? S.selected : 0);
+    markedCard = cur;
+    if (cur) {
+      cur.tabIndex = 0;
+      if (S.selected >= 0) { cur.classList.add("selected"); cur.setAttribute("aria-selected", "true"); }
+    }
+    return;
+  }
   const cards = $$(".card", D.grid);
   cards.forEach((c, i) => {
     const on = i === S.selected;
@@ -558,11 +591,11 @@ function markSelected() {
 }
 
 function select(index, focus = true) {
-  const n = pageItems().length;
+  const n = ctxList().length;
   if (!n) { S.selected = -1; return; }
   S.selected = Math.max(0, Math.min(n - 1, index));
   markSelected();
-  const card = D.grid.children[S.selected];
+  const card = cardAt(S.selected);
   if (card && focus) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: "nearest" }); }
 }
 
@@ -576,6 +609,7 @@ function emptyConfig(kind) {
     no_media: ["folder", "No media found", "None of your folders contain supported audio or video files.", "Open settings", () => openSettings("library")],
     no_rolls: ["dice", "Ready when you are", `${plural(total, "item")} in your library. Roll the dice for a random set.`, "Roll", () => doRoll()],
     empty_roll: ["warning", "This roll is empty", "None of its items are in your library any more.", "Roll again", () => doRoll()],
+    no_match: ["search", "Nothing matches", "No items match the search and filters.", "Clear filters", () => resetFilters()],
     offline: ["warning", "Cannot reach lib·rand", "The server did not answer. Check that the container is running.", "Retry", () => location.reload()],
   }[kind];
 }
@@ -608,6 +642,7 @@ function emptyKind() {
 
 function render() {
   if (!S.server) return;
+  if (S.view === "feed") { renderChrome(); return; }
   const kind = emptyKind();
   if (kind) showEmpty(kind); else renderRoll();
   renderChrome();
@@ -630,11 +665,18 @@ function renderChrome() {
     n.textContent = show ? fmtNum(matched) : "";
   });
 
+  const feed = S.view === "feed";
   const canRoll = total > 0 && matched > 0;
-  const rollTitle = canRoll ? "Roll a new set (Ctrl+R)"
+  const rollTitle = canRoll ? (feed ? "Shuffle the feed (Ctrl+R)" : "Roll a new set (Ctrl+R)")
     : total === 0 ? (srv.scan.running ? "Waiting for the library to finish indexing" : "The library is empty. Add a folder first.")
       : "Nothing matches the search and filters";
-  bind("roll-btn", (b) => { b.disabled = !canRoll; b.title = rollTitle; });
+  bind("roll-btn", (b) => {
+    b.disabled = !canRoll;
+    b.title = rollTitle;
+    b.setAttribute("aria-label", feed ? "Shuffle" : "Randomize");
+    const label = $(".roll-label", b);
+    if (label) label.textContent = feed ? "Shuffle" : "Roll";
+  });
 
   bind("layout-text", (n) => { n.textContent = layoutLabel(); });
   bind("layout-btn", (b) => {
@@ -645,7 +687,7 @@ function renderChrome() {
     b.setAttribute("aria-label", `Layout ${layoutLabel()}`);
   });
 
-  const n = srv.rolls || 0;
+  const n = feed ? 0 : srv.rolls || 0;
   const idx = S.roll ? S.roll.index : n - 1;
   bind("nav", (node) => {
     if (node.closest(".dock")) node.style.visibility = n ? "" : "hidden";
@@ -659,7 +701,7 @@ function renderChrome() {
   $$('[data-act="prev-roll"]').forEach((b) => { b.disabled = idx <= 0; });
   $$('[data-act="next-roll"]').forEach((b) => { b.disabled = idx >= n - 1; });
 
-  const pages = pageCount();
+  const pages = feed ? 1 : pageCount();
   bind("pages", (node) => { node.hidden = pages <= 1; });
   bind("page-label", (node) => { node.textContent = `${isPhone() ? "Page " : ""}${S.page + 1} / ${pages}`; });
   $$('[data-act="prev-page"]').forEach((b) => { b.disabled = S.page <= 0; });
@@ -696,6 +738,7 @@ async function loadRoll(index, { keepPage = false } = {}) {
 
 let rolling = false;
 async function doRoll() {
+  if (S.view === "feed") { reshuffleFeed(); return; }
   if (rolling || !S.server) return;
   if (!S.server.total || S.matched === 0) return;
   rolling = true;
@@ -753,6 +796,7 @@ function applyRollFilters() {
   syncFilterUI();
   saveSettings({ ignore_case: S.filters.ignore_case, filter_video: video, filter_audio: audio });
   refreshCount();
+  feedFiltersChanged();
   toast("Applied the search and filters from that roll.");
 }
 
@@ -885,8 +929,15 @@ function withFreshLinks(fn) {
 }
 
 function activate(index) {
+  if (S.view === "feed") {
+    freshFeedItem(index).then((it) => it && activateItem(index, it), fail);
+    return;
+  }
   if (linksStale()) { withFreshLinks(() => activate(index)); return; }
-  const item = pageItems()[index];
+  activateItem(index, pageItems()[index]);
+}
+
+function activateItem(index, item) {
   if (!item) return;
   S.selected = index;
   markSelected();
@@ -898,8 +949,15 @@ function activate(index) {
 }
 
 function openCardMenu(index) {
+  if (S.view === "feed") {
+    freshFeedItem(index).then((it) => it && cardMenu(index, it), fail);
+    return;
+  }
   if (linksStale()) { withFreshLinks(() => openCardMenu(index)); return; }
-  const item = pageItems()[index];
+  cardMenu(index, pageItems()[index]);
+}
+
+function cardMenu(index, item) {
   if (!item) return;
   S.selected = index;
   markSelected();
@@ -935,6 +993,7 @@ async function removeItem(item) {
   if (!ok) return;
   try {
     await api("DELETE", `/api/media/${item.id}`);
+    feedRemove(item.id);
     if (S.roll) {
       S.roll.items = S.roll.items.filter((it) => it.id !== item.id);
       S.roll.missing = (S.roll.missing || 0) + 1;
@@ -969,7 +1028,7 @@ function openPlayer(index) {
   const stage = $(".player-stage", node);
 
   function show(i) {
-    const items = pageItems();
+    const items = ctxList();
     const item = items[i];
     if (!item) return;
     current = i;
@@ -1034,12 +1093,13 @@ async function refreshState({ quiet = true } = {}) {
     applyTheme(S.settings.theme);
     const running = S.server.scan.running;
     S.lastScanRunning = running;
-    if (prevTotal !== null && prevTotal !== S.server.total) refreshCount();
+    if (prevTotal !== null && prevTotal !== S.server.total) { refreshCount(); feedLibraryChanged(); }
     else if (S.matched !== null && !filtersDirty()) S.matched = S.server.total;
     if (prevRunning && !running) {
       const sc = S.server.scan;
       toast(`Library updated: ${plural(sc.total >= 0 ? sc.total : S.server.total, "item")}.`, 3500);
       refreshCount();
+      feedLibraryChanged();
       if (S.roll) await loadRoll(S.roll.index, { keepPage: true });
     } else if (prevRolls !== null && S.roll && S.server.rolls !== prevRolls && S.roll.index >= S.server.rolls) {
       S.roll = null; // history cleared elsewhere
@@ -1390,6 +1450,586 @@ function showShortcuts() {
   });
 }
 
+/* =================================================================== feed */
+/* Endless shuffle of the matching items, in masonry columns. Cards are the grid's cards,
+   only their height follows the thumbnail's own ratio (nothing is cropped). The shuffle
+   and position survive a reload ("like TikTok") until reshuffled, filters change or the
+   feed sat idle for FEED_IDLE_MS. The server side is read-only: no history, no karma. */
+
+const FEED_PAGE = 24;
+const FEED_IDLE_MS = 2 * 3600 * 1000; // long enough to watch a film without losing the feed
+const FEED_KEEP = 120;          // cards remembered for a reload
+const FEED_DOM_MAX = 400;       // cards in the page before the oldest are let go
+const FEED_TRIM = 150;          // cards let go at once (all far above the view)
+const FEED_WAIT_MS = 1500;      // longest wait for a thumbnail before placing a card
+const THUMB_SLOTS = 2;          // HTTP/1.1: keep connections free for the player and API
+const FEED_STORE = "feed";
+
+let F = null; // feed state while the feed is shown
+
+function feedFiltersKey(f = S.filters) {
+  return JSON.stringify([f.query, f.ignore_case, f.video, f.audio]);
+}
+
+function newSeed() { return Math.random().toString(36).slice(2, 12); }
+
+function storeGet(key) {
+  try { return localStorage.getItem("librand." + key); } catch { return null; }
+}
+function storeDel(key) {
+  try { localStorage.removeItem("librand." + key); } catch { /* storage unavailable */ }
+}
+
+/* --- thumbnails: at most THUMB_SLOTS image loads at once, for measuring and showing -- */
+
+const thumbQueue = [];
+const thumbInfo = new Map(); // url -> Promise<ratio|null>
+let thumbBusy = 0;
+
+function measureThumb(item) {
+  const url = thumbUrl(item);
+  if (!thumbInfo.has(url)) {
+    thumbInfo.set(url, new Promise((resolve) => thumbQueue.push({ url, resolve })));
+    pumpThumbs();
+  }
+  return thumbInfo.get(url);
+}
+
+function pumpThumbs() {
+  while (thumbBusy < THUMB_SLOTS && thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbBusy++;
+    const img = new Image();
+    const done = (ratio) => {
+      img.onload = img.onerror = null;
+      thumbBusy--;
+      job.resolve(ratio);
+      pumpThumbs();
+    };
+    img.onload = () => done(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null);
+    img.onerror = () => done(null);
+    img.src = job.url;
+  }
+}
+
+function dropThumbQueue() {
+  // Jobs not started yet are dropped; their promises resolve as "no thumbnail".
+  while (thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbInfo.delete(job.url);
+    job.resolve(null);
+  }
+}
+
+/* --- lifecycle ----------------------------------------------------------------------- */
+
+function feedSaved() {
+  try {
+    const saved = JSON.parse(storeGet(FEED_STORE) || "null");
+    if (!saved || saved.v !== 1 || Date.now() - saved.savedAt > FEED_IDLE_MS) return null;
+    return saved;
+  } catch { return null; }
+}
+
+/* boot: the page just loaded, so a remembered feed may bring its search back. */
+function startFeed({ fresh = false, boot = false } = {}) {
+  stopFeed();
+  const saved = fresh ? null : feedSaved();
+  if (boot && saved && saved.filters) {
+    const f = saved.filters; // type/case filters come from settings and must still match
+    if (f.video === S.filters.video && f.audio === S.filters.audio && f.ignore_case === S.filters.ignore_case) {
+      S.filters.query = String(f.query || "");
+      syncFilterUI();
+      refreshCount();
+    }
+  }
+  const restore = saved && saved.key === feedFiltersKey() ? saved : null;
+  F = {
+    gen: (F && F.gen + 1) || 1,
+    filters: { ...S.filters },
+    key: feedFiltersKey(),
+    seed: restore ? restore.seed : newSeed(),
+    fetchCycle: restore ? restore.cycle : 0,
+    fetchAfter: restore ? restore.after : null,
+    pool: null,
+    pending: [],
+    placed: [],
+    els: [],
+    recent: [],
+    loading: false,
+    placing: false,
+    failed: false,
+    lastActive: Date.now(),
+    cols: [], h: [], colW: 0, maxH: 0, gap: 0,
+  };
+  if (!restore) storeDel(FEED_STORE);
+  D.grid.hidden = true;
+  D.empty.hidden = true;
+  D.feed.hidden = false;
+  D.feedFoot.hidden = true;
+  buildColumns();
+  F.io = new IntersectionObserver(onCardsSeen, { rootMargin: "300% 0px" });
+  // Width changes without a resize event too (the scrollbar appears): re-measure then.
+  let width = 0;
+  F.ro = new ResizeObserver(([e]) => {
+    if (Math.abs(e.contentRect.width - width) < 0.5) return;
+    width = e.contentRect.width;
+    relayoutFeed();
+  });
+  F.ro.observe(D.feed);
+  if (!restore) window.scrollTo({ top: 0 });
+  renderChrome();
+  if (restore && restore.recent && restore.recent.length) restoreFeed(restore, F.gen);
+  else maybeLoadMore();
+}
+
+function stopFeed() {
+  if (!F) return;
+  F.gen = -F.gen; // any late async work sees a stale generation
+  if (F.io) F.io.disconnect();
+  if (F.ro) F.ro.disconnect();
+  dropThumbQueue();
+  D.feed.innerHTML = "";
+  D.feedFoot.hidden = true;
+  markedCard = null;
+  F = null;
+}
+
+const feedAlive = (gen) => F && F.gen === gen;
+
+async function restoreFeed(saved, gen) {
+  try {
+    const r = await api("POST", "/api/items", { ids: saved.recent.map((x) => x.id) });
+    if (!feedAlive(gen)) return;
+    // /api/items keeps the order and drops removed ids; walk both lists to map positions.
+    let k = 0, anchor = null;
+    saved.recent.forEach((entry, j) => {
+      const item = r.items[k];
+      if (!item || item.id !== entry.id) return; // removed from the library since
+      k++;
+      item.loadedAt = Date.now();
+      item.key = entry.k;
+      item.cycle = entry.c;
+      placeCard(item, entry.ar || fallbackRatio(item));
+      if (j <= saved.anchorPos) anchor = F.els[F.els.length - 1];
+    });
+    if (anchor) window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - saved.anchorDelta });
+  } catch (err) {
+    if (feedAlive(gen)) fail(err);
+  }
+  if (feedAlive(gen)) maybeLoadMore();
+  if (feedAlive(gen) && F.placed.length) markSelected();
+}
+
+function setView(view) {
+  if (view === S.view) return;
+  S.view = view;
+  storeSet("view", view);
+  S.selected = -1;
+  if (view === "feed") {
+    startFeed();
+  } else {
+    stopFeed();
+    D.feed.hidden = true;
+    render();
+  }
+  renderChrome();
+}
+
+function reshuffleFeed() {
+  if (!F) return;
+  startFeed({ fresh: true });
+}
+
+const feedFiltersChanged = debounce(() => {
+  if (S.view === "feed" && F && F.key !== feedFiltersKey()) startFeed({ fresh: true });
+}, 400);
+
+/* --- loading --------------------------------------------------------------------------- */
+
+/* Called after every placed card, page and scroll: fetch while the end is near. */
+function maybeLoadMore() {
+  if (!F || F.loading || F.failed || !S.server) return;
+  trimFeed();
+  if (F.pending.length >= 12) return;
+  // The next card goes below the shortest column: that is where the feed "ends".
+  const end = D.feed.getBoundingClientRect().top + Math.min(...F.h);
+  if (F.placed.length && end > window.innerHeight * 3.5) return;
+  loadFeedPage(F.gen);
+}
+
+async function loadFeedPage(gen) {
+  F.loading = true;
+  if (!F.placed.length) showFeedFoot("loading");
+  try {
+    const body = { ...F.filters, seed: F.seed, cycle: F.fetchCycle, after: F.fetchAfter, limit: FEED_PAGE };
+    const r = await api("POST", "/api/feed", body);
+    if (!feedAlive(gen)) return;
+    F.loading = false;
+    F.pool = r.pool;
+    if (!r.pool) { feedEmpty(); return; }
+    D.empty.hidden = true;
+    const cycle = F.fetchCycle;
+    r.items.forEach((it) => { it.cycle = cycle; it.loadedAt = Date.now(); });
+    F.pending.push(...r.items);
+    if (r.more) F.fetchAfter = r.items[r.items.length - 1].key;
+    else { F.fetchCycle += 1; F.fetchAfter = null; } // all shown: next shuffle, forever
+    pumpPlacement(gen);
+    maybeLoadMore();
+  } catch (err) {
+    if (!feedAlive(gen)) return;
+    F.loading = false;
+    F.failed = true; // until Retry: no hammering a server that is down
+    showFeedFoot("error");
+    fail(err);
+  }
+}
+
+/* Next card in feed order. Around a cycle boundary the new shuffle may start with cards
+   just shown; those wait until up to half the pool (max 30) has passed in between. */
+function takeNext() {
+  if (!F.pending.length) return null;
+  const hold = Math.min(30, Math.floor((F.pool || 0) / 2));
+  const recent = new Set(hold ? F.recent.slice(-hold) : []);
+  const i = F.pending.findIndex((it) => !recent.has(it.id));
+  return F.pending.splice(Math.max(i, 0), 1)[0];
+}
+
+async function pumpPlacement(gen) {
+  if (!feedAlive(gen) || F.placing) return;
+  F.placing = true;
+  try {
+    while (feedAlive(gen)) {
+      const item = takeNext();
+      if (!item) break;
+      // Start measuring the next few while this one waits.
+      F.pending.slice(0, 3).forEach(measureThumb);
+      const ratio = await Promise.race([
+        measureThumb(item),
+        new Promise((resolve) => setTimeout(() => resolve(undefined), FEED_WAIT_MS)),
+      ]);
+      if (!feedAlive(gen)) return;
+      placeCard(item, ratio || fallbackRatio(item));
+      maybeLoadMore();
+    }
+  } finally {
+    if (feedAlive(gen)) F.placing = false;
+  }
+  if (feedAlive(gen) && F.placed.length && !F.failed) showFeedFoot(F.loading ? "loading" : "");
+}
+
+function fallbackRatio(item) { return item.kind === "audio" ? 1 : 16 / 9; }
+
+/* --- layout ------------------------------------------------------------------------------ */
+
+function feedColumnCount() {
+  const cs = getComputedStyle(D.main);
+  const w = D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+  if (isPhone() && window.innerHeight >= window.innerWidth) return 1;
+  return Math.max(1, Math.min(6, Math.floor((w + 6) / 306)));
+}
+
+function buildColumns() {
+  const n = feedColumnCount();
+  D.feed.innerHTML = "";
+  F.cols = [];
+  for (let i = 0; i < n; i++) {
+    const col = document.createElement("div");
+    col.className = "feed-col";
+    D.feed.appendChild(col);
+    F.cols.push(col);
+  }
+  F.h = F.cols.map(() => 0);
+  measureColumns();
+}
+
+/* Column heights are tracked as numbers (reading offsetHeight per card would make
+   placing n cards cost n² layout work). A card is colW / ratio tall, capped at 85svh. */
+function measureColumns() {
+  const probe = document.createElement("div");
+  probe.style.cssText = "position:absolute;visibility:hidden;height:85vh;height:85svh";
+  document.body.appendChild(probe);
+  F.maxH = probe.offsetHeight;
+  probe.remove();
+  F.colW = F.cols[0].getBoundingClientRect().width;
+  F.gap = parseFloat(getComputedStyle(F.cols[0]).rowGap) || 0;
+}
+
+function syncColumnHeights() {
+  F.h = F.cols.map((col) => col.getBoundingClientRect().height);
+}
+
+function addToShortest(node, ratio) {
+  let c = 0;
+  for (let i = 1; i < F.h.length; i++) if (F.h[i] < F.h[c] - 1) c = i;
+  F.cols[c].appendChild(node);
+  F.h[c] += (F.cols[c].children.length > 1 ? F.gap : 0) + Math.min(F.colW / ratio, F.maxH);
+}
+
+function placeCard(item, ratio) {
+  const index = F.placed.length;
+  const node = el(cardHTML(item, index));
+  node.classList.add("feed");
+  node.dataset.id = item.id;
+  node.style.setProperty("--ar", ratio.toFixed(4));
+  const img = $("img", node);
+  img.removeAttribute("src");
+  img.removeAttribute("loading");
+  img.addEventListener("load", () => { if (img.naturalWidth > 0) img.classList.add("loaded"); });
+  img.addEventListener("error", () => img.remove());
+  item.ar = ratio;
+  F.placed.push(item);
+  F.els.push(node);
+  F.recent.push(item.id);
+  if (F.recent.length > 60) F.recent.shift();
+  addToShortest(node, ratio);
+  F.io.observe(node);
+  if (S.selected < 0 && index === 0) markSelected();
+  saveFeedSoon();
+}
+
+/* Thumbnails near the viewport load through the same queue (nearest first); far away
+   they are released again (iOS memory). */
+function onCardsSeen(entries) {
+  const mid = window.innerHeight / 2;
+  const near = [];
+  for (const e of entries) {
+    const node = e.target;
+    const img = $("img", node);
+    node._near = e.isIntersecting;
+    if (!img) continue;
+    if (e.isIntersecting) {
+      if (!img.getAttribute("src")) near.push({ node, img, d: Math.abs(e.boundingClientRect.top + e.boundingClientRect.height / 2 - mid) });
+    } else if (img.getAttribute("src")) {
+      img.removeAttribute("src");
+      img.classList.remove("loaded");
+    }
+  }
+  near.sort((a, b) => a.d - b.d);
+  const gen = F && F.gen;
+  for (const { node, img } of near) {
+    const item = F.placed[Number(node.dataset.index)];
+    if (!item) continue;
+    measureThumb(item).then((ratio) => {
+      if (!feedAlive(gen) || !node._near || !img.isConnected || img.getAttribute("src")) return;
+      if (ratio) img.src = thumbUrl(item);
+      else img.remove(); // no thumbnail: the card's placeholder shows
+    });
+  }
+}
+
+/* Column count changed (rotation, resize): re-deal the same cards, keep the top card. */
+function relayoutFeed() {
+  if (!F) return;
+  // By now the browser has already reflowed (and maybe clamped the scroll), so the card
+  // at the top is taken from before the width changed when there is one.
+  const saved = F.lastAnchor && F.lastAnchor.node.isConnected ? F.lastAnchor : null;
+  const anchor = saved || feedAnchor();
+  if (feedColumnCount() === F.cols.length) {
+    measureColumns();
+    syncColumnHeights();
+  } else {
+    buildColumns();
+    F.els.forEach((node, i) => addToShortest(node, F.placed[i].ar));
+  }
+  if (anchor) window.scrollTo({ top: window.scrollY + anchor.node.getBoundingClientRect().top - anchor.delta });
+  F.anchorW = D.feed.clientWidth;
+  F.lastAnchor = feedAnchor();
+}
+
+/* Remembers the card at the top while scrolling, for relayoutFeed. Scrolls caused by a
+   width change (the browser clamping) are ignored, so the card from before it is kept. */
+let anchorQueued = false;
+function noteFeedAnchor() {
+  if (anchorQueued) return;
+  anchorQueued = true;
+  requestAnimationFrame(() => {
+    anchorQueued = false;
+    if (!F || S.view !== "feed") return;
+    const w = D.feed.clientWidth;
+    if (F.anchorW && Math.abs(w - F.anchorW) > 0.5) return;
+    F.anchorW = w;
+    F.lastAnchor = feedAnchor();
+  });
+}
+
+/* The earliest card at the top of the screen (below the top bar), by geometry. */
+function feedAnchor() {
+  const line = D.topbar.getBoundingClientRect().bottom;
+  let best = null;
+  for (const col of F.cols) {
+    const kids = col.children;
+    let lo = 0, hi = kids.length - 1, hit = -1;
+    while (lo <= hi) { // first card whose bottom is below the line
+      const m = (lo + hi) >> 1;
+      if (kids[m].getBoundingClientRect().bottom > line) { hit = m; hi = m - 1; } else lo = m + 1;
+    }
+    if (hit < 0) continue;
+    const node = isCard(kids[hit]) ? kids[hit] : kids[hit + 1]; // skip the spacer
+    if (!node) continue;
+    if (!best || Number(node.dataset.index) < Number(best.dataset.index)) best = node;
+  }
+  return best ? { node: best, delta: best.getBoundingClientRect().top } : null;
+}
+
+function showFeedFoot(kind) {
+  const foot = D.feedFoot;
+  const text = {
+    loading: "Loading…",
+    error: "Couldn't load more.",
+  }[kind];
+  foot.hidden = !text;
+  if (!text) return;
+  foot.innerHTML = `<span>${esc(text)}</span>${kind === "error" ? '<button class="gbtn" type="button" data-act="feed-retry">Retry</button>' : ""}`;
+}
+
+/* Endless without growing: once the page holds FEED_DOM_MAX cards, the oldest FEED_TRIM
+   (all far above the view) are removed. A spacer at the top of each column takes their
+   place, so nothing below moves and the scroll position stays exact. */
+function trimFeed() {
+  if (F.els.length < FEED_DOM_MAX) return;
+  if (F.els[FEED_TRIM - 1].getBoundingClientRect().bottom > -2 * window.innerHeight) return;
+  // Measure first (one layout), then write.
+  const heights = F.cols.map((col) => {
+    const top = col.getBoundingClientRect().top;
+    const keep = [...col.children].find((n) => n.classList.contains("card") && Number(n.dataset.index) >= FEED_TRIM);
+    return keep ? keep.getBoundingClientRect().top - top - F.gap : col.getBoundingClientRect().height;
+  });
+  const gone = F.els.splice(0, FEED_TRIM);
+  F.placed.splice(0, FEED_TRIM);
+  for (const node of gone) { F.io.unobserve(node); node.remove(); }
+  if (gone.includes(markedCard)) markedCard = null;
+  F.cols.forEach((col, i) => {
+    let spacer = col.firstElementChild;
+    if (!spacer || !spacer.classList.contains("feed-spacer")) {
+      spacer = document.createElement("div");
+      spacer.className = "feed-spacer";
+      spacer.setAttribute("aria-hidden", "true");
+      if (i === 0) spacer.textContent = "Earlier cards were let go to keep the feed fast.";
+      col.prepend(spacer);
+    }
+    spacer.style.height = `${Math.max(0, heights[i])}px`;
+  });
+  syncColumnHeights();
+  F.els.forEach((node, j) => { node.dataset.index = j; });
+  S.selected = S.selected >= FEED_TRIM ? S.selected - FEED_TRIM : -1;
+  markSelected();
+}
+
+const isCard = (node) => node && node.classList.contains("card");
+
+function feedEmpty() {
+  D.feedFoot.hidden = true;
+  const srv = S.server;
+  let kind = "no_match";
+  if (!srv.folders.length) kind = "no_folders";
+  else if (srv.scan.running && srv.total === 0) kind = "scanning";
+  else if (srv.total === 0) kind = "no_media";
+  showEmpty(kind);
+  D.grid.hidden = true;
+}
+
+/* The library changed (scan, removal elsewhere): an empty feed tries again. */
+function feedLibraryChanged() {
+  if (!F || F.placed.length || F.loading) return;
+  F.failed = false;
+  maybeLoadMore();
+}
+
+/* --- memory --------------------------------------------------------------------------- */
+
+function saveFeed() {
+  if (!F || !F.placed.length) return;
+  // Remember a window of cards around the one at the top; the shuffle resumes after it.
+  const anchor = feedAnchor();
+  const at = anchor ? Number(anchor.node.dataset.index) : F.placed.length - 1;
+  const start = Math.max(0, Math.min(at - 20, F.placed.length - FEED_KEEP));
+  const kept = F.placed.slice(start, start + FEED_KEEP);
+  // Resume after the furthest card kept (held-back cards can come slightly out of order).
+  let last = kept[0];
+  for (const it of kept) if (it.cycle > last.cycle || (it.cycle === last.cycle && it.key > last.key)) last = it;
+  const data = {
+    v: 1, seed: F.seed, cycle: last.cycle, after: last.key, key: F.key,
+    filters: { ...F.filters },
+    savedAt: F.lastActive,
+    recent: kept.map((it) => ({ id: it.id, ar: Number(it.ar.toFixed(4)), k: it.key, c: it.cycle })),
+    anchorPos: anchor ? at - start : -1, anchorDelta: anchor ? anchor.delta : 0,
+  };
+  storeSet(FEED_STORE, JSON.stringify(data));
+}
+const saveFeedSoon = debounce(saveFeed, 1000);
+
+/* Any scroll, tap, key or playing video counts as activity. */
+function feedTouched() {
+  if (!F) return;
+  F.lastActive = Date.now();
+  saveFeedSoon();
+}
+
+/* Back after a long break (tab or home-screen app kept alive): fresh shuffle. */
+function feedResume() {
+  if (F && Date.now() - F.lastActive > FEED_IDLE_MS) startFeed({ fresh: true });
+}
+
+/* --- items and keyboard ------------------------------------------------------------ */
+
+/* An item removed from the library leaves the feed everywhere it was shown. */
+function feedRemove(id) {
+  if (!F) return;
+  F.pending = F.pending.filter((it) => it.id !== id);
+  if (!F.placed.some((it) => it.id === id)) return;
+  const hadFocus = F.els.some((node, i) => F.placed[i].id === id && node.contains(document.activeElement));
+  const keep = [], els = [];
+  F.placed.forEach((it, i) => {
+    if (it.id === id) { F.io.unobserve(F.els[i]); F.els[i].remove(); return; }
+    keep.push(it);
+    els.push(F.els[i]);
+  });
+  F.placed = keep;
+  F.els = els;
+  F.els.forEach((node, j) => { node.dataset.index = j; });
+  syncColumnHeights();
+  if (S.selected >= F.placed.length) S.selected = F.placed.length - 1;
+  markSelected();
+  if (hadFocus && markedCard) markedCard.focus({ preventScroll: true });
+  saveFeedSoon();
+  if (!F.placed.length) maybeLoadMore();
+}
+
+/* Arrow keys in masonry: up/down within a column, left/right to the nearest card beside. */
+function feedNeighbour(key) {
+  const cur = F.els[S.selected];
+  if (!cur) return 0;
+  if (key === "ArrowUp" || key === "ArrowDown") {
+    const sib = key === "ArrowUp" ? cur.previousElementSibling : cur.nextElementSibling;
+    return isCard(sib) ? Number(sib.dataset.index) : S.selected;
+  }
+  const c = F.cols.indexOf(cur.parentElement) + (key === "ArrowLeft" ? -1 : 1);
+  const col = F.cols[c];
+  const cards = col ? [...col.children].filter(isCard) : [];
+  if (!cards.length) return S.selected;
+  const r = cur.getBoundingClientRect();
+  const mid = r.top + r.height / 2;
+  let best = cards[0], dist = Infinity;
+  for (const node of cards) {
+    const b = node.getBoundingClientRect();
+    const d = Math.abs(b.top + b.height / 2 - mid);
+    if (d < dist) { dist = d; best = node; }
+  }
+  return Number(best.dataset.index);
+}
+
+/* Player links are signed for 24 h and a busy feed can live longer: refresh before use. */
+async function freshFeedItem(index) {
+  const item = F.placed[index];
+  if (!item || Date.now() - item.loadedAt < LINK_REFRESH_MS) return item;
+  const gen = F.gen;
+  const r = await api("POST", "/api/items", { ids: [item.id] });
+  if (!feedAlive(gen) || !r.items.length) return null;
+  Object.assign(item, r.items[0], { loadedAt: Date.now() });
+  return item;
+}
+
 /* ================================================================ keyboard */
 
 function onKey(e) {
@@ -1399,7 +2039,7 @@ function onKey(e) {
   if (e.key === "Tab" && layers.length) { trapTab(e); return; }
   if (e.key === "Escape") {
     if (closeTopLayer()) { e.preventDefault(); return; }
-    if (S.filters.query) { S.filters.query = ""; syncFilterUI(); refreshCount(); renderChrome(); D.search.blur(); return; }
+    if (S.filters.query) { S.filters.query = ""; syncFilterUI(); refreshCount(); renderChrome(); feedFiltersChanged(); D.search.blur(); return; }
     if (typing) { t.blur(); return; }
     if (filtersDirty()) { resetFilters(); return; }
     if (S.selected >= 0) { S.selected = -1; markSelected(); }
@@ -1413,15 +2053,16 @@ function onKey(e) {
   }
   if (layers.length) return;
   const k = e.key.toLowerCase();
+  const feed = S.view === "feed";
   if (ctrl && k === "r") { e.preventDefault(); doRoll(); return; }
-  if (ctrl && k === "i") { e.preventDefault(); showRollInfo(); return; }
+  if (ctrl && k === "i") { e.preventDefault(); if (!feed) showRollInfo(); return; }
   if (ctrl && k === "f") { e.preventDefault(); D.search.focus(); D.search.select(); return; }
   if (ctrl && k === "o") { e.preventDefault(); openFolderBrowser(); return; }
   if (ctrl && e.key === ",") { e.preventDefault(); openSettings(); return; }
   if (e.key === "F5" && !ctrl) { e.preventDefault(); if (S.server && S.server.folders.length) startScan(); return; }
   if (e.key === "F1") { e.preventDefault(); showShortcuts(); return; }
-  if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); changeRoll(-1); return; }
-  if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); changeRoll(1); return; }
+  if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); if (!feed) changeRoll(-1); return; }
+  if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); if (!feed) changeRoll(1); return; }
   if (typing) {
     if (e.key === "Enter" && t === D.search) D.search.blur();
     return;
@@ -1431,21 +2072,26 @@ function onKey(e) {
   if (ctrl || e.altKey) {
     if (ctrl && k === "c" && S.selected >= 0 && !String(window.getSelection())) {
       e.preventDefault();
-      copyText(itemPath(pageItems()[S.selected]), "Path");
+      copyText(itemPath(ctxList()[S.selected]), "Path");
     }
     return;
   }
   if (e.key === "/") { e.preventDefault(); D.search.focus(); return; }
   if (e.key === "?") { showShortcuts(); return; }
   if (k === "l" && !onControl) { openLayoutPicker($('.desk-only[data-act="layout"]') || $('[data-act="layout"]')); return; }
-  if (e.key === "PageUp") { e.preventDefault(); changePage(-1); return; }
-  if (e.key === "PageDown") { e.preventDefault(); changePage(1); return; }
+  if (!feed && e.key === "PageUp") { e.preventDefault(); changePage(-1); return; }
+  if (!feed && e.key === "PageDown") { e.preventDefault(); changePage(1); return; }
   if (onControl) return;
-  const n = pageItems().length;
+  const n = ctxList().length;
   if (!n) return;
   const cur = S.selected;
   const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -S.cols, ArrowDown: S.cols };
-  if (e.key in moves) { e.preventDefault(); select(cur < 0 ? 0 : cur + moves[e.key]); return; }
+  if (e.key in moves) {
+    e.preventDefault();
+    if (cur < 0) select(0);
+    else select(feed ? feedNeighbour(e.key) : cur + moves[e.key]);
+    return;
+  }
   if (e.key === "Home") { e.preventDefault(); select(0); return; }
   if (e.key === "End") { e.preventDefault(); select(n - 1); return; }
   if (cur < 0) return;
@@ -1498,6 +2144,7 @@ const ACTIONS = {
   "roll-info": () => showRollInfo(),
   layout: (b) => openLayoutPicker(b),
   roll: () => doRoll(),
+  "feed-retry": () => { if (F) { F.failed = false; showFeedFoot(""); maybeLoadMore(); } },
   settings: () => openSettings(),
   filters: () => openFilters(),
 };
@@ -1511,6 +2158,7 @@ function bindDom() {
     app: $("#app"), topbar: $("#topbar"), main: $("#main"), grid: $("#grid"), empty: $("#empty"), dock: $("#dock"),
     emptyTitle: $("#empty-title"), emptyText: $("#empty-text"), emptyAction: $("#empty-action"),
     search: $("#search"), layer: $("#layer"), toast: $("#toast"),
+    feed: $("#feed"), feedFoot: $("#feed-foot"),
     login: $("#login"), loginForm: $("#login-form"), loginPassword: $("#login-password"), loginError: $("#login-error"),
     filterSheet: null,
   });
@@ -1528,13 +2176,14 @@ function bindDom() {
     S.filters.query = D.search.value;
     syncFilterUI();
     refreshCount();
+    feedFiltersChanged();
   });
   // Phones: the dock would ride on top of the keyboard while typing.
   D.search.addEventListener("focus", () => { if (isPhone()) { document.body.classList.add("searching"); syncBottomHeight(); } });
   D.search.addEventListener("blur", () => { document.body.classList.remove("searching"); syncBottomHeight(); });
   D.loginForm.addEventListener("submit", submitLogin);
 
-  D.grid.addEventListener("click", (e) => {
+  D.main.addEventListener("click", (e) => {
     const card = e.target.closest(".card");
     if (!card) return;
     const index = Number(card.dataset.index);
@@ -1543,8 +2192,8 @@ function bindDom() {
     if (isTouch || e.detail >= 2) { activate(index); return; }
     select(index);
   });
-  D.grid.addEventListener("dblclick", (e) => { if (!isTouch) e.preventDefault(); });
-  D.grid.addEventListener("contextmenu", (e) => {
+  D.main.addEventListener("dblclick", (e) => { if (!isTouch) e.preventDefault(); });
+  D.main.addEventListener("contextmenu", (e) => {
     const card = e.target.closest(".card");
     if (!card) return;
     e.preventDefault();
@@ -1553,7 +2202,7 @@ function bindDom() {
   });
   // Long-press on touch opens the card menu.
   let lastLongPress = 0, pressTimer = 0, pressStart = null;
-  D.grid.addEventListener("touchstart", (e) => {
+  D.main.addEventListener("touchstart", (e) => {
     const card = e.target.closest(".card");
     if (!card || e.touches.length !== 1 || e.target.closest(".more")) return;
     pressStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -1565,27 +2214,36 @@ function bindDom() {
     }, 500);
   }, { passive: true });
   const cancelPress = () => { clearTimeout(pressTimer); pressTimer = 0; };
-  D.grid.addEventListener("touchmove", (e) => {
+  D.main.addEventListener("touchmove", (e) => {
     if (!pressStart) return;
     const p = e.touches[0];
     if (Math.abs(p.clientX - pressStart.x) > 8 || Math.abs(p.clientY - pressStart.y) > 8) cancelPress();
   }, { passive: true });
-  D.grid.addEventListener("touchend", (e) => {
+  D.main.addEventListener("touchend", (e) => {
     cancelPress();
     if (Date.now() - lastLongPress < 800) e.preventDefault();
   });
-  D.grid.addEventListener("touchcancel", cancelPress);
+  D.main.addEventListener("touchcancel", cancelPress);
 
   document.addEventListener("keydown", onKey);
   window.addEventListener("resize", debounce(() => {
     setPlaceholder();
     renderChrome();
-    if (S.roll && S.roll.items.length) fitGrid();
+    if (S.view === "feed") relayoutFeed();
+    else if (S.roll && S.roll.items.length) fitGrid();
   }, 80));
+  window.addEventListener("scroll", () => { if (S.view === "feed") { feedTouched(); maybeLoadMore(); noteFeedAnchor(); } }, { passive: true });
+  // Activity keeps the feed alive; media events don't bubble, so listen while capturing.
+  for (const type of ["pointerdown", "keydown", "timeupdate"]) document.addEventListener(type, feedTouched, { capture: true, passive: true });
+  window.addEventListener("pagehide", () => saveFeed());
+  window.addEventListener("pageshow", (e) => { if (e.persisted) feedResume(); });
   document.addEventListener("visibilitychange", async () => {
+    if (document.visibilityState === "hidden") { saveFeed(); return; }
     if (document.visibilityState === "visible" && S.server) {
+      feedResume();
       await refreshState();
-      if (linksStale()) await loadRoll(S.roll.index, { keepPage: true });
+      if (S.view === "feed") renderChrome();
+      else if (linksStale()) await loadRoll(S.roll.index, { keepPage: true });
       else if (!S.roll) render(); else renderChrome();
     }
   });
@@ -1605,9 +2263,12 @@ async function boot() {
   if (!S.filters.video && !S.filters.audio) S.filters.video = S.filters.audio = true;
   syncFilterUI();
   S.matched = null;
+  S.view = storeGet("view") === "feed" ? "feed" : "grid";
   if (srv.rolls > 0) await loadRoll(srv.rolls - 1); else render();
+  if (S.view === "feed") startFeed({ boot: true });
   refreshCount();
 }
 
+if ("scrollRestoration" in history) history.scrollRestoration = "manual";
 bindDom();
 boot();

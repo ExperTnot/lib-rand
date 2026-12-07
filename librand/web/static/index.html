@@ -50,13 +50,15 @@
         <button class="ibtn" type="button" data-act="next-page" aria-label="Next page" title="Next page (PgDn)" data-icon="chevron-down"></button>
       </div>
       <button class="tbtn desk-only" type="button" data-act="layout" data-bind="layout-btn" aria-haspopup="dialog"><span data-icon="grid"></span><span data-bind="layout-text"></span></button>
-      <button class="roll-btn desk-only" type="button" data-act="roll" data-bind="roll-btn" aria-label="Randomize"><span data-icon="dice"></span><span>Roll</span></button>
+      <button class="roll-btn desk-only" type="button" data-act="roll" data-bind="roll-btn" aria-label="Randomize"><span data-icon="dice"></span><span class="roll-label">Roll</span></button>
       <button class="ibtn" type="button" data-act="settings" aria-label="Settings" title="Settings (Ctrl+,)" data-icon="settings"></button>
       <div class="scan-line" data-bind="scan" hidden><span class="scan-fill"></span><span class="scan-text" data-bind="scan-text"></span></div>
     </header>
 
     <main id="main">
       <div id="grid" class="grid" role="listbox" aria-label="Rolled media"></div>
+      <div id="feed" class="feed" role="listbox" aria-label="Media feed" hidden></div>
+      <div id="feed-foot" class="feed-foot" hidden></div>
       <div id="empty" class="empty" hidden>
         <span class="empty-icon"></span>
         <h2 id="empty-title"></h2>

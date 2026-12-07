@@ -126,6 +126,15 @@ which also has copy link/path/name, download and remove. Settings ▸ Playback
 picks what a tap does. Player links carry a signed token valid for 24 hours,
 so VLC/Infuse don't need the password.
 
+**Feed** (Layout ▸ Feed): an endless shuffle of everything matching the
+current search and filters, in columns (1 on a phone held upright, 2 sideways,
+more on wider screens). Thumbnails keep their own shape, so nothing is cropped.
+When every match has been shown it reshuffles and keeps going. The feed and
+your place in it survive a reload until you shuffle (dice), change the filters
+or leave it idle for 2 hours. It never touches roll history or karma. Cards
+far above you are let go as you scroll, so the page stays light however long
+you keep going.
+
 Not available in the browser: drag to a player window, custom player
 programs, "Show in folder". The phone keeps its own index and roll history,
 separate from the desktop app's.

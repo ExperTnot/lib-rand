@@ -1,5 +1,7 @@
 """Pool filtering and the karmic roll, shared by desktop and web."""
 
+import bisect
+import hashlib
 import time
 
 from ..constants import GRID_PRESETS
@@ -82,3 +84,49 @@ def roll(library, get, pool, *, rows, cols, filters, now=None):
         "pool_size": len(pool),
     }
     return picks, info, sampler
+
+
+def _feed_key(seed, cycle, item_id):
+    return hashlib.blake2b(f"{seed}:{cycle}:{item_id}".encode(), digest_size=8).hexdigest()
+
+
+class FeedOrder:
+    """An endless shuffle of ``pool``: a stable order per (seed, cycle), paged by key.
+
+    A cursor (a key) instead of an offset keeps pages disjoint when items are added or
+    removed mid-session. The sorted order of the current cycle is cached, so paging
+    through a large library hashes it once per cycle. Read-only: the feed never touches
+    history or karma.
+    """
+
+    def __init__(self, pool, seed):
+        self.pool = list(pool)
+        self.seed = seed
+        self._cycle = None
+        self._keys = []
+        self._items = []
+
+    def set_pool(self, pool):
+        self.pool = list(pool)
+        self._cycle = None
+
+    def _sorted(self, cycle):
+        if cycle != self._cycle:
+            keyed = sorted(((_feed_key(self.seed, cycle, it.id), it) for it in self.pool),
+                           key=lambda p: p[0])
+            self._keys = [k for k, _ in keyed]
+            self._items = [it for _, it in keyed]
+            self._cycle = cycle
+        return self._keys, self._items
+
+    def page(self, cycle, after, limit):
+        """([(key, item)], more): up to ``limit`` items of ``cycle`` after key ``after``."""
+        keys, items = self._sorted(cycle)
+        start = bisect.bisect_right(keys, after) if after else 0
+        end = min(len(keys), start + limit)
+        return list(zip(keys[start:end], items[start:end], strict=True)), end < len(keys)
+
+
+def feed_page(pool, *, seed, cycle, after, limit):
+    """One page of the feed shuffle (see FeedOrder). Returns ([(key, item)], more)."""
+    return FeedOrder(pool, seed).page(cycle, after, limit)
