@@ -32,7 +32,7 @@ PENDING_MAX = 12         # fetched but not yet placed
 AHEAD_SCREENS = 3.5      # keep this many screens of cards below the view
 LIVE_BEFORE = 1.0        # screens above the view that keep their card widgets
 LIVE_AFTER = 2.0         # ... and below
-PREFETCH = 3             # thumbnails measured ahead of the next card
+PREFETCH = 6             # thumbnails measured ahead of the next card
 RECENT = 60
 PLACE_BATCH = 120        # cards placed per event-loop turn
 TRIM_HEIGHT = 2_000_000  # px: beyond this the oldest cards far above the view are dropped
@@ -271,15 +271,28 @@ class FeedView(QWidget):
         return True
 
     def _next_index(self):
-        """Next pending card. Around a cycle boundary the new shuffle may start with cards
-        just shown; those wait until up to half the pool (max 30) has passed between."""
+        """Next pending card to place: in feed order the first whose shape is known, so a
+        slow thumbnail doesn't hold back ready ones; else the first (it waits). Never ahead
+        of the previous shuffle's leftovers (the memory resumes after the furthest card).
+        Around a cycle boundary the new shuffle may start with cards just shown; those wait
+        until up to half the pool (max 30) has passed between."""
         hold = min(30, len(self._order.pool) // 2)
-        if hold:
-            recent = set(self._recent[-hold:])
-            for i, (item, _k, _c) in enumerate(self._pending):
-                if item.id not in recent:
-                    return i
-        return 0
+        recent = set(self._recent[-hold:]) if hold else set()
+        cycle = min(c for _i, _k, c in self._pending)
+        head, asked = None, 0
+        for i, (item, _k, c) in enumerate(self._pending):
+            if c != cycle or item.id in recent:
+                continue
+            if head is None:
+                head = i
+            if item.id not in self._ratios and asked < PREFETCH:
+                asked += 1
+                self._measure(item)  # answers at once when the thumbnail is in memory
+            if item.id in self._ratios:
+                return i
+        if head is None:  # all just shown
+            head = next(i for i, (_it, _k, c) in enumerate(self._pending) if c == cycle)
+        return head
 
     def _place_ready(self):
         placed = 0
@@ -287,9 +300,6 @@ class FeedView(QWidget):
             i = self._next_index()
             item, key, cycle = self._pending[i]
             ratio = self._ratios.get(item.id)
-            if ratio is None:
-                self._measure(item)  # answers at once when the thumbnail is in memory
-                ratio = self._ratios.get(item.id)
             if ratio is None:
                 now = time.monotonic()
                 if self._wait_since is None:
