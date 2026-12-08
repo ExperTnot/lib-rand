@@ -1401,7 +1401,13 @@ function drawSettings(body, tabs) {
         if (S.roll) renderRoll();
       } catch (err) { fail(err); }
     });
-    body.appendChild(section("Thumbnails", thumbs));
+    const prepare = switchRow("Prepare all thumbnails", "Makes missing ones in the background when nothing else needs the server. Uses disk space and can take hours on a big library.", "thumb_prepare", () => redrawSettings());
+    api("GET", "/api/thumbs/stats").then((cache) => {
+      const hint = $("small", prepare);
+      const note = { working: "Working on it…", done: "All done.", "disk full": "Paused: the disk is almost full.", error: "Stopped after an error (see the container log)." }[cache.prepare];
+      if (hint && note && S.settings.thumb_prepare) hint.textContent = note;
+    }).catch(() => {});
+    body.appendChild(section("Thumbnails", thumbs, prepare));
   }
 
   if (settingsTab === "play") {
@@ -1459,10 +1465,19 @@ function showShortcuts() {
 const FEED_PAGE = 24;
 const FEED_IDLE_MS = 2 * 3600 * 1000; // long enough to watch a film without losing the feed
 const FEED_KEEP = 120;          // cards remembered for a reload
-const FEED_DOM_MAX = 400;       // cards in the page before the oldest are let go
-const FEED_TRIM = 150;          // cards let go at once (all far above the view)
-const FEED_WAIT_MS = 1500;      // longest wait for a thumbnail before placing a card
-const THUMB_SLOTS = 2;          // HTTP/1.1: keep connections free for the player and API
+const FEED_DOM_MAX = 600;       // cards in the page before the oldest are let go
+const FEED_TRIM = 200;          // cards let go at once (all far above the view)
+const FEED_AHEAD = 8;           // screens of cards kept ready below the view
+const FEED_PENDING = 12;        // fetched cards waiting to be placed before the next page
+const FEED_MEASURE_AHEAD = 8;   // waiting cards of unknown shape whose thumbnails load early
+const FEED_RUNWAY = 2;          // screens: closer to the end than this, nothing waits for a shape
+// Images stay loaded from 6 screens above to 4 below on one column (fewer with more
+// columns, which show more cards per screen); further away they are released (iOS memory).
+const FEED_IMG_ABOVE = 6;
+const FEED_IMG_BELOW = 4;
+const FEED_WAIT_MS = 1500;      // longest a card waits for its thumbnail's shape
+const THUMB_SLOTS = 4;          // image loads at once (Safari: 6 connections per server)
+const THUMB_SLOTS_NEW = 2;      // ... of which thumbnails the server may still be making (2 at once)
 const FEED_STORE = "feed";
 
 let F = null; // feed state while the feed is shown
@@ -1480,45 +1495,48 @@ function storeDel(key) {
   try { localStorage.removeItem("librand." + key); } catch { /* storage unavailable */ }
 }
 
-/* --- thumbnails: at most THUMB_SLOTS image loads at once, for measuring and showing -- */
+/* --- thumbnails: one queue for showing (nearest card first) and measuring ------------ */
 
-const thumbQueue = [];
-const thumbInfo = new Map(); // url -> Promise<ratio|null>
-let thumbBusy = 0;
+/* A job: { fresh, priority(), start(), done() }. fresh = the server may still have to
+   make it (unknown shape): at most THUMB_SLOTS_NEW of those at once, so they can't take
+   every connection while the server works through them two at a time. */
+const thumbJobs = new Set();
+let thumbBusy = 0, thumbBusyFresh = 0, thumbSeq = 0;
 
-function measureThumb(item) {
-  const url = thumbUrl(item);
-  if (!thumbInfo.has(url)) {
-    thumbInfo.set(url, new Promise((resolve) => thumbQueue.push({ url, resolve })));
-    pumpThumbs();
-  }
-  return thumbInfo.get(url);
+function queueThumb(job) {
+  thumbJobs.add(job);
+  pumpThumbs();
 }
 
 function pumpThumbs() {
-  while (thumbBusy < THUMB_SLOTS && thumbQueue.length) {
-    const job = thumbQueue.shift();
+  while (thumbBusy < THUMB_SLOTS && thumbJobs.size) {
+    let best = null, bestP = Infinity;
+    for (const job of thumbJobs) {
+      if (job.fresh && thumbBusyFresh >= THUMB_SLOTS_NEW) continue;
+      const p = job.priority();
+      if (p < bestP) { best = job; bestP = p; }
+    }
+    if (!best) return;
+    thumbJobs.delete(best);
     thumbBusy++;
-    const img = new Image();
-    const done = (ratio) => {
-      img.onload = img.onerror = null;
+    if (best.fresh) thumbBusyFresh++;
+    let finished = false;
+    best.running = true;
+    best.finish = () => {
+      if (finished) return;
+      finished = true;
       thumbBusy--;
-      job.resolve(ratio);
+      if (best.fresh) thumbBusyFresh--;
+      best.done();
       pumpThumbs();
     };
-    img.onload = () => done(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : null);
-    img.onerror = () => done(null);
-    img.src = job.url;
+    best.start();
   }
 }
 
 function dropThumbQueue() {
-  // Jobs not started yet are dropped; their promises resolve as "no thumbnail".
-  while (thumbQueue.length) {
-    const job = thumbQueue.shift();
-    thumbInfo.delete(job.url);
-    job.resolve(null);
-  }
+  for (const job of thumbJobs) job.done();
+  thumbJobs.clear();
 }
 
 /* --- lifecycle ----------------------------------------------------------------------- */
@@ -1557,8 +1575,10 @@ function startFeed({ fresh = false, boot = false } = {}) {
     els: [],
     recent: [],
     loading: false,
-    placing: false,
     failed: false,
+    measured: new Map(),   // item id -> shape measured here (0 = no thumbnail)
+    measuring: new Map(),
+    waiting: false, waitTimer: 0, waitId: null, waitSince: 0, scrolledAt: 0,
     lastActive: Date.now(),
     cols: [], h: [], colW: 0, maxH: 0, gap: 0,
   };
@@ -1568,7 +1588,6 @@ function startFeed({ fresh = false, boot = false } = {}) {
   D.feed.hidden = false;
   D.feedFoot.hidden = true;
   buildColumns();
-  F.io = new IntersectionObserver(onCardsSeen, { rootMargin: "300% 0px" });
   // Width changes without a resize event too (the scrollbar appears): re-measure then.
   let width = 0;
   F.ro = new ResizeObserver(([e]) => {
@@ -1588,6 +1607,7 @@ function stopFeed() {
   F.gen = -F.gen; // any late async work sees a stale generation
   if (F.io) F.io.disconnect();
   if (F.ro) F.ro.disconnect();
+  clearTimeout(F.waitTimer);
   dropThumbQueue();
   D.feed.innerHTML = "";
   D.feedFoot.hidden = true;
@@ -1610,7 +1630,8 @@ async function restoreFeed(saved, gen) {
       item.loadedAt = Date.now();
       item.key = entry.k;
       item.cycle = entry.c;
-      placeCard(item, entry.ar || fallbackRatio(item));
+      item.known = item.ar != null;
+      placeCard(item, entry.ar || fallbackRatio(item), item.ar === 0);
       if (j <= saved.anchorPos) anchor = F.els[F.els.length - 1];
     });
     if (anchor) window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - saved.anchorDelta });
@@ -1647,14 +1668,19 @@ const feedFiltersChanged = debounce(() => {
 
 /* --- loading --------------------------------------------------------------------------- */
 
-/* Called after every placed card, page and scroll: fetch while the end is near. */
+/* Px of placed cards below the bottom of the screen. Numbers only (no layout): this runs
+   on every scroll event and after every placed card. */
+function feedRunway() {
+  return F.feedTop + Math.min(...F.h) - window.scrollY - window.innerHeight;
+}
+
+/* Called after placing, pages and every scroll: place and fetch while the end is near. */
 function maybeLoadMore() {
-  if (!F || F.loading || F.failed || !S.server) return;
+  if (!F || !S.server) return;
   trimFeed();
-  if (F.pending.length >= 12) return;
-  // The next card goes below the shortest column: that is where the feed "ends".
-  const end = D.feed.getBoundingClientRect().top + Math.min(...F.h);
-  if (F.placed.length && end > window.innerHeight * 3.5) return;
+  if (F.pending.length && F.waiting && feedRunway() < window.innerHeight * FEED_RUNWAY) placeReady();
+  if (F.loading || F.failed || F.pending.length >= FEED_PENDING) return;
+  if (F.placed.length && feedRunway() > window.innerHeight * (FEED_AHEAD - 1)) return;
   loadFeedPage(F.gen);
 }
 
@@ -1674,7 +1700,7 @@ async function loadFeedPage(gen) {
     F.pending.push(...r.items);
     if (r.more) F.fetchAfter = r.items[r.items.length - 1].key;
     else { F.fetchCycle += 1; F.fetchAfter = null; } // all shown: next shuffle, forever
-    pumpPlacement(gen);
+    placeReady();
     maybeLoadMore();
   } catch (err) {
     if (!feedAlive(gen)) return;
@@ -1685,37 +1711,97 @@ async function loadFeedPage(gen) {
   }
 }
 
-/* Next card in feed order. Around a cycle boundary the new shuffle may start with cards
-   just shown; those wait until up to half the pool (max 30) has passed in between. */
-function takeNext() {
-  if (!F.pending.length) return null;
-  const hold = Math.min(30, Math.floor((F.pool || 0) / 2));
-  const recent = new Set(hold ? F.recent.slice(-hold) : []);
-  const i = F.pending.findIndex((it) => !recent.has(it.id));
-  return F.pending.splice(Math.max(i, 0), 1)[0];
+/* A pending card's thumbnail shape: from the server, or measured here; 0 = it has no
+   thumbnail; undefined = not known yet (the server is probably still making it). */
+function shapeOf(item) {
+  if (item.ar != null) return item.ar;
+  return F.measured.get(item.id);
 }
 
-async function pumpPlacement(gen) {
-  if (!feedAlive(gen) || F.placing) return;
-  F.placing = true;
-  try {
-    while (feedAlive(gen)) {
-      const item = takeNext();
-      if (!item) break;
-      // Start measuring the next few while this one waits.
-      F.pending.slice(0, 3).forEach(measureThumb);
-      const ratio = await Promise.race([
-        measureThumb(item),
-        new Promise((resolve) => setTimeout(() => resolve(undefined), FEED_WAIT_MS)),
-      ]);
-      if (!feedAlive(gen)) return;
-      placeCard(item, ratio || fallbackRatio(item));
-      maybeLoadMore();
-    }
-  } finally {
-    if (feedAlive(gen)) F.placing = false;
+/* Places every pending card that can go now. Cards whose shape is known go at once; one
+   whose thumbnail is still being made doesn't hold back the others, and waits at most
+   FEED_WAIT_MS (less when the feed's end comes close), then takes a default shape.
+   Feed order otherwise, never ahead of the previous shuffle's leftovers (the memory
+   resumes after the furthest card), and cards just shown wait out a cycle change. */
+function placeReady() {
+  if (!F) return;
+  clearTimeout(F.waitTimer);
+  F.waiting = false;
+  let placed = 0;
+  for (;;) {
+    const i = nextPlaceable();
+    if (i < 0) break;
+    const [item] = F.pending.splice(i, 1);
+    const shape = shapeOf(item);
+    item.known = shape !== undefined;
+    placeCard(item, shape > 0 ? shape : fallbackRatio(item), shape === 0);
+    placed++;
   }
-  if (feedAlive(gen) && F.placed.length && !F.failed) showFeedFoot(F.loading ? "loading" : "");
+  measureAhead();
+  if (placed) maybeLoadMore();
+  if (F.placed.length && !F.failed) showFeedFoot(F.loading && !F.pending.length ? "loading" : "");
+}
+
+function nextPlaceable() {
+  if (!F.pending.length) return -1;
+  const hold = Math.min(30, Math.floor((F.pool || 0) / 2));
+  const recent = new Set(hold ? F.recent.slice(-hold) : []);
+  const cycle = Math.min(...F.pending.map((it) => it.cycle));
+  let head = -1;
+  for (let i = 0; i < F.pending.length; i++) {
+    const it = F.pending[i];
+    if (it.cycle !== cycle || recent.has(it.id)) continue;
+    if (head < 0) head = i;
+    if (shapeOf(it) !== undefined) return i;
+  }
+  if (head < 0) head = F.pending.findIndex((it) => it.cycle === cycle); // all just shown
+  const it = F.pending[head];
+  if (shapeOf(it) !== undefined) return head;
+  const now = performance.now();
+  if (F.waitId !== it.id) { F.waitId = it.id; F.waitSince = now; }
+  const waited = now - F.waitSince;
+  // While scrolling, nothing waits near the end (the flick must not hit the bottom);
+  // standing still, a card waits a moment for its real shape.
+  const moving = now - F.scrolledAt < 1000;
+  if (waited >= FEED_WAIT_MS || (moving && feedRunway() < window.innerHeight * FEED_RUNWAY)) return head;
+  F.waiting = true;
+  F.waitTimer = setTimeout(placeReady, FEED_WAIT_MS - waited + 10);
+  return -1;
+}
+
+/* Loads the thumbnails of the next few cards of unknown shape (after anything on screen). */
+function measureAhead() {
+  let n = 0;
+  for (const item of F.pending) {
+    if (n >= FEED_MEASURE_AHEAD) break;
+    if (shapeOf(item) !== undefined) continue;
+    n++;
+    if (F.measuring.has(item.id)) continue;
+    const gen = F.gen;
+    const img = new Image();
+    const job = {
+      fresh: true,
+      seq: ++thumbSeq,
+      priority: () => 1e12 + job.seq,
+      start() {
+        const end = (ratio) => {
+          img.onload = img.onerror = null;
+          job.finish();
+          if (!feedAlive(gen)) return;
+          F.measuring.delete(item.id);
+          F.measured.set(item.id, ratio);
+          placeReady();
+        };
+        img.onload = () => end(img.naturalWidth && img.naturalHeight ? img.naturalWidth / img.naturalHeight : 0);
+        img.onerror = () => end(0); // 204: no thumbnail
+        try { img.fetchPriority = "low"; } catch { /* older Safari */ }
+        img.src = thumbUrl(item);
+      },
+      done() {},
+    };
+    F.measuring.set(item.id, job);
+    queueThumb(job);
+  }
 }
 
 function fallbackRatio(item) { return item.kind === "audio" ? 1 : 16 / 9; }
@@ -1741,6 +1827,11 @@ function buildColumns() {
   }
   F.h = F.cols.map(() => 0);
   measureColumns();
+  F.anchorW = D.feed.clientWidth;
+  // Fewer screens of images with more columns: each screen shows more cards.
+  const above = Math.max(2, FEED_IMG_ABOVE / n), below = Math.max(2, FEED_IMG_BELOW / n);
+  if (F.io) F.io.disconnect();
+  F.io = new IntersectionObserver(onCardsSeen, { rootMargin: `${above * 100}% 0px ${below * 100}% 0px` });
 }
 
 /* Column heights are tracked as numbers (reading offsetHeight per card would make
@@ -1753,6 +1844,7 @@ function measureColumns() {
   probe.remove();
   F.colW = F.cols[0].getBoundingClientRect().width;
   F.gap = parseFloat(getComputedStyle(F.cols[0]).rowGap) || 0;
+  F.feedTop = D.feed.getBoundingClientRect().top + window.scrollY;
 }
 
 function syncColumnHeights() {
@@ -1766,7 +1858,7 @@ function addToShortest(node, ratio) {
   F.h[c] += (F.cols[c].children.length > 1 ? F.gap : 0) + Math.min(F.colW / ratio, F.maxH);
 }
 
-function placeCard(item, ratio) {
+function placeCard(item, ratio, noThumb = false) {
   const index = F.placed.length;
   const node = el(cardHTML(item, index));
   node.classList.add("feed");
@@ -1775,8 +1867,7 @@ function placeCard(item, ratio) {
   const img = $("img", node);
   img.removeAttribute("src");
   img.removeAttribute("loading");
-  img.addEventListener("load", () => { if (img.naturalWidth > 0) img.classList.add("loaded"); });
-  img.addEventListener("error", () => img.remove());
+  if (noThumb) img.remove(); // the card's placeholder shows
   item.ar = ratio;
   F.placed.push(item);
   F.els.push(node);
@@ -1788,34 +1879,61 @@ function placeCard(item, ratio) {
   saveFeedSoon();
 }
 
-/* Thumbnails near the viewport load through the same queue (nearest first); far away
+/* Images near the view load through the thumbnail queue, nearest first; further away
    they are released again (iOS memory). */
 function onCardsSeen(entries) {
-  const mid = window.innerHeight / 2;
-  const near = [];
   for (const e of entries) {
     const node = e.target;
     const img = $("img", node);
-    node._near = e.isIntersecting;
     if (!img) continue;
     if (e.isIntersecting) {
-      if (!img.getAttribute("src")) near.push({ node, img, d: Math.abs(e.boundingClientRect.top + e.boundingClientRect.height / 2 - mid) });
-    } else if (img.getAttribute("src")) {
-      img.removeAttribute("src");
-      img.classList.remove("loaded");
+      if (!node._job && !img.getAttribute("src")) showThumb(node, img);
+    } else {
+      releaseThumb(node, img);
     }
   }
-  near.sort((a, b) => a.d - b.d);
-  const gen = F && F.gen;
-  for (const { node, img } of near) {
-    const item = F.placed[Number(node.dataset.index)];
-    if (!item) continue;
-    measureThumb(item).then((ratio) => {
-      if (!feedAlive(gen) || !node._near || !img.isConnected || img.getAttribute("src")) return;
-      if (ratio) img.src = thumbUrl(item);
-      else img.remove(); // no thumbnail: the card's placeholder shows
-    });
+}
+
+function showThumb(node, img) {
+  const item = F.placed[Number(node.dataset.index)];
+  if (!item) return;
+  const job = {
+    fresh: !item.known,
+    priority() {
+      const r = node.getBoundingClientRect();
+      return Math.abs(r.top + r.height / 2 - window.innerHeight / 2);
+    },
+    start() {
+      img.onload = () => {
+        img.onload = img.onerror = null;
+        if (img.naturalWidth > 0) img.classList.add("loaded");
+        job.finish();
+      };
+      img.onerror = () => {
+        img.onload = img.onerror = null;
+        img.remove(); // no thumbnail: the card's placeholder shows
+        job.finish();
+      };
+      img.src = thumbUrl(item);
+    },
+    done() { if (node._job === job) node._job = null; },
+  };
+  node._job = job;
+  queueThumb(job);
+}
+
+function releaseThumb(node, img) {
+  const job = node._job;
+  node._job = null;
+  if (job && job.running) {
+    img.onload = img.onerror = null;
+    img.removeAttribute("src"); // cancels the download
+    job.finish();
+  } else if (job) {
+    thumbJobs.delete(job);
   }
+  if (img.getAttribute("src")) img.removeAttribute("src");
+  img.classList.remove("loaded");
 }
 
 /* Column count changed (rotation, resize): re-deal the same cards, keep the top card. */
@@ -1823,14 +1941,27 @@ function relayoutFeed() {
   if (!F) return;
   // By now the browser has already reflowed (and maybe clamped the scroll), so the card
   // at the top is taken from before the width changed when there is one.
+  const sameCols = feedColumnCount() === F.cols.length;
+  if (sameCols && F.anchorW && Math.abs(D.feed.clientWidth - F.anchorW) < 0.5) {
+    // Only the height changed (Safari's toolbar while scrolling): nothing moves, and a
+    // scrollTo here would stop the flick.
+    const colW = F.colW;
+    measureColumns();
+    if (Math.abs(F.colW - colW) > 0.5) syncColumnHeights();
+    return;
+  }
   const saved = F.lastAnchor && F.lastAnchor.node.isConnected ? F.lastAnchor : null;
   const anchor = saved || feedAnchor();
-  if (feedColumnCount() === F.cols.length) {
+  if (sameCols) {
     measureColumns();
     syncColumnHeights();
   } else {
     buildColumns();
-    F.els.forEach((node, i) => addToShortest(node, F.placed[i].ar));
+    F.els.forEach((node, i) => { addToShortest(node, F.placed[i].ar); F.io.observe(node); });
+    // The columns were measured empty: if the scrollbar came back with the cards, they
+    // are narrower now. Measure again and take the real heights.
+    measureColumns();
+    syncColumnHeights();
   }
   if (anchor) window.scrollTo({ top: window.scrollY + anchor.node.getBoundingClientRect().top - anchor.delta });
   F.anchorW = D.feed.clientWidth;
@@ -1865,7 +1996,8 @@ function feedAnchor() {
       if (kids[m].getBoundingClientRect().bottom > line) { hit = m; hi = m - 1; } else lo = m + 1;
     }
     if (hit < 0) continue;
-    const node = isCard(kids[hit]) ? kids[hit] : kids[hit + 1]; // skip the spacer
+    let node = kids[hit];
+    while (node && !isCard(node)) node = node.nextElementSibling; // skip spacers and gaps
     if (!node) continue;
     if (!best || Number(node.dataset.index) < Number(best.dataset.index)) best = node;
   }
@@ -1888,7 +2020,7 @@ function showFeedFoot(kind) {
    place, so nothing below moves and the scroll position stays exact. */
 function trimFeed() {
   if (F.els.length < FEED_DOM_MAX) return;
-  if (F.els[FEED_TRIM - 1].getBoundingClientRect().bottom > -2 * window.innerHeight) return;
+  if (F.els[FEED_TRIM - 1].getBoundingClientRect().bottom > -7 * window.innerHeight) return; // past the kept images
   // Measure first (one layout), then write.
   const heights = F.cols.map((col) => {
     const top = col.getBoundingClientRect().top;
@@ -1897,7 +2029,18 @@ function trimFeed() {
   });
   const gone = F.els.splice(0, FEED_TRIM);
   F.placed.splice(0, FEED_TRIM);
-  for (const node of gone) { F.io.unobserve(node); node.remove(); }
+  for (const node of gone) {
+    F.io.unobserve(node);
+    const img = $("img", node);
+    if (img) releaseThumb(node, img);
+    node.remove();
+  }
+  for (const col of F.cols) { // gaps left by removed cards above the first kept one: in the spacer now
+    for (const node of [...col.children]) {
+      if (isCard(node)) break;
+      if (node.classList.contains("feed-gap")) node.remove();
+    }
+  }
   if (gone.includes(markedCard)) markedCard = null;
   F.cols.forEach((col, i) => {
     let spacer = col.firstElementChild;
@@ -1980,8 +2123,26 @@ function feedRemove(id) {
   if (!F.placed.some((it) => it.id === id)) return;
   const hadFocus = F.els.some((node, i) => F.placed[i].id === id && node.contains(document.activeElement));
   const keep = [], els = [];
+  const line = D.topbar.getBoundingClientRect().bottom;
   F.placed.forEach((it, i) => {
-    if (it.id === id) { F.io.unobserve(F.els[i]); F.els[i].remove(); return; }
+    if (it.id === id) {
+      const node = F.els[i];
+      F.io.unobserve(node);
+      const img = $("img", node);
+      if (img) releaseThumb(node, img);
+      const r = node.getBoundingClientRect();
+      if (r.bottom <= line) {
+        // Above the view: a gap of the same height keeps everything on screen still
+        // (iOS Safari has no scroll anchoring).
+        const gap = document.createElement("div");
+        gap.className = "feed-gap";
+        gap.style.height = `${r.height}px`;
+        node.replaceWith(gap);
+      } else {
+        node.remove();
+      }
+      return;
+    }
     keep.push(it);
     els.push(F.els[i]);
   });
@@ -2001,8 +2162,10 @@ function feedNeighbour(key) {
   const cur = F.els[S.selected];
   if (!cur) return 0;
   if (key === "ArrowUp" || key === "ArrowDown") {
-    const sib = key === "ArrowUp" ? cur.previousElementSibling : cur.nextElementSibling;
-    return isCard(sib) ? Number(sib.dataset.index) : S.selected;
+    const step = (n) => (key === "ArrowUp" ? n.previousElementSibling : n.nextElementSibling);
+    let sib = step(cur);
+    while (sib && !isCard(sib)) sib = step(sib);
+    return sib ? Number(sib.dataset.index) : S.selected;
   }
   const c = F.cols.indexOf(cur.parentElement) + (key === "ArrowLeft" ? -1 : 1);
   const col = F.cols[c];
@@ -2226,13 +2389,24 @@ function bindDom() {
   D.main.addEventListener("touchcancel", cancelPress);
 
   document.addEventListener("keydown", onKey);
+  let lastWidth = window.innerWidth;
   window.addEventListener("resize", debounce(() => {
     setPlaceholder();
     renderChrome();
-    if (S.view === "feed") relayoutFeed();
+    // Safari resizes the window height while its toolbar slides during a scroll: the feed
+    // ignores that (re-anchoring would stop the flick); width changes re-deal the columns.
+    const widthChanged = window.innerWidth !== lastWidth;
+    lastWidth = window.innerWidth;
+    if (S.view === "feed") { if (widthChanged) relayoutFeed(); }
     else if (S.roll && S.roll.items.length) fitGrid();
   }, 80));
-  window.addEventListener("scroll", () => { if (S.view === "feed") { feedTouched(); maybeLoadMore(); noteFeedAnchor(); } }, { passive: true });
+  window.addEventListener("scroll", () => {
+    if (S.view !== "feed" || !F) return;
+    F.scrolledAt = performance.now();
+    feedTouched();
+    maybeLoadMore();
+    noteFeedAnchor();
+  }, { passive: true });
   // Activity keeps the feed alive; media events don't bubble, so listen while capturing.
   for (const type of ["pointerdown", "keydown", "timeupdate"]) document.addEventListener(type, feedTouched, { capture: true, passive: true });
   window.addEventListener("pagehide", () => saveFeed());

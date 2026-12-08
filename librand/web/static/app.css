@@ -261,6 +261,7 @@ main {
   flex: none; display: flex; align-items: flex-end; justify-content: center;
   padding-bottom: 12px; overflow: hidden; color: var(--faint); font-size: 12px; text-align: center;
 }
+.feed-gap { flex: none; }
 .feed-foot { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 16px 8px; color: var(--muted); font-size: 12.5px; }
 .card { scroll-margin-top: calc(var(--bar-h) + var(--safe-top) + 12px); scroll-margin-bottom: calc(var(--bottom-h) + 12px); }
 .preset .feed-mini { display: grid; place-items: center; }

@@ -144,7 +144,12 @@ When every match has been shown it reshuffles and keeps going. The feed and
 your place in it survive a reload until you shuffle (dice), change the filters
 or leave it idle for 2 hours. It never touches roll history or karma. Cards
 far above you are let go as you scroll, so the page stays light however long
-you keep going.
+you keep going. The server sends each thumbnail's shape with the cards and makes
+the next ones in advance, so scrolling never waits for images; where a thumbnail
+isn't made yet the card shows a placeholder that fills in. Settings ▸ Look ▸
+*Prepare all thumbnails* (off by default) makes every missing thumbnail in the
+background while the server is otherwise idle — handy after a big import, but
+it can take hours on a large library and uses disk space.
 
 Not available in the browser: drag to a player window, custom player
 programs, "Show in folder". The phone keeps its own index and roll history,
@@ -258,6 +263,9 @@ thumbnails.
   libraries on network drives.
 - Thumbnails: generated at most 2 concurrent workers; cache key =
   hash(path + size + mtime + width), so changed files refresh automatically.
+- Web thumbnails: one priority queue (on screen > the feed's next cards >
+  background preparation), one job per file; shapes are kept in `thumbs.db` in
+  the cache so cards are sized before their image loads.
 - Karmic dice, pool mode: items are ranked by recency of their last pick;
   rank r inside a window of W maps to weight ≈ smoothstep(r/W), so the newest
   pick is near-zero and the window edge returns to full probability.
