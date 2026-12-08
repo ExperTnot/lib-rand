@@ -4,8 +4,10 @@ import logging
 import math
 import os
 import re
+import threading
 import time
 import unicodedata
+from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,7 +44,9 @@ OTHER_TYPES = {
     ".ts": "video/mp2t",
 }
 
-WEB_DEFAULTS = {"tap_action": "browser"}
+WEB_DEFAULTS = {"tap_action": "browser", "thumb_prepare": False}
+FEED_ORDERS_KEPT = 4   # shuffles cached (seed + filters), so paging never re-sorts the library
+FEED_LOOKAHEAD = 60    # cards after a page whose thumbnails are made in advance
 
 SETTING_CHOICES = {
     "layout_memory": ("sticky", "creation"),
@@ -52,7 +56,7 @@ SETTING_CHOICES = {
     "card_details": ("hover", "always", "never"),
     "tap_action": ("browser", "vlc", "infuse", "menu"),
 }
-SETTING_BOOLS = ("ignore_case", "filter_audio", "filter_video", "rescan_on_start")
+SETTING_BOOLS = ("ignore_case", "filter_audio", "filter_video", "rescan_on_start", "thumb_prepare")
 CLIENT_KEYS = (
     *SETTING_BOOLS, *SETTING_CHOICES, "grid_rows", "grid_cols", "half_life_hours",
     "pool_window_value", "thumb_width", "rescan_interval_sec",
@@ -298,6 +302,8 @@ def create_app(config):  # noqa: PLR0915 (route registration)
         changed = state.settings.set_many(clean)
         if "thumb_width" in changed:
             state.thumbs.clear_failures()
+        if "thumb_width" in changed or "thumb_prepare" in changed:
+            state.preparer.poke()
         return {"changed": changed}
 
     @app.post("/api/count")
@@ -379,22 +385,48 @@ def create_app(config):  # noqa: PLR0915 (route registration)
             state.settings.set_many({"grid_rows": body.rows, "grid_cols": body.cols})
         return {"ok": True, "memory": memory}
 
+    feed_orders = OrderedDict()
+    feed_lock = threading.Lock()
+
+    def feed_order(body):
+        key = (body.seed, tuple(body.kinds()), body.query, body.ignore_case,
+               state.library.version)
+        order = feed_orders.get(key)
+        if order is None:
+            order = feed_orders[key] = rolling.FeedOrder(_pool(state, body), body.seed)
+            while len(feed_orders) > FEED_ORDERS_KEPT:
+                feed_orders.popitem(last=False)
+        feed_orders.move_to_end(key)
+        return order
+
     @app.post("/api/feed")
     def feed(body: FeedBody):
-        """Endless shuffle of the matching items; read-only (no history, no karma)."""
+        """Endless shuffle of the matching items; read-only (no history, no karma).
+
+        Each item carries its thumbnail's shape ("ar": width/height, 0 = none, null =
+        not made yet) so the page can size cards at once; thumbnails of this page and
+        the next FEED_LOOKAHEAD cards that don't exist yet are queued right away."""
         if not body.kinds():
             raise HTTPException(400, "At least one media type must stay selected")
-        pool = _pool(state, body)
-        page, more = rolling.feed_page(
-            pool, seed=body.seed, cycle=body.cycle, after=body.after, limit=body.limit)
-        items = [{**_item_json(state, signer, it), "key": key} for key, it in page]
-        return {"items": items, "more": more, "pool": len(pool)}
+        with feed_lock:
+            order = feed_order(body)
+            page, more = order.page(body.cycle, body.after, body.limit)
+            ahead = order.page(body.cycle, page[-1][0], FEED_LOOKAHEAD)[0] if more else []
+            pool_size = len(order.pool)
+        upcoming = [it for _, it in page] + [it for _, it in ahead]
+        shapes = state.thumbs.ratios_for(upcoming)
+        state.thumbs.prefetch([it for it in upcoming if shapes[it.id] is None])
+        items = [{**_item_json(state, signer, it), "key": key, "ar": shapes[it.id]}
+                 for key, it in page]
+        return {"items": items, "more": more, "pool": pool_size}
 
     @app.post("/api/items")
     def items_by_ids(body: IdsBody):
         """Current data (with fresh player links) for known ids, in the given order."""
         found = {it.id: it for it in state.library.items_by_ids(body.ids)}
-        return {"items": [_item_json(state, signer, found[i]) for i in body.ids if i in found]}
+        rows = [found[i] for i in body.ids if i in found]
+        shapes = state.thumbs.ratios_for(rows)
+        return {"items": [{**_item_json(state, signer, it), "ar": shapes[it.id]} for it in rows]}
 
     @app.post("/api/karma/reset")
     def reset_karma():
@@ -485,11 +517,13 @@ def create_app(config):  # noqa: PLR0915 (route registration)
 
     @app.post("/api/thumbs/clear")
     def clear_thumbs():
-        return {"removed": state.thumbs.clear()}
+        removed = state.thumbs.clear()
+        state.preparer.poke()
+        return {"removed": removed}
 
     @app.get("/api/thumbs/stats")
     def thumb_stats():
-        return state.thumbs.stats()
+        return {**state.thumbs.stats(), "prepare": state.preparer.state}
 
     # --------------------------------------------------------------- media
 

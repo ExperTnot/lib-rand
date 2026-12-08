@@ -169,3 +169,34 @@ def test_feed_order_pages_by_key_and_survives_pool_changes():
     assert [it.id for _, it in again] == [it.id for _, it in rest[1:]]
     other, _ = order.page(1, None, 100)
     assert [it.id for _, it in other] != [it.id for _, it in first + rest]
+
+
+def _jpeg_header(width, height, sof=0xC0):
+    app0 = b"\xff\xe0" + (16).to_bytes(2, "big") + b"JFIF\x00" + b"\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+    frame = bytes((0xFF, sof)) + (17).to_bytes(2, "big") + b"\x08" + height.to_bytes(2, "big") \
+        + width.to_bytes(2, "big") + b"\x03" + b"\x00" * 9
+    return b"\xff\xd8" + app0 + b"\xff\xff" + frame + b"\xff\xda" + b"\x00" * 64
+
+
+def test_jpeg_size_reads_the_frame_header(tmp_path):
+    import shutil
+    import subprocess
+
+    from librand.core.media import jpeg_size
+
+    for name, data, want in [
+        ("base.jpg", _jpeg_header(320, 180), (320, 180)),
+        ("prog.jpg", _jpeg_header(512, 910, sof=0xC2), (512, 910)),
+        ("none.jpg", b"\xff\xd8\xff\xda" + b"\x00" * 64, None),
+        ("png.jpg", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64, None),
+        ("short.jpg", b"\xff\xd8\xff\xe0\x00", None),
+    ]:
+        (tmp_path / name).write_bytes(data)
+        assert jpeg_size(tmp_path / name) == want, name
+    assert jpeg_size(tmp_path / "missing.jpg") is None
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg:
+        out = tmp_path / "real.jpg"
+        subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", "color=c=red:s=384x216",
+                        "-frames:v", "1", "-q:v", "4", str(out)], check=True)
+        assert jpeg_size(out) == (384, 216)

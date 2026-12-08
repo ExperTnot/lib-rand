@@ -12,7 +12,7 @@ import threading
 
 logger = logging.getLogger(__name__)
 
-FFMPEG_TIMEOUT_S = 30
+FFMPEG_TIMEOUT_S = 15     # one frame; a file that takes longer is broken or unreachable
 PROBE_TIMEOUT_S = 20
 MIN_JPEG_BYTES = 512
 
@@ -48,6 +48,49 @@ THUMB_VERSION = 2  # bump when thumbnails change (2: square pixels for anamorphi
 def cache_key(path, size, mtime, width):
     raw = f"{os.path.normcase(path)}|{size}|{mtime}|{width}|v{THUMB_VERSION}"
     return hashlib.sha1(raw.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+def ratio_key(path, size, mtime):
+    """Like cache_key without the width: a thumbnail's shape does not depend on it."""
+    raw = f"{os.path.normcase(path)}|{size}|{mtime}|v{THUMB_VERSION}"
+    return hashlib.sha1(raw.encode("utf-8", "surrogateescape")).hexdigest()
+
+
+_MARK = 0xFF
+_SOI = bytes((_MARK, 0xD8))
+_SOS = 0xDA
+_SOF_MARKERS = frozenset((0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7,
+                          0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF))
+_BARE_MARKERS = frozenset((0x01, *range(0xD0, 0xD8)))  # markers without a length
+
+
+def _jpeg_frame_size(data):
+    i = 2
+    while i + 9 <= len(data) and data[i] == _MARK:
+        marker = data[i + 1]
+        if marker == _MARK:  # fill byte
+            i += 1
+        elif marker in _BARE_MARKERS:
+            i += 2
+        elif marker in _SOF_MARKERS:
+            height = int.from_bytes(data[i + 5:i + 7], "big")
+            width = int.from_bytes(data[i + 7:i + 9], "big")
+            return (width, height) if width and height else None
+        elif marker == _SOS:  # image data before any frame header
+            break
+        else:
+            i += 2 + max(2, int.from_bytes(data[i + 2:i + 4], "big"))
+    return None
+
+
+def jpeg_size(path, limit=65536):
+    """(width, height) from a JPEG's frame header without decoding it; None if unreadable."""
+    try:
+        with open(path, "rb") as fh:
+            data = fh.read(limit)
+    except OSError:
+        return None
+    return _jpeg_frame_size(data) if data[:2] == _SOI else None
 
 
 def probe_duration(ffprobe, src):
@@ -88,13 +131,20 @@ def probe_duration_ffmpeg(ffmpeg, src):
     return value if value > 0 else None
 
 
+_NICE = shutil.which("nice") if sys.platform != "win32" else None
+
+
 def _run_ffmpeg(args, dst, label):
-    """Run ffmpeg writing to a temp file next to dst; move it into place only when valid."""
+    """Run ffmpeg writing to a temp file next to dst; move it into place only when valid.
+    One thread and a lower CPU priority: thumbnails must not starve playback or the UI."""
     root, ext = os.path.splitext(dst)
     tmp = f"{root}.{os.getpid()}.{threading.get_ident()}.part{ext}"
+    cmd = [args[0], "-threads", "1", *args[1:], tmp]
+    if _NICE:
+        cmd = [_NICE, "-n", "10", *cmd]
     try:
         proc = subprocess.run(
-            [*args, tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
             creationflags=creation_flags(), timeout=FFMPEG_TIMEOUT_S,
         )
         ok = os.path.isfile(tmp) and os.path.getsize(tmp) > MIN_JPEG_BYTES

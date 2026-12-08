@@ -46,6 +46,7 @@ class Library:
         self._db_path = str(db_path)
         self._local = threading.local()
         self._write_lock = threading.Lock()
+        self.version = 0  # bumped by every change to the set of items (caches compare it)
 
     def _conn(self):
         conn = getattr(self._local, "conn", None)
@@ -83,6 +84,8 @@ class Library:
             conn.executemany(sql, rows)
             conn.commit()
             changed = conn.total_changes - before
+            if changed:
+                self.version += 1
         logger.debug("upsert_many: %d rows, %d changed in %.1f ms", len(rows), changed,
                      (time.perf_counter() - started) * 1000)
         return changed
@@ -102,6 +105,7 @@ class Library:
             conn = self._conn()
             conn.executemany("DELETE FROM media WHERE path = ?", [(p,) for p in paths])
             conn.commit()
+            self.version += 1
         logger.info("Removed %d path(s) from library", len(paths))
 
     def reset_karma(self):
@@ -134,6 +138,8 @@ class Library:
             removed = cur.rowcount or 0
             conn.execute("DROP TABLE IF EXISTS _scan_seen")
             conn.commit()
+            if removed:
+                self.version += 1
         logger.debug("scan_finish removed %d stale rows", removed)
         return removed
 

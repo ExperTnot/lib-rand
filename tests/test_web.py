@@ -258,3 +258,112 @@ def test_feed_validation_and_items_refresh(tmp_path, media):
         ids = [it["id"] for it in _feed(c, limit=60).json()["items"]]
         got = c.post("/api/items", json={"ids": [ids[1], 999, ids[0]]}).json()["items"]
         assert [it["id"] for it in got] == [ids[1], ids[0]] and "?t=" in got[0]["file"]
+
+
+def _jpeg(width, height):
+    frame = b"\xff\xc0" + (17).to_bytes(2, "big") + b"\x08" + height.to_bytes(2, "big") \
+        + width.to_bytes(2, "big") + b"\x03" + b"\x00" * 9
+    return b"\xff\xd8" + frame + b"\xff\xda" + b"\x00" * 1000
+
+
+def _thumbs(tmp_path, monkeypatch, workers=1):
+    import threading
+
+    from librand.core.store import SettingsStore
+    from librand.database import MediaItem
+    from librand.web import state as state_mod
+
+    monkeypatch.setattr(state_mod, "THUMB_WORKERS", workers)
+    thumbs = state_mod.Thumbnails(tmp_path / "cache", SettingsStore(tmp_path / "s.json"))
+    order, gate = [], threading.Event()
+
+    def generate(item, dst, _width):
+        order.append(item.title)
+        gate.wait(5)
+        if item.title.startswith("bad"):
+            return False
+        with open(dst, "wb") as fh:
+            fh.write(_jpeg(160, 90))
+        return True
+
+    thumbs._generate = generate
+    items = {t: MediaItem(i, f"/m/{t}.mp4", t, "video", 1, 1.0, 0, 0)
+             for i, t in enumerate(["a", "b", "c", "d", "e", "f", "g", "bad"])}
+    return state_mod, thumbs, items, order, gate
+
+
+def test_thumbnail_queue_serves_screens_first_and_each_file_once(tmp_path, monkeypatch):
+    st, thumbs, it, order, gate = _thumbs(tmp_path, monkeypatch)
+    first = thumbs.submit(it["a"], st.PRIO_IDLE)
+    for _ in range(100):  # a is running
+        if order:
+            break
+        time.sleep(0.01)
+    thumbs.submit(it["b"], st.PRIO_AHEAD)
+    c_idle = thumbs.submit(it["c"], st.PRIO_IDLE)
+    thumbs.submit(it["d"], st.PRIO_NOW)
+    assert thumbs.submit(it["c"], st.PRIO_NOW) is c_idle  # same job, moved up
+    thumbs.prefetch([it["e"], it["f"]])
+    thumbs.prefetch([it["f"], it["g"], it["b"]])  # e is no longer ahead: dropped
+    gate.set()
+    assert first.result(5) is True
+    deadline = time.time() + 5
+    while thumbs.stats()["queued"] and time.time() < deadline:
+        time.sleep(0.01)
+    assert order[:3] == ["a", "d", "c"]
+    assert sorted(order[3:]) == ["b", "f", "g"] and len(order) == 6
+    shapes = thumbs.ratios_for([it["a"], it["e"]])
+    assert shapes == {it["a"].id: 1.7778, it["e"].id: None}
+    thumbs.stop()
+
+
+def test_thumbnail_failures_are_remembered_as_no_shape(tmp_path, monkeypatch):
+    import asyncio
+
+    _st, thumbs, it, order, gate = _thumbs(tmp_path, monkeypatch, workers=2)
+    gate.set()
+
+    async def both():
+        return await asyncio.gather(thumbs.get(it["bad"]), thumbs.get(it["bad"]),
+                                    thumbs.get(it["a"]), thumbs.get(it["a"]))
+
+    bad1, bad2, a1, a2 = asyncio.run(both())
+    assert bad1 is None and bad2 is None and a1 == a2 and a1.is_file()
+    assert sorted(order) == ["a", "bad"]  # concurrent requests share one job
+    assert thumbs.ratios_for([it["bad"], it["a"]]) == {it["bad"].id: 0, it["a"].id: 1.7778}
+    assert asyncio.run(thumbs.get(it["bad"])) is None and len(order) == 2
+    thumbs.clear_failures()
+    assert thumbs.ratios_for([it["bad"]]) == {it["bad"].id: None}
+    thumbs.stop()
+
+
+def test_feed_items_carry_thumbnail_shapes_and_queue_the_next_ones(tmp_path, media, monkeypatch):
+    from librand.core import media as media_mod
+
+    made = []
+
+    def fake_frame(_ffmpeg, _ffprobe, src, dst, _width):
+        made.append(src)
+        if src.endswith(".mkv"):
+            return False
+        with open(dst, "wb") as fh:
+            fh.write(_jpeg(320, 180))
+        return True
+
+    monkeypatch.setattr(media_mod, "extract_video_frame_ffmpeg", fake_frame)
+    monkeypatch.setattr(media_mod, "resolve_tool", lambda _cfg, name: f"/fake/{name}")
+    with client_for(tmp_path, media) as c:
+        c.post("/api/folders", json={"path": "shows"})
+        wait_scan(c)
+        first = _feed(c, limit=1).json()
+        assert "ar" in first["items"][0]
+        deadline = time.time() + 5  # page + look-ahead are made in the background
+        while (len(made) < 2 or c.get("/api/thumbs/stats").json()["queued"]) and time.time() < deadline:
+            time.sleep(0.02)
+        shapes = {it["ext"]: it["ar"] for it in _feed(c, limit=60).json()["items"]}
+        assert shapes == {"mp4": 1.7778, "mkv": 0}
+        ids = [it["id"] for it in _feed(c, limit=60).json()["items"]]
+        again = c.post("/api/items", json={"ids": ids}).json()["items"]
+        assert sorted(it["ar"] for it in again) == [0, 1.7778]
+        assert c.get(f"/api/media/{ids[0]}/thumb").status_code in (200, 204)
+        assert sorted(made) == sorted(set(made))  # nothing was made twice
