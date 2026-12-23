@@ -408,7 +408,7 @@ const refreshCount = debounce(async () => {
 
 /* On a phone the controls of the top bar move into a sheet. */
 function openFilters() {
-  const body = el(`<div><p class="note">Every word of the search must match. | means or: beach | snow</p>
+  const body = el(`<div><p class="note">Every word of the search must match. | means or: beach&nbsp;|&nbsp;snow</p>
     <button class="btn" type="button">Clear search and filters</button></div>`);
   body.prepend(D.filters);
   const s = sheet({ title: "Filters", body, kind: "side" });
@@ -1136,7 +1136,7 @@ function drawSettings() {
         drawSettings();
       })),
       isTouch ? null : el(`<details><summary>Keyboard shortcuts</summary>${shortcutsHTML()}</details>`),
-      logout && row("This device", "", logout),
+      logout,
       el(`<p class="note">Version ${esc(srv.version)}</p>`)),
   );
   updateLibraryStats();
@@ -1312,6 +1312,7 @@ function startFeed({ fresh = false, boot = false } = {}) {
     cols: [], h: [], colW: 0, maxH: 0, gap: 0,
   };
   if (!restore) storeDel(FEED_STORE);
+  clearCards(D.grid);
   D.grid.hidden = true;
   D.empty.hidden = true;
   D.feed.hidden = false;
@@ -1421,7 +1422,7 @@ async function loadFeedPage(gen) {
   } catch (err) {
     if (!feedAlive(gen)) return;
     F.loading = false;
-    F.failed = true; // until Retry: no hammering a server that is down
+    F.failed = true; // until "Try again": no hammering a server that is down
     showFeedFoot("error");
   }
 }
