@@ -25,7 +25,7 @@ use gpui_kit::{
 use librand_core::{
     Thumbnails,
     compat::{same_value, to_float},
-    constants::{RESCAN_INTERVALS, THUMB_QUALITY},
+    constants::{HALF_LIFE_HOURS, MAX_POOL_WINDOW, RESCAN_INTERVALS, THUMB_QUALITY},
     thumbs::ThumbStats,
 };
 use serde_json::Value;
@@ -46,7 +46,6 @@ const AROUND: f32 = 94.0;
 
 /// The largest number of "the last ones", as a share or as a number of items.
 const PERCENT: u32 = 100;
-const ITEMS: u32 = 100_000;
 
 const THE_LAST: usize = 0;
 const HOURS: usize = 1;
@@ -87,8 +86,8 @@ fn parse(key: &str, text: &str, most: u32) -> Result<Value, &'static str> {
             _ => Err("Enter a whole number from 1 to 100,000."),
         },
         "half_life_hours" => match text.replace(',', ".").parse::<f64>() {
-            Ok(hours) if (0.05..=100_000.0).contains(&hours) => Ok(hours.into()),
-            _ => Err("Enter a number of hours, at least 0.05."),
+            Ok(hours) if HALF_LIFE_HOURS.contains(&hours) => Ok(hours.into()),
+            _ => Err("Enter a number of hours from 0.05 to 100,000."),
         },
         _ => {
             let path = text.trim_matches('"');
@@ -217,7 +216,7 @@ impl SettingsPage {
     /// Stores what is in a field, when that is valid.
     fn apply(&mut self, index: usize, cx: &mut Context<Self>) {
         let items = self.prefs(cx).text("pool_window_unit") == "count";
-        let most = if items { ITEMS } else { PERCENT };
+        let most = if items { MAX_POOL_WINDOW } else { PERCENT };
         let field = &mut self.fields[index];
         match parse(field.key, &field.state.read(cx).value(), most) {
             Ok(value) => {
@@ -729,15 +728,15 @@ mod tests {
         let last = |text, most| parse("pool_window_value", text, most).ok();
         assert_eq!(last(" 30 ", PERCENT), Some(30.into()));
         assert_eq!(last("300", PERCENT), None);
-        assert_eq!(last("300", ITEMS), Some(300.into()));
+        assert_eq!(last("300", MAX_POOL_WINDOW), Some(300.into()));
         for text in ["", "0", "1.5", "many"] {
-            assert_eq!(last(text, ITEMS), None, "{text}");
+            assert_eq!(last(text, MAX_POOL_WINDOW), None, "{text}");
         }
-        let hours = |text| parse("half_life_hours", text, ITEMS).ok();
+        let hours = |text| parse("half_life_hours", text, MAX_POOL_WINDOW).ok();
         assert_eq!(hours("1,5"), Some(1.5.into()));
         assert_eq!(hours("0"), None);
         assert_eq!(hours("inf"), None);
-        assert_eq!(parse("ffmpeg_path", "", ITEMS), Ok("".into()));
-        assert!(parse("ffmpeg_path", "/no/such/ffmpeg", ITEMS).is_err());
+        assert_eq!(parse("ffmpeg_path", "", MAX_POOL_WINDOW), Ok("".into()));
+        assert!(parse("ffmpeg_path", "/no/such/ffmpeg", MAX_POOL_WINDOW).is_err());
     }
 }

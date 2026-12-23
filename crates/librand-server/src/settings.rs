@@ -2,8 +2,11 @@
 
 use librand_core::SettingsStore;
 use librand_core::compat::{is_truthy, to_float, to_int};
-use librand_core::constants::{GRID_PRESETS, RESCAN_INTERVALS, THUMB_QUALITY, default_settings};
-use serde_json::{Map, Value, json};
+use librand_core::constants::{
+    GRID_PRESETS, HALF_LIFE_HOURS, MAX_POOL_WINDOW, RESCAN_INTERVALS, THUMB_QUALITY,
+    default_settings,
+};
+use serde_json::{Map, Value};
 
 use crate::error::ApiError;
 
@@ -30,19 +33,13 @@ const NUMBERS: [&str; 6] = [
     "rescan_interval_sec",
 ];
 
-const MAX_HALF_LIFE_HOURS: u16 = 24 * 365;
-
 /// The setting, or its default when it is missing or null.
 #[must_use]
 pub fn current(settings: &SettingsStore, key: &str) -> Value {
     settings
         .get(key)
         .filter(|value| !value.is_null())
-        .or_else(|| match key {
-            "tap_action" => Some(json!("browser")),
-            "thumb_prepare" => Some(json!(false)),
-            _ => default_settings().get(key).cloned(),
-        })
+        .or_else(|| default_settings().get(key).cloned())
         .unwrap_or_default()
 }
 
@@ -104,16 +101,13 @@ fn validate_one(key: &str, value: &Value) -> Result<Value, ApiError> {
     if key == "half_life_hours" {
         let hours = to_float(value).filter(|hours| hours.is_finite());
         let hours = hours.ok_or_else(invalid)?;
-        // The limit is stored as a whole number, as it always was.
-        return Ok(if hours >= f64::from(MAX_HALF_LIFE_HOURS) {
-            MAX_HALF_LIFE_HOURS.into()
-        } else {
-            hours.max(0.05).into()
-        });
+        return Ok(hours
+            .clamp(*HALF_LIFE_HOURS.start(), *HALF_LIFE_HOURS.end())
+            .into());
     }
     let number = saturating_int(value).ok_or_else(invalid)?;
     Ok(match key {
-        "pool_window_value" => number.clamp(1, 100_000).into(),
+        "pool_window_value" => number.clamp(1, MAX_POOL_WINDOW.into()).into(),
         "thumb_width" => THUMB_QUALITY
             .iter()
             .map(|(_, width)| *width)

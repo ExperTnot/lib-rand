@@ -85,5 +85,5 @@ docker build .             # the image
 | `librand` | The desktop app, with GPUI |
 | `librand-shell` | What differs between Windows and Linux: players, dragging, clipboard |
 
-The data files keep the format of the older Python version. Odd-looking details such as the way floats are
-written and the hashes of thumbnail names come from there; `librand-core/tests/golden` checks them.
+Data files of the older Python version still open. The hashes of thumbnail names and the form of stored paths
+come from there and must not change; `librand-core/tests/golden` checks them.

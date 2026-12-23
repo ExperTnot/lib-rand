@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 use crate::compat::{hex, to_int};
-use crate::constants::{DEFAULT_PRESET, GRID_PRESETS};
+use crate::constants::{DEFAULT_PRESET, GRID_PRESETS, HALF_LIFE_HOURS};
 use crate::karma::{KarmaMode, KarmicSampler};
 use crate::library::{Library, LibraryError, MediaItem};
 use crate::search::Filters;
@@ -61,7 +61,9 @@ pub fn make_sampler(settings: &SettingsStore, items: &[MediaItem]) -> KarmicSamp
     let (value, unit) = window_setting(settings);
     let mut sampler = KarmicSampler::new(
         KarmaMode::from_setting(&settings.text_or("karma_mode", "pool")),
-        settings.float_or("half_life_hours", 6.0).max(0.05),
+        settings
+            .float_or("half_life_hours", 6.0)
+            .max(*HALF_LIFE_HOURS.start()),
         pool_window(value, &unit, items.len()),
     );
     if sampler.mode == KarmaMode::Pool {

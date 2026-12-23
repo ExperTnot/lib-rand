@@ -67,7 +67,7 @@ async fn settings_are_tidied_or_refused() {
     let read = |text: &str| -> Value { serde_json::from_str(text).unwrap() };
     // Each with what is sent = what is stored.
     for [key, cases] in rows(
-        r#"half_life_hours "3.5"=3.5 -4=0.05 1e300=8760
+        r#"half_life_hours "3.5"=3.5 -4=0.05 1e300=100000.0
         pool_window_value 2.9=2 "12"=12 -3=1 1e300=100000
         thumb_width "700"=768 640=512 -1e300=256 1e300=768
         rescan_interval_sec 900=900 61=0

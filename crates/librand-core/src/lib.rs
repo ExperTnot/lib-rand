@@ -1,9 +1,9 @@
 //! UI-free core shared by the desktop app and the web app: the library index, the karmic
 //! dice, the feed shuffle, settings, roll history, scanning and thumbnails.
 //!
-//! Everything here is synchronous and uses plain threads. The files it reads and writes
-//! (`library.db`, `settings.json`, `history.json`, `thumbs.db`, `thumbs/*.jpg`) are
-//! interchangeable with those of the Python releases.
+//! Everything here is synchronous and uses plain threads. The files of the older Python
+//! version (`library.db`, `settings.json`, `history.json`, `thumbs.db`, `thumbs/*.jpg`)
+//! are used as they are.
 
 pub mod compat;
 pub mod constants;

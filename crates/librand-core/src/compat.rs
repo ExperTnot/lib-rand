@@ -1,6 +1,6 @@
-//! Text forms that existing data files depend on: normalised paths, case folding, float
-//! and JSON formatting. Cache keys and database rows are compared byte for byte, so these
-//! follow the conventions of the Python releases exactly.
+//! What existing data files depend on: normalised paths, letter case and floats as text.
+//! Cache keys and database rows are compared byte for byte, so this must not change. And
+//! readers for loosely typed JSON values.
 
 use serde_json::Value;
 

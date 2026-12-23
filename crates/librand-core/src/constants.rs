@@ -1,5 +1,7 @@
 //! File types, layouts and default settings.
 
+use std::ops::RangeInclusive;
+
 use serde_json::{Map, Value, json};
 
 /// Lower-case extensions indexed as video.
@@ -44,6 +46,12 @@ pub const RESCAN_INTERVALS: [(&str, u32); 5] = [
     ("Every hour", 3600),
 ];
 
+/// What `half_life_hours` may be.
+pub const HALF_LIFE_HOURS: RangeInclusive<f64> = 0.05..=100_000.0;
+
+/// The most that `pool_window_value` may be as a number of items.
+pub const MAX_POOL_WINDOW: u32 = 100_000;
+
 pub const MAX_HISTORY_BATCHES: usize = 500;
 
 /// The settings a new installation starts with.
@@ -70,6 +78,8 @@ pub fn default_settings() -> Map<String, Value> {
         "ffprobe_path": "",
         "custom_players": [],
         "default_player": "",
+        "tap_action": "browser",
+        "thumb_prepare": false,
     });
     match value {
         Value::Object(map) => map,
