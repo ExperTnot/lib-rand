@@ -197,6 +197,7 @@ async function poll() {
   try {
     const before = S.server, count = saves;
     const now = await api("GET", "/api/state");
+    failures = 0;
     if (count !== saves) now.settings = S.server.settings; // saved since that was asked
     S.server = now;
     S.settings = { ...S.server.settings, ...unsaved };
@@ -2168,6 +2169,7 @@ async function boot() {
     const auth = await api("GET", "/api/auth");
     if (auth.required && !auth.ok) { showLogin(); return; }
     S.server = await api("GET", "/api/state");
+    failures = 0;
   } catch {
     D.app.hidden = false;
     D.app.classList.add("bare"); // no controls that could not do anything
