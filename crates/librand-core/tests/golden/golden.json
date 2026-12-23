@@ -699,10 +699,10 @@
 {"settings":{"karma_mode":"time","half_life_hours":0.01},"total":40,"window":8,"half_life":0.05,"text":"Time cooldown \u2014 half-life 0.01 h"},
 {"settings":{"karma_mode":"time","half_life_hours":12},"total":40,"window":8,"half_life":12.0,"text":"Time cooldown \u2014 half-life 12 h"},
 {"settings":{"karma_mode":"time","half_life_hours":100000.0},"total":40,"window":8,"half_life":100000.0,"text":"Time cooldown \u2014 half-life 100000 h"},
-{"settings":{"karma_mode":"time","half_life_hours":1000000.0},"total":40,"window":8,"half_life":1000000.0,"text":"Time cooldown \u2014 half-life 1e+06 h"},
-{"settings":{"karma_mode":"time","half_life_hours":1234567.0},"total":40,"window":8,"half_life":1234567.0,"text":"Time cooldown \u2014 half-life 1.23457e+06 h"},
-{"settings":{"karma_mode":"time","half_life_hours":0.1234567},"total":40,"window":8,"half_life":0.1234567,"text":"Time cooldown \u2014 half-life 0.123457 h"},
-{"settings":{"karma_mode":"time","half_life_hours":1e-05},"total":40,"window":8,"half_life":0.05,"text":"Time cooldown \u2014 half-life 1e-05 h"},
+{"settings":{"karma_mode":"time","half_life_hours":1000000.0},"total":40,"window":8,"half_life":1000000.0,"text":"Time cooldown \u2014 half-life 1000000 h"},
+{"settings":{"karma_mode":"time","half_life_hours":1234567.0},"total":40,"window":8,"half_life":1234567.0,"text":"Time cooldown \u2014 half-life 1234567 h"},
+{"settings":{"karma_mode":"time","half_life_hours":0.1234567},"total":40,"window":8,"half_life":0.1234567,"text":"Time cooldown \u2014 half-life 0.1234567 h"},
+{"settings":{"karma_mode":"time","half_life_hours":1e-05},"total":40,"window":8,"half_life":0.05,"text":"Time cooldown \u2014 half-life 0.00001 h"},
 {"settings":{"karma_mode":"time","half_life_hours":2.5},"total":40,"window":8,"half_life":2.5,"text":"Time cooldown \u2014 half-life 2.5 h"}
 ],
 "presets":[
@@ -788,7 +788,7 @@
 {"before":"{\"paths\": [\"H:\\\\Films\\\\\u00dcn\u00ef\", \"/\u65e5\u672c/\ud83c\udfac\"], \"half_life_hours\": 1e16, \"feed\": {\"ar\": 1.7778, \"delta\": -12.300000000000001, \"tiny\": 1e-07, \"x\": \"\\u007f\\u0001\"}}","change":{"grid_rows":2.0,"half_life_hours":6},"changed":["half_life_hours"]},
 {"before":"{\"paths\": [\"H:\\\\Films\\\\\u00dcn\u00ef\", \"/\u65e5\u672c/\ud83c\udfac\"], \"half_life_hours\": 1e16, \"feed\": {\"ar\": 1.7778, \"delta\": -12.300000000000001, \"tiny\": 1e-07, \"x\": \"\\u007f\\u0001\"}}","change":{"theme":"system"},"changed":[]},
 {"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"theme":"light","grid_rows":3,"new key \u00fc":"\"q\"\t\\\n"},"changed":["theme","new key \u00fc"]},
-{"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"ignore_case":true},"changed":[]},
+{"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"ignore_case":true},"changed":["ignore_case"]},
 {"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"missing":null,"karma_mode":"time","paths":["/a"]},"changed":["karma_mode","paths"]},
 {"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"grid_rows":2.0,"half_life_hours":6},"changed":["grid_rows"]},
 {"before":"{\"win_geometry\": \"AdnQywADAAAAAA==\", \"grid_rows\": 3.0, \"ignore_case\": 1, \"big\": 12345678901}","change":{"theme":"system"},"changed":[]}

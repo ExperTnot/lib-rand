@@ -20,32 +20,6 @@ pub fn float_repr(value: f64) -> String {
     }
 }
 
-/// `value` with six significant digits and no trailing zeros, like C's `%g`.
-#[must_use]
-pub fn float_general(value: f64) -> String {
-    const DIGITS: i32 = 6;
-    if !value.is_finite() {
-        return float_repr(value);
-    }
-    let scientific = format!("{value:.5e}");
-    let (digits, exponent) = scientific.split_once('e').unwrap_or((&scientific, "0"));
-    let exponent: i32 = exponent.parse().unwrap_or(0);
-    if (-4..DIGITS).contains(&exponent) {
-        let decimals = usize::try_from(DIGITS - 1 - exponent).unwrap_or(0);
-        return trim_zeros(&format!("{value:.decimals$}")).to_owned();
-    }
-    let sign = if exponent < 0 { '-' } else { '+' };
-    format!("{}e{sign}{:02}", trim_zeros(digits), exponent.abs())
-}
-
-fn trim_zeros(text: &str) -> &str {
-    if text.contains('.') {
-        text.trim_end_matches('0').trim_end_matches('.')
-    } else {
-        text
-    }
-}
-
 /// `value` rounded to four decimals.
 #[must_use]
 pub fn round4(value: f64) -> f64 {
@@ -243,38 +217,30 @@ pub fn to_float(value: &Value) -> Option<f64> {
     }
 }
 
-/// Equality that ignores how a number is written: `6`, `6.0` and, for 0 and 1, booleans.
+/// Equality that ignores how a number is written: `6` is `6.0`.
 #[must_use]
 pub fn same_value(a: &Value, b: &Value) -> bool {
-    match (a, b) {
-        (Value::Array(a), Value::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_value(a, b))
-        }
-        (Value::Object(a), Value::Object(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .all(|(key, a)| b.get(key).is_some_and(|b| same_value(a, b)))
-        }
-        (Value::Bool(_) | Value::Number(_), Value::Bool(_) | Value::Number(_)) => {
-            a == b || numeric(a) == numeric(b)
-        }
-        _ => a == b,
-    }
+    a == b || a.as_f64().zip(b.as_f64()).is_some_and(|(a, b)| a == b)
 }
 
-/// (float value, exact integer value) of a number or boolean.
-fn numeric(value: &Value) -> (Option<f64>, Option<i128>) {
-    let float = to_float(value);
-    let exact = match value {
-        Value::Bool(flag) => Some(i128::from(*flag)),
-        Value::Number(n) => n
-            .as_i64()
-            .map(i128::from)
-            .or_else(|| n.as_u64().map(i128::from)),
-        _ => None,
-    };
-    let whole = float
-        .filter(|f| f.fract() == 0.0)
-        .and_then(|f| format!("{f:.0}").parse().ok());
-    (float, exact.or(whole))
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn lists_and_texts_are_compared() {
+        for (a, b, same) in [
+            (json!([]), json!(["D:/Videos"]), false),
+            (json!(""), json!("C:/ffmpeg.exe"), false),
+            (json!("a"), json!("a"), true),
+            (json!(["a"]), json!(["a"]), true),
+            (json!(6), json!(6.0), true),
+            (json!(6), json!(7), false),
+            (json!(1), json!("1"), false),
+            (json!(null), json!(""), false),
+        ] {
+            assert_eq!(same_value(&a, &b), same, "{a} {b}");
+        }
+    }
 }

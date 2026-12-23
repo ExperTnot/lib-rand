@@ -9,7 +9,7 @@ use rand::Rng;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::compat::{float_general, hex, to_int};
+use crate::compat::{hex, to_int};
 use crate::constants::{DEFAULT_PRESET, GRID_PRESETS};
 use crate::karma::{KarmaMode, KarmicSampler};
 use crate::library::{Library, LibraryError, MediaItem};
@@ -81,7 +81,7 @@ fn recent_pick_ranks(items: &[MediaItem], limit: u32) -> HashMap<i64, u32> {
 #[must_use]
 pub fn randomness_description(settings: &SettingsStore, sampler: &KarmicSampler) -> String {
     if sampler.mode == KarmaMode::Time {
-        let hours = float_general(settings.float_or("half_life_hours", 6.0));
+        let hours = settings.float_or("half_life_hours", 6.0);
         return format!("Time cooldown — half-life {hours} h");
     }
     let (value, unit) = window_setting(settings);

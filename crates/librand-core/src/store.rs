@@ -226,10 +226,10 @@ pub struct Batch {
 impl Batch {
     fn parse(raw: &Value) -> Option<Self> {
         let raw = raw.as_object()?;
-        let paths = raw
-            .get("paths")?
-            .as_array()
-            .filter(|paths| !paths.is_empty())?;
+        let paths = texts(raw.get("paths"));
+        if paths.is_empty() {
+            return None;
+        }
         let side = |key| u32::try_from(to_int(raw.get(key)?)?).ok();
         let (rows, cols) = (side("rows")?, side("cols")?);
         if !GRID_PRESETS.contains(&(rows, cols)) {
@@ -240,21 +240,11 @@ impl Batch {
             .as_object()
             .filter(|info| !info.is_empty())?;
         Some(Self {
-            paths: paths.iter().map(path_text).collect(),
+            paths,
             rows,
             cols,
             info: info.clone(),
         })
-    }
-}
-
-fn path_text(value: &Value) -> String {
-    match value {
-        Value::String(text) => text.clone(),
-        Value::Null => "None".to_owned(),
-        Value::Bool(true) => "True".to_owned(),
-        Value::Bool(false) => "False".to_owned(),
-        other => other.to_string(),
     }
 }
 
