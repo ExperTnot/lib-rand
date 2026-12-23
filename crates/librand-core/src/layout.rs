@@ -102,14 +102,7 @@ pub fn fit_grid(avail_w: f64, avail_h: f64, count: u32) -> GridFit {
 /// Number of feed columns for a view `avail_w` wide.
 #[must_use]
 pub fn feed_columns(avail_w: f64) -> u32 {
-    feed_columns_with(avail_w, GAP, FEED_COL_MIN, FEED_MAX_COLS)
-}
-
-#[must_use]
-pub fn feed_columns_with(avail_w: f64, gap: f64, min_col: f64, max_cols: u32) -> u32 {
-    whole((avail_w + gap) / (min_col + gap))
-        .min(max_cols)
-        .max(1)
+    whole((avail_w + GAP) / (FEED_COL_MIN + GAP)).clamp(1, FEED_MAX_COLS)
 }
 
 /// Where [`Masonry::place`] put a card.

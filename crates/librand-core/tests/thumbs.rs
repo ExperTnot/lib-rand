@@ -114,7 +114,7 @@ fn ask(thumbs: &Thumbnails, item: &MediaItem, priority: Priority) -> mpsc::Recei
 
 fn wait_until_idle(thumbs: &Thumbnails) {
     let deadline = Instant::now() + LONG;
-    while thumbs.stats().unwrap().queued > 0 {
+    while thumbs.queued() > 0 {
         assert!(Instant::now() < deadline, "the queue never emptied");
         thread::sleep(Duration::from_millis(5));
     }
@@ -148,7 +148,7 @@ fn queue_serves_screens_first_and_each_file_once() {
     thumbs.prefetch(&[e.clone(), f.clone()]);
     thumbs.prefetch(&[f, g, b]);
     assert!(thumbs.busy());
-    assert_eq!(thumbs.stats().unwrap().queued, 6);
+    assert_eq!(thumbs.queued(), 6);
     log.open_gate();
     assert_eq!(
         first.recv_timeout(LONG).unwrap(),
@@ -255,7 +255,7 @@ fn cancelled_requests_leave_the_queue() {
     c1.cancel();
     d1.cancel();
     a2.cancel();
-    assert_eq!(thumbs.stats().unwrap().queued, 3);
+    assert_eq!(thumbs.queued(), 3);
     log.open_gate();
     running.recv_timeout(LONG).unwrap();
     wait_until_idle(&thumbs);
@@ -335,14 +335,14 @@ fn preparer_makes_what_is_missing() {
     });
     library.upsert_many(&files).unwrap();
     let engine = Arc::clone(&thumbs);
-    let preparer = Preparer::new(engine, library, Arc::clone(&settings), folder.path());
-    preparer.start().unwrap();
+    let preparer = Preparer::new(engine, library, Arc::clone(&settings)).unwrap();
+    preparer.poke();
     assert_eq!(preparer.state(), PrepareState::Off);
     settings.set("thumb_prepare", true);
     preparer.poke();
     let deadline = Instant::now() + LONG;
     while preparer.state() != PrepareState::Done && preparer.state() != PrepareState::DiskFull {
-        assert!(Instant::now() < deadline, "{preparer:?}");
+        assert!(Instant::now() < deadline, "{:?}", preparer.state());
         thread::sleep(Duration::from_millis(5));
     }
     if preparer.state() == PrepareState::DiskFull {

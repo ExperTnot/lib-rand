@@ -374,7 +374,7 @@ async fn thumbnails_are_made_once_and_failures_are_remembered() {
     rig.add("shows").await;
     // The page and the cards after it are made in the background.
     assert_eq!(rig.feed(1).await.len(), 1);
-    until(|| rig.app.thumbs.stats().unwrap().queued == 0 && made.lock().len() == 2).await;
+    until(|| rig.app.thumbs.queued() == 0 && made.lock().len() == 2).await;
     for item in rig.feed(60).await {
         let url = format!("/api/media/{}/thumb", item["id"]);
         for _ in 0..2 {

@@ -1,8 +1,6 @@
 //! Disk-cached JPEG thumbnails: a priority queue in front of ffmpeg.
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
-use std::fmt;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -12,8 +10,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use parking_lot::{Condvar, Mutex};
-use rusqlite::{Connection, params, params_from_iter};
-use serde::Serialize;
+use rusqlite::{Connection, params};
+use serde_json::json;
 
 use crate::compat::round4;
 use crate::library::{Kind, MediaItem, open_database};
@@ -31,7 +29,6 @@ pub const THUMB_RETRY: Duration = Duration::from_secs(600);
 pub const AHEAD_MAX: usize = 90;
 
 const DEFAULT_WIDTH: i64 = 512;
-const QUERY_CHUNK: usize = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbError {
@@ -65,21 +62,15 @@ impl RatioStore {
         })
     }
 
-    /// The known shapes among `keys`.
-    pub fn get_many(&self, keys: &[String]) -> Result<HashMap<String, f64>> {
+    /// The shape for each of `keys`, as far as it is known.
+    pub fn get_many(&self, keys: &[String]) -> Result<Vec<Option<f64>>> {
         let conn = self.conn.lock();
-        let mut known = HashMap::new();
-        for chunk in keys.chunks(QUERY_CHUNK) {
-            let marks = vec!["?"; chunk.len()].join(",");
-            let mut stmt = conn.prepare(&format!(
-                "SELECT key, ar FROM ratios WHERE key IN ({marks})"
-            ))?;
-            for row in stmt.query_map(params_from_iter(chunk), |r| Ok((r.get(0)?, r.get(1)?)))? {
-                let (key, ratio) = row?;
-                known.insert(key, ratio);
-            }
-        }
-        Ok(known)
+        let mut stmt = conn.prepare_cached(
+            "SELECT ar FROM json_each(?) AS wanted
+             LEFT JOIN ratios ON ratios.key = wanted.value ORDER BY wanted.key",
+        )?;
+        let shapes = stmt.query_map([json!(keys).to_string()], |row| row.get(0))?;
+        Ok(shapes.collect::<rusqlite::Result<_>>()?)
     }
 
     pub fn put_many(&self, shapes: &[(String, f64)]) -> Result<()> {
@@ -160,18 +151,8 @@ impl Default for ThumbOptions {
     }
 }
 
-impl fmt::Debug for ThumbOptions {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ThumbOptions")
-            .field("workers", &self.workers)
-            .field("last_resort", &self.last_resort.is_some())
-            .field("maker", &self.maker.is_some())
-            .finish()
-    }
-}
-
 /// Size of the thumbnail cache and length of the queue.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThumbStats {
     pub count: u64,
     pub bytes: u64,
@@ -187,35 +168,42 @@ struct Waiter {
     on_done: Callback,
 }
 
-struct Job {
+/// One thumbnail to be made.
+#[derive(Clone)]
+struct Task {
+    /// The thumbnail's [`cache_key`].
+    key: Arc<str>,
     item: MediaItem,
     dst: PathBuf,
     width: u32,
+}
+
+struct Job {
+    task: Task,
     waiters: Vec<Waiter>,
-    /// Part of the feed's look-ahead.
-    ahead: bool,
+    /// The number given to it as part of the feed's look-ahead.
+    ahead: Option<u64>,
     running: bool,
-    /// Place in the queue; heap entries with another number are outdated.
-    priority: Priority,
-    seq: u64,
 }
 
 impl Job {
-    /// The most urgent interest left in this job.
-    fn wanted(&self) -> Option<Priority> {
-        let ahead = self.ahead.then_some(Priority::Ahead);
-        self.waiters
+    /// Place in the queue: that of the most urgent interest, the earliest of several.
+    /// `None` when nobody is interested any more.
+    fn place(&self) -> Option<(Priority, u64)> {
+        let ahead = self.ahead.map(|number| (Priority::Ahead, number));
+        let waiters = self
+            .waiters
             .iter()
-            .map(|waiter| waiter.priority)
-            .chain(ahead)
-            .min()
+            .map(|waiter| (waiter.priority, waiter.id));
+        waiters.chain(ahead).min()
     }
 }
 
+/// Jobs wait in no order: there are never more than a few hundred, and next to making a
+/// thumbnail it takes no time to find the most urgent one.
 #[derive(Default)]
 struct Queue {
     jobs: HashMap<Arc<str>, Job>,
-    order: BinaryHeap<Reverse<(Priority, u64, Arc<str>)>>,
     failed: HashMap<Arc<str>, Instant>,
     last_number: u64,
     stopped: bool,
@@ -238,44 +226,34 @@ impl Queue {
         }
     }
 
-    /// Finds or creates the job for `key`.
-    fn job(&mut self, key: &Arc<str>, item: &MediaItem, dst: &Path, width: u32) -> &mut Job {
-        self.jobs.entry(Arc::clone(key)).or_insert_with(|| Job {
-            item: item.clone(),
-            dst: dst.to_owned(),
-            width,
+    /// Finds or creates the job for `task`.
+    fn job(&mut self, task: Task) -> &mut Job {
+        self.jobs.entry(Arc::clone(&task.key)).or_insert(Job {
+            task,
             waiters: Vec::new(),
-            ahead: false,
+            ahead: None,
             running: false,
-            priority: Priority::Idle,
-            seq: 0,
         })
     }
 
-    /// Puts a waiting job where its remaining interest belongs, or drops it when nobody
-    /// wants it any more.
-    fn settle(&mut self, key: &Arc<str>) {
-        let seq = self.next_number();
-        let Some(job) = self.jobs.get_mut(key).filter(|job| !job.running) else {
-            return;
-        };
-        let Some(priority) = job.wanted() else {
+    /// Takes a request back, and its job when nobody else waits for it.
+    fn withdraw(&mut self, key: &str, id: u64) -> Option<Waiter> {
+        let job = self.jobs.get_mut(key)?;
+        let at = job.waiters.iter().position(|waiter| waiter.id == id)?;
+        let waiter = job.waiters.remove(at);
+        if !job.running && job.place().is_none() {
             self.jobs.remove(key);
-            return;
-        };
-        if job.seq == 0 || priority != job.priority {
-            job.priority = priority;
-            job.seq = seq;
-            self.order.push(Reverse((priority, seq, Arc::clone(key))));
         }
+        Some(waiter)
     }
-}
 
-struct Task {
-    key: Arc<str>,
-    item: MediaItem,
-    dst: PathBuf,
-    width: u32,
+    /// Marks the most urgent job as running.
+    fn start_next(&mut self) -> Option<Task> {
+        let waiting = self.jobs.values_mut().filter(|job| !job.running);
+        let job = waiting.min_by_key(|job| job.place())?;
+        job.running = true;
+        Some(job.task.clone())
+    }
 }
 
 struct Shared {
@@ -296,50 +274,22 @@ pub struct Thumbnails {
     shared: Arc<Shared>,
 }
 
-impl fmt::Debug for Thumbnails {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Thumbnails")
-            .field("dir", &self.shared.dir)
-            .field("options", &self.shared.options)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Handle to one request. Dropping it changes nothing.
-#[derive(Debug)]
 pub struct Ticket {
     shared: Weak<Shared>,
     key: Arc<str>,
     id: u64,
 }
 
-impl fmt::Debug for Shared {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Shared")
-            .field("dir", &self.dir)
-            .finish_non_exhaustive()
-    }
-}
-
 impl Ticket {
     /// Takes the request back. Its callback will not run, unless it is running already. A
     /// job that waits in the queue only for this request is dropped.
     pub fn cancel(self) {
-        let Some(shared) = self.shared.upgrade() else {
-            return;
-        };
-        // Dropped after the lock is released: it may own anything.
-        let mut _taken = None;
-        let mut queue = shared.queue.lock();
-        let Some(job) = queue.jobs.get_mut(&self.key) else {
-            return;
-        };
-        let Some(at) = job.waiters.iter().position(|waiter| waiter.id == self.id) else {
-            return;
-        };
-        _taken = Some(job.waiters.remove(at));
-        queue.settle(&self.key);
-        drop(queue);
+        if let Some(shared) = self.shared.upgrade() {
+            let waiter = shared.queue.lock().withdraw(&self.key, self.id);
+            // Only now that the lock is released: it may own anything.
+            drop(waiter);
+        }
     }
 }
 
@@ -379,22 +329,22 @@ impl Thumbnails {
         Ok(engine)
     }
 
+    /// The folder of the thumbnails.
+    #[must_use]
+    pub fn dir(&self) -> &Path {
+        &self.shared.dir
+    }
+
     /// The ffmpeg and ffprobe programs in use.
     #[must_use]
     pub fn tools(&self) -> (Option<PathBuf>, Option<PathBuf>) {
         self.shared.tools()
     }
 
-    /// Width of new thumbnails in pixels.
-    #[must_use]
-    pub fn width(&self) -> u32 {
-        self.shared.width()
-    }
-
     /// Where the item's thumbnail is or will be stored at the current width.
     #[must_use]
     pub fn path_for(&self, item: &MediaItem) -> PathBuf {
-        self.shared.place(item, self.width()).1
+        self.shared.task(item).dst
     }
 
     /// Asks for the item's thumbnail at the current width.
@@ -407,16 +357,17 @@ impl Thumbnails {
         priority: Priority,
         on_done: impl FnOnce(ThumbOutcome) + Send + 'static,
     ) -> Ticket {
-        let width = self.width();
-        let (key, dst) = self.shared.place(item, width);
-        let mut answer = dst.is_file().then(|| ThumbOutcome::Ready(dst.clone()));
+        let task = self.shared.task(item);
+        let key = Arc::clone(&task.key);
+        let is_made = task.dst.is_file();
         let mut queue = self.shared.queue.lock();
-        if answer.is_none() && queue.stopped {
-            answer = Some(ThumbOutcome::Cancelled);
-        }
-        if answer.is_none() && queue.recently_failed(&key) {
-            answer = Some(ThumbOutcome::Failed);
-        }
+        let answer = if is_made {
+            Some(ThumbOutcome::Ready(task.dst.clone()))
+        } else if queue.stopped {
+            Some(ThumbOutcome::Cancelled)
+        } else {
+            queue.recently_failed(&key).then_some(ThumbOutcome::Failed)
+        };
         if let Some(answer) = answer {
             drop(queue);
             on_done(answer);
@@ -427,13 +378,11 @@ impl Thumbnails {
             };
         }
         let id = queue.next_number();
-        let waiter = Waiter {
+        queue.job(task).waiters.push(Waiter {
             id,
             priority,
             on_done: Box::new(on_done),
-        };
-        queue.job(&key, item, &dst, width).waiters.push(waiter);
-        queue.settle(&key);
+        });
         drop(queue);
         self.shared.wake.notify_one();
         Ticket {
@@ -457,31 +406,21 @@ impl Thumbnails {
     /// Queues what the feed shows next, replacing the previous look-ahead. `items` are
     /// ones without a thumbnail yet; at most [`AHEAD_MAX`] are taken.
     pub fn prefetch(&self, items: &[MediaItem]) {
-        let width = self.width();
-        let next: Vec<_> = items
-            .iter()
-            .take(AHEAD_MAX)
-            .map(|item| (item, self.shared.place(item, width)))
-            .collect();
-        let wanted: HashSet<&Arc<str>> = next.iter().map(|(_, (key, _))| key).collect();
+        let items = items.iter().take(AHEAD_MAX);
+        let next: Vec<Task> = items.map(|item| self.shared.task(item)).collect();
+        let wanted: HashSet<Arc<str>> = next.iter().map(|task| Arc::clone(&task.key)).collect();
         let mut queue = self.shared.queue.lock();
         if queue.stopped {
             return;
         }
-        let mut dropped = Vec::new();
-        for (key, job) in &mut queue.jobs {
-            if job.ahead && !wanted.contains(key) {
-                job.ahead = false;
-                dropped.push(Arc::clone(key));
-            }
-        }
-        for key in &dropped {
-            queue.settle(key);
-        }
-        for (item, (key, dst)) in &next {
-            if !queue.recently_failed(key) {
-                queue.job(key, item, dst, width).ahead = true;
-                queue.settle(key);
+        queue.jobs.retain(|key, job| {
+            job.ahead = job.ahead.filter(|_| wanted.contains(key));
+            job.running || job.place().is_some()
+        });
+        for task in next {
+            if !queue.recently_failed(&task.key) {
+                let number = queue.next_number();
+                queue.job(task).ahead.get_or_insert(number);
             }
         }
         drop(queue);
@@ -492,7 +431,6 @@ impl Thumbnails {
     /// made, absent when it is not made yet. Also reads the shapes of thumbnails that
     /// were made before shapes were recorded.
     pub fn ratios_for(&self, items: &[MediaItem]) -> Result<HashMap<i64, f64>> {
-        let width = self.width();
         let keys: Vec<String> = items
             .iter()
             .map(|item| ratio_key(&item.path, item.size, item.mtime))
@@ -500,18 +438,15 @@ impl Thumbnails {
         let known = self.shared.ratios.get_many(&keys)?;
         let mut shapes = HashMap::with_capacity(items.len());
         let mut learned = Vec::new();
-        for (item, ratio_key) in items.iter().zip(keys) {
-            let ratio = known.get(&ratio_key).copied().or_else(|| {
-                let (key, dst) = self.shared.place(item, width);
-                if let Some(ratio) = jpeg_ratio(&dst) {
+        for ((item, ratio_key), known) in items.iter().zip(keys).zip(known) {
+            let ratio = known.or_else(|| {
+                let task = self.shared.task(item);
+                if let Some(ratio) = jpeg_ratio(&task.dst) {
                     learned.push((ratio_key, ratio));
                     return Some(ratio);
                 }
-                self.shared
-                    .queue
-                    .lock()
-                    .recently_failed(&key)
-                    .then_some(0.0)
+                let failed = self.shared.queue.lock().recently_failed(&task.key);
+                failed.then_some(0.0)
             });
             if let Some(ratio) = ratio {
                 shapes.insert(item.id, round4(ratio));
@@ -524,38 +459,36 @@ impl Thumbnails {
     /// True while anything more urgent than [`Priority::Idle`] is waiting or being made.
     #[must_use]
     pub fn busy(&self) -> bool {
-        self.shared
-            .queue
-            .lock()
-            .jobs
-            .values()
-            .any(|job| job.priority < Priority::Idle)
+        let queue = self.shared.queue.lock();
+        // A job without a place is being made although nobody waits for it any more.
+        let is_idle = |job: &Job| job.place().is_some_and(|(p, _)| p == Priority::Idle);
+        !queue.jobs.values().all(is_idle)
+    }
+
+    /// How many thumbnails are waiting or being made.
+    #[must_use]
+    pub fn queued(&self) -> usize {
+        self.shared.queue.lock().jobs.len()
     }
 
     pub fn stats(&self) -> Result<ThumbStats> {
-        let mut stats = ThumbStats {
-            count: 0,
-            bytes: 0,
-            queued: 0,
-        };
-        for (_, entry) in self.shared.cached_files()? {
-            stats.count += 1;
-            stats.bytes += entry.metadata().map_or(0, |meta| meta.len());
-        }
-        stats.queued = self.shared.queue.lock().jobs.len();
-        Ok(stats)
+        let files = self.shared.cached_files()?;
+        let size = |entry: &fs::DirEntry| entry.metadata().map_or(0, |meta| meta.len());
+        Ok(ThumbStats {
+            count: files.len() as u64,
+            bytes: files.iter().map(size).sum(),
+            queued: self.queued(),
+        })
     }
 
     /// Deletes every cached thumbnail and forgets shapes and failures. Returns how many
     /// files were deleted.
     pub fn clear(&self) -> Result<u64> {
         let mut removed = 0;
-        for (path, _) in self.shared.cached_files()? {
-            match fs::remove_file(&path) {
+        for entry in self.shared.cached_files()? {
+            match fs::remove_file(entry.path()) {
                 Ok(()) => removed += 1,
-                Err(error) => {
-                    tracing::debug!(path = %path.display(), %error, "could not delete");
-                }
+                Err(error) => tracing::debug!(?entry, %error, "could not delete"),
             }
         }
         self.shared.queue.lock().failed.clear();
@@ -576,7 +509,6 @@ impl Thumbnails {
         {
             let mut queue = self.shared.queue.lock();
             queue.stopped = true;
-            queue.order.clear();
             queue.jobs.retain(|_, job| {
                 if !job.running {
                     cancelled.append(&mut job.waiters);
@@ -624,28 +556,26 @@ impl Shared {
         u32::try_from(width).unwrap_or(256)
     }
 
-    fn place(&self, item: &MediaItem, width: u32) -> (Arc<str>, PathBuf) {
+    /// The item's thumbnail at the current width.
+    fn task(&self, item: &MediaItem) -> Task {
+        let width = self.width();
         let key = cache_key(&item.path, item.size, item.mtime, width);
-        let dst = self.dir.join(format!("{key}.jpg"));
-        (key.into(), dst)
+        Task {
+            dst: self.dir.join(format!("{key}.jpg")),
+            key: key.into(),
+            item: item.clone(),
+            width,
+        }
     }
 
-    fn cached_files(&self) -> Result<Vec<(PathBuf, fs::DirEntry)>> {
-        let list = || -> io::Result<Vec<_>> {
-            let mut files = Vec::new();
-            for entry in fs::read_dir(&self.dir)? {
-                let entry = entry?;
-                let path = entry.path();
-                if path.extension().is_some_and(|ext| ext == "jpg") {
-                    files.push((path, entry));
-                }
-            }
-            Ok(files)
-        };
-        list().map_err(|source| ThumbError::Folder {
+    fn cached_files(&self) -> Result<Vec<fs::DirEntry>> {
+        let entries = fs::read_dir(&self.dir).and_then(Iterator::collect);
+        let mut files: Vec<fs::DirEntry> = entries.map_err(|source| ThumbError::Folder {
             path: self.dir.clone(),
             source,
-        })
+        })?;
+        files.retain(|entry| entry.path().extension().is_some_and(|ext| ext == "jpg"));
+        Ok(files)
     }
 
     fn work(&self) {
@@ -679,21 +609,8 @@ impl Shared {
     fn next_task(&self) -> Option<Task> {
         let mut queue = self.queue.lock();
         while !queue.stopped {
-            while let Some(Reverse((_, seq, key))) = queue.order.pop() {
-                let Some(job) = queue.jobs.get_mut(&key) else {
-                    continue;
-                };
-                if job.running || job.seq != seq {
-                    continue;
-                }
-                job.running = true;
-                let (item, dst, width) = (job.item.clone(), job.dst.clone(), job.width);
-                return Some(Task {
-                    key,
-                    item,
-                    dst,
-                    width,
-                });
+            if let Some(task) = queue.start_next() {
+                return Some(task);
             }
             self.wake.wait(&mut queue);
         }
@@ -701,7 +618,7 @@ impl Shared {
     }
 
     fn produce(&self, task: &Task) -> bool {
-        let made = task.dst.is_file() || self.make(&task.item, &task.dst, task.width);
+        let made = task.dst.is_file() || self.make(task);
         let ratio = if made {
             jpeg_ratio(&task.dst)
         } else {
@@ -716,35 +633,37 @@ impl Shared {
         made
     }
 
-    fn make(&self, item: &MediaItem, dst: &Path, width: u32) -> bool {
+    fn make(&self, task: &Task) -> bool {
         let started = Instant::now();
         let made = match &self.options.maker {
-            Some(maker) => maker(item, dst, width),
+            Some(maker) => maker(&task.item, &task.dst, task.width),
             None => {
-                self.make_with_ffmpeg(item, dst, width)
-                    || (item.kind == Kind::Audio && write_cover_art(item, dst))
-                    || self.make_with_last_resort(item, dst, width)
+                self.make_with_ffmpeg(task)
+                    || (task.item.kind == Kind::Audio && write_cover_art(task))
+                    || self.make_with_last_resort(task)
             }
         };
-        tracing::debug!(path = &*item.path, made, elapsed = ?started.elapsed(), "thumbnail");
+        tracing::debug!(path = &*task.item.path, made, elapsed = ?started.elapsed(), "thumbnail");
         made
     }
 
-    fn make_with_ffmpeg(&self, item: &MediaItem, dst: &Path, width: u32) -> bool {
+    fn make_with_ffmpeg(&self, task: &Task) -> bool {
         let (ffmpeg, ffprobe) = self.tools();
         let Some(ffmpeg) = ffmpeg else { return false };
-        match item.kind {
-            Kind::Video => extract_video_frame(&ffmpeg, ffprobe.as_deref(), &item.path, dst, width),
-            Kind::Audio => extract_cover(&ffmpeg, &item.path, dst, width),
+        let (path, dst, width) = (&task.item.path, &task.dst, task.width);
+        match task.item.kind {
+            Kind::Video => extract_video_frame(&ffmpeg, ffprobe.as_deref(), path, dst, width),
+            Kind::Audio => extract_cover(&ffmpeg, path, dst, width),
         }
     }
 
-    fn make_with_last_resort(&self, item: &MediaItem, dst: &Path, width: u32) -> bool {
+    fn make_with_last_resort(&self, task: &Task) -> bool {
         let Some(maker) = &self.options.last_resort else {
             return false;
         };
+        let dst = &task.dst;
         let part = PartFile::beside(dst);
-        maker(item, part.path(), width)
+        maker(&task.item, part.path(), task.width)
             && part.keep(dst).unwrap_or_else(|error| {
                 tracing::warn!(path = %dst.display(), %error, "could not store a thumbnail");
                 false
@@ -752,14 +671,14 @@ impl Shared {
     }
 }
 
-fn write_cover_art(item: &MediaItem, dst: &Path) -> bool {
-    let Some(data) = cover_art_bytes(Path::new(&*item.path)) else {
+fn write_cover_art(task: &Task) -> bool {
+    let Some(data) = cover_art_bytes(Path::new(&*task.item.path)) else {
         return false;
     };
-    match atomic_write(dst, &data) {
+    match atomic_write(&task.dst, &data) {
         Ok(()) => true,
         Err(error) => {
-            tracing::warn!(path = %dst.display(), %error, "could not write a cover");
+            tracing::warn!(path = %task.dst.display(), %error, "could not write a cover");
             false
         }
     }

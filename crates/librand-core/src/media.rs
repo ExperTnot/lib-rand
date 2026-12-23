@@ -17,7 +17,7 @@ use lofty::probe::Probe;
 use lofty::tag::TagType;
 use sha1::{Digest, Sha1};
 
-use crate::compat::{float_repr, norm_case};
+use crate::compat::{float_repr, hex, norm_case};
 
 /// One frame; a file that takes longer is broken or unreachable.
 pub const FFMPEG_TIMEOUT: Duration = Duration::from_secs(15);
@@ -48,26 +48,22 @@ pub fn timestamp(time: SystemTime) -> f64 {
     secs + 1e-9 * f64::from(nanos)
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn sha1_hex(text: &str) -> String {
-    hex(&Sha1::digest(text.as_bytes()))
+fn thumb_key(path: &str, size: i64, mtime: f64, width: &str) -> String {
+    let (path, mtime) = (norm_case(path), float_repr(mtime));
+    let text = format!("{path}|{size}|{mtime}|{width}v{THUMB_VERSION}");
+    hex(&Sha1::digest(text))
 }
 
 /// Name of the cached thumbnail of a file at a given width.
 #[must_use]
 pub fn cache_key(path: &str, size: i64, mtime: f64, width: u32) -> String {
-    let (path, mtime) = (norm_case(path), float_repr(mtime));
-    sha1_hex(&format!("{path}|{size}|{mtime}|{width}|v{THUMB_VERSION}"))
+    thumb_key(path, size, mtime, &format!("{width}|"))
 }
 
 /// Like [`cache_key`] without the width: a thumbnail's shape does not depend on it.
 #[must_use]
 pub fn ratio_key(path: &str, size: i64, mtime: f64) -> String {
-    let (path, mtime) = (norm_case(path), float_repr(mtime));
-    sha1_hex(&format!("{path}|{size}|{mtime}|v{THUMB_VERSION}"))
+    thumb_key(path, size, mtime, "")
 }
 
 /// Finds a command line tool: the configured file, else one next to this program, else
@@ -303,16 +299,9 @@ fn usable_duration(seconds: f64) -> Option<f64> {
 /// Duration in seconds according to ffprobe.
 #[must_use]
 pub fn probe_duration(ffprobe: &Path, src: &str) -> Option<f64> {
+    let options = "-v error -show_entries format=duration -of csv=p=0";
     let mut command = Command::new(ffprobe);
-    command.args([
-        "-v",
-        "error",
-        "-show_entries",
-        "format=duration",
-        "-of",
-        "csv=p=0",
-        src,
-    ]);
+    command.args(options.split(' ')).arg(src);
     match run_tool(command, Keep::Stdout, Load::Normal, PROBE_TIMEOUT) {
         Ok((status, output)) => {
             let text = String::from_utf8_lossy(&output);
@@ -406,30 +395,27 @@ impl Drop for PartFile {
     }
 }
 
-/// ffmpeg on one thread and at a lower CPU priority: thumbnails must not starve playback
-/// or the UI.
-fn run_ffmpeg(ffmpeg: &Path, args: &[&str], dst: &Path) -> bool {
+/// Writes one picture of `input` as JPEG. Returns whether `dst` was made.
+///
+/// ffmpeg runs on one thread and at a lower CPU priority: thumbnails must not starve
+/// playback or the UI.
+fn run_ffmpeg(ffmpeg: &Path, input: &[&str], dst: &Path, width: u32) -> bool {
     let part = PartFile::beside(dst);
     let mut command = Command::new(ffmpeg);
-    command.args([
-        "-threads",
-        "1",
-        "-nostdin",
-        "-hide_banner",
-        "-loglevel",
-        "error",
-        "-y",
-    ]);
-    command.args(args).arg(part.path());
+    command
+        .args("-threads 1 -nostdin -hide_banner -loglevel error -y".split(' '))
+        .args(input)
+        .args(["-frames:v", "1", "-vf", &scale_filter(width), "-q:v", "4"])
+        .arg(part.path());
     let made = run_tool(command, Keep::Nothing, Load::Background, FFMPEG_TIMEOUT)
         .and_then(|(status, _)| Ok((status, part.keep(dst)?)));
     match made {
         Ok((status, ok)) => {
-            tracing::debug!(%status, ok, ?args, "ffmpeg");
+            tracing::debug!(%status, ok, ?input, "ffmpeg");
             ok
         }
         Err(error) => {
-            tracing::debug!(%error, ?args, "ffmpeg failed");
+            tracing::debug!(%error, ?input, "ffmpeg failed");
             false
         }
     }
@@ -456,44 +442,16 @@ pub fn extract_video_frame(
         None => probe_duration_ffmpeg(ffmpeg, src),
     };
     let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
-    let filter = scale_filter(width);
     early.into_iter().chain([5.0, 0.0]).any(|seek| {
         let seek = format!("{seek:.3}");
-        let args = [
-            "-ss",
-            &seek,
-            "-i",
-            src,
-            "-frames:v",
-            "1",
-            "-vf",
-            &filter,
-            "-q:v",
-            "4",
-        ];
-        run_ffmpeg(ffmpeg, &args, dst)
+        run_ffmpeg(ffmpeg, &["-ss", &seek, "-i", src], dst, width)
     })
 }
 
 /// Writes an audio file's embedded cover, scaled to `width`, as JPEG.
 #[must_use]
 pub fn extract_cover(ffmpeg: &Path, src: &str, dst: &Path, width: u32) -> bool {
-    let filter = scale_filter(width);
-    run_ffmpeg(
-        ffmpeg,
-        &[
-            "-i",
-            src,
-            "-an",
-            "-frames:v",
-            "1",
-            "-vf",
-            &filter,
-            "-q:v",
-            "4",
-        ],
-        dst,
-    )
+    run_ffmpeg(ffmpeg, &["-i", src, "-an"], dst, width)
 }
 
 /// Raw embedded cover image of an audio file, in whatever format it was stored.

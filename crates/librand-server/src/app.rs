@@ -50,12 +50,13 @@ impl App {
             Arc::clone(&settings),
             thumbs,
         )?);
-        let preparer = Arc::new(Preparer::new(
+        let preparer = Preparer::new(
             Arc::clone(&thumbs),
             Arc::clone(&library),
             Arc::clone(&settings),
-            config.cache_dir(),
-        ));
+        );
+        let preparer = preparer.context("could not start the thumbnail preparation")?;
+        let preparer = Arc::new(preparer);
         let scanner = {
             let (settings, preparer) = (Arc::clone(&settings), Arc::clone(&preparer));
             Scanner::new(
@@ -102,9 +103,8 @@ impl App {
         if self.settings.flag("rescan_on_start") && !self.folders().is_empty() {
             self.scanner.start();
         }
-        self.preparer
-            .start()
-            .context("could not start the thumbnail preparation")
+        self.preparer.poke();
+        Ok(())
     }
 
     /// Starts a scan whenever the chosen interval has passed, and gives memory back while
@@ -135,7 +135,7 @@ impl App {
         self.preparer.stop();
         self.thumbs.stop();
         self.scanner.stop();
-        while Instant::now() < deadline && self.thumbs.stats().is_ok_and(|stats| stats.queued > 0) {
+        while Instant::now() < deadline && self.thumbs.queued() > 0 {
             thread::sleep(Duration::from_millis(50));
         }
     }
