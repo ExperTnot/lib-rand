@@ -74,7 +74,7 @@ pub fn palette(cx: &App) -> Palette {
         .unwrap_or_else(Palette::dark)
 }
 
-/// The user's choice in the Theme menu.
+/// The user's choice of the theme.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeChoice {
     #[default]
@@ -99,7 +99,7 @@ impl ThemeChoice {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "System",
+            Self::System => "Same as the device",
             Self::Dark => "Dark",
             Self::Light => "Light",
         }
@@ -166,7 +166,7 @@ fn apply_mode(mode: ThemeMode, cx: &mut App) {
         theme.font_size = px(REM);
         theme.radius = px(6.0);
         theme.radius_lg = px(8.0);
-        theme.focus_ring = false;
+        theme.focus_ring = true;
         theme.scrollbar_mode = ScrollbarMode::Always;
         paint(theme, &palette);
     });

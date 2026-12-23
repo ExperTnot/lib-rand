@@ -1,4 +1,4 @@
-//! A page of a roll: its cards in the rows and columns that make them biggest in this
+//! The cards of a roll, in the rows and columns that make them biggest in this
 //! window. Scrolls only when the window is too small.
 
 use gpui_kit::{Bounds, Pixels, Size, point, px};
@@ -16,8 +16,6 @@ use crate::{
 #[derive(Default)]
 pub struct Page {
     items: Vec<MediaItem>,
-    /// Cards on a full page of this roll; a shorter last page keeps their size.
-    slots: usize,
     places: Places,
     selected: Option<usize>,
 }
@@ -30,11 +28,11 @@ struct Places {
     height: f64,
 }
 
-/// Where the first `count` cards of a page with `slots` places go in a view of this size.
-fn places(view: Size<Pixels>, slots: usize, count: usize) -> Places {
+/// Where `count` cards go in a view of this size.
+fn places(view: Size<Pixels>, count: usize) -> Places {
     let (width, height) = (f64::from(view.width), f64::from(view.height));
-    let slots = u32::try_from(slots.max(count)).unwrap_or(u32::MAX);
-    let fit = |width: f64| fit_grid(width - 2.0 * PAD, height - 2.0 * PAD, slots);
+    let cards = u32::try_from(count).unwrap_or(u32::MAX);
+    let fit = |width: f64| fit_grid(width - 2.0 * PAD, height - 2.0 * PAD, cards);
     let mut content = width;
     let mut grid = fit(content);
     if grid.height + 2.0 * PAD > height {
@@ -63,17 +61,16 @@ fn places(view: Size<Pixels>, slots: usize, count: usize) -> Places {
 
 impl Page {
     #[must_use]
-    pub fn new(items: Vec<MediaItem>, slots: usize, view: Size<Pixels>) -> Self {
+    pub fn new(items: Vec<MediaItem>, view: Size<Pixels>) -> Self {
         Self {
-            places: places(view, slots, items.len()),
+            places: places(view, items.len()),
             items,
-            slots,
             selected: None,
         }
     }
 
     pub fn set_view(&mut self, view: Size<Pixels>) {
-        self.places = places(view, self.slots, self.items.len());
+        self.places = places(view, self.items.len());
     }
 }
 
@@ -127,7 +124,7 @@ mod tests {
 
     #[test]
     fn a_page_fills_the_view_and_is_centred() {
-        let grid = places(size(px(1180.0), px(640.0)), 9, 9);
+        let grid = places(size(px(1180.0), px(640.0)), 9);
         assert_eq!((grid.cards.len(), grid.cols), (9, 3));
         assert!((grid.height - 640.0).abs() < f64::EPSILON);
         let (first, last) = (grid.cards[0], grid.cards[8]);
@@ -138,16 +135,8 @@ mod tests {
 
     #[test]
     fn a_tiny_view_scrolls_and_leaves_room_for_the_scroll_bar() {
-        let grid = places(size(px(560.0), px(200.0)), 48, 48);
+        let grid = places(size(px(560.0), px(200.0)), 48);
         assert!(grid.height > 200.0);
         assert!(grid.cards[grid.cols - 1].right() <= px(560.0 - SCROLLBAR));
-    }
-
-    #[test]
-    fn a_short_last_page_keeps_the_places_of_a_full_one() {
-        let view = size(px(1180.0), px(640.0));
-        let (full, last) = (places(view, 9, 9), places(view, 9, 2));
-        assert_eq!(last.cards, full.cards[..2]);
-        assert_eq!(last.cols, full.cols);
     }
 }

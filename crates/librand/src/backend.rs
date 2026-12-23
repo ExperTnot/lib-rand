@@ -38,14 +38,6 @@ pub struct Counts {
     pub matched: u64,
 }
 
-#[derive(Debug)]
-pub enum RollOutcome {
-    /// The roll, already added to the history, and its items.
-    Rolled(Box<Batch>, Vec<MediaItem>),
-    /// Nothing to pick from; the library has this many items.
-    NoMatch(u64),
-}
-
 impl Backend {
     /// Opens the data folder, creating what is missing.
     pub fn open(paths: Paths) -> anyhow::Result<Self> {
@@ -87,8 +79,12 @@ impl Backend {
         })
     }
 
-    /// Rolls the dice and adds the roll to the history.
-    pub fn roll(&self, filters: &Filters, preset: (u32, u32)) -> Result<RollOutcome, LibraryError> {
+    /// Rolls and adds the roll to the history. `None` when nothing matches.
+    pub fn roll(
+        &self,
+        filters: &Filters,
+        preset: (u32, u32),
+    ) -> Result<Option<(Batch, Vec<MediaItem>)>, LibraryError> {
         let rolled = roll::roll(
             &self.library,
             &self.settings,
@@ -97,20 +93,15 @@ impl Backend {
             unix_now(),
             &mut rand::rng(),
         )?;
-        let Some(Roll { picks, batch }) = rolled else {
-            return Ok(RollOutcome::NoMatch(self.library.total_count()?));
-        };
-        log_failure(self.history.lock().append(batch.clone()));
-        Ok(RollOutcome::Rolled(Box::new(batch), picks))
+        Ok(rolled.map(|Roll { picks, batch }| {
+            log_failure(self.history.lock().append(batch.clone()));
+            (batch, picks)
+        }))
     }
 
     #[must_use]
     pub fn batches(&self) -> Vec<Batch> {
         self.history.lock().batches().to_vec()
-    }
-
-    pub fn set_batch_layout(&self, index: usize, (rows, cols): (u32, u32)) {
-        log_failure(self.history.lock().set_batch_layout(index, rows, cols));
     }
 
     pub fn clear_history(&self) {
@@ -229,20 +220,15 @@ mod tests {
     #[test]
     fn a_roll_lands_in_the_history() {
         let (_dir, backend) = backend(20);
-        let RollOutcome::Rolled(batch, items) = backend.roll(&Filters::default(), (2, 3)).unwrap()
-        else {
-            panic!("nothing rolled");
-        };
+        let rolled = backend.roll(&Filters::default(), (2, 3)).unwrap();
+        let (batch, items) = rolled.unwrap();
         assert_eq!(items.len(), 6);
-        assert_eq!(backend.batches(), [*batch]);
+        assert_eq!(backend.batches(), [batch]);
         let filters = Filters {
             query: "nothing".into(),
             ..Filters::default()
         };
-        assert!(matches!(
-            backend.roll(&filters, (2, 3)).unwrap(),
-            RollOutcome::NoMatch(20)
-        ));
+        assert!(backend.roll(&filters, (2, 3)).unwrap().is_none());
     }
 
     #[test]

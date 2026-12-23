@@ -1,14 +1,13 @@
-//! The toolbar, and the bar at the bottom that takes over the navigation in a narrow
-//! window.
+//! The bar above the cards: search, filters, number of cards, rolls and settings.
 
 use std::time::Duration;
 
 use gpui_kit::{
-    Animation, AnimationExt as _, AnyElement, App, Context, Focusable as _, FontWeight,
-    IntoElement, SharedString, TestSupportExt as _, Window,
+    Animation, AnimationExt as _, App, Context, IntoElement, TestSupportExt as _, Window,
     component::{
         Disableable as _,
-        button::{Button, ButtonCustomVariant, ButtonVariants as _},
+        button::{Button, ButtonVariants as _},
+        checkbox::Checkbox,
         h_flex,
         input::Input,
     },
@@ -20,505 +19,295 @@ use librand_core::Kind;
 
 use super::{MainWindow, View, menus::Place, rolls::Step};
 use crate::{
-    backend::Counts,
     dialogs::settings::Page,
-    format::{items, thousands},
+    format::{count, items, thousands},
     icons::Icon,
     theme::{TEXT, palette},
-    ui::{self, BAR_CONTROL, Usable, icon, kit_icon, separator, text_tool, tool},
+    ui::{BAR_CONTROL, Usable, icon, kit_icon, text_tool, tool},
 };
 
-/// Below this window width the type filters show only icons,
-const WIDE: f32 = 1100.0;
-/// below this one the dice, the count and the label of the roll button go,
-const MEDIUM: f32 = 980.0;
-/// and below this one the navigation moves to the bottom.
-const NARROW: f32 = 760.0;
+/// In narrower windows icons take the place of some words.
+const WIDE: f32 = 900.0;
 
-const SEARCH_TIP: &str =
-    "Search titles and paths (Ctrl+F)\nSpace = AND, | = OR. Example: summer 2023 | winter";
-const CODEC_TIP: &str = if cfg!(windows) {
-    "Slow thumbnails: ffmpeg was not found, so video thumbnails are taken from Explorer.\n\
-     Click to set it up under Settings ▸ Thumbnails."
-} else {
-    "No video thumbnails: ffmpeg was not found.\n\
-     Click to set it up under Settings ▸ Thumbnails."
-};
-
-/// How much of the text on the toolbar fits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Room {
     Narrow,
-    Medium,
     Wide,
-    Full,
 }
 
-/// What the bars show at the window's width.
-#[derive(Debug, Clone, Copy)]
-pub(super) struct Bars {
-    room: Room,
-    navigation: bool,
-    /// Whether the navigation is in a bar of its own at the bottom.
-    pub(super) bottom: bool,
-}
-
-impl Bars {
-    pub(super) fn new(width: f32, window: &MainWindow) -> Self {
-        let room = match width {
-            width if width < NARROW => Room::Narrow,
-            width if width < MEDIUM => Room::Medium,
-            width if width < WIDE => Room::Wide,
-            _ => Room::Full,
-        };
-        let navigation = window.view == View::Grid && !window.batches.is_empty();
-        Self {
-            room,
-            navigation,
-            bottom: navigation && room == Room::Narrow,
-        }
-    }
-}
-
-/// "21 items", or "3 of 21" when some do not match.
-fn count_label(counts: Counts, cx: &App) -> impl IntoElement + use<> {
-    let text = if counts.matched == counts.total {
-        items(counts.total)
-    } else {
-        format!(
-            "{} of {}",
-            thousands(counts.matched),
-            thousands(counts.total)
-        )
-    };
-    let text = SharedString::from(text);
-    div()
-        .id("count")
-        .test_support()
-        .aria_label(text.clone())
-        .flex_shrink_0()
-        .px(px(2.0))
-        .text_size(px(12.0))
-        .text_color(palette(cx).faint)
-        .child(text)
-        .tooltip(ui::tooltip_text(
-            "Library items matching the search and type filters".into(),
-        ))
-}
+const NO_FFMPEG: &str = if cfg!(windows) {
+    "ffmpeg was not found, so video thumbnails take longer. Open settings"
+} else {
+    "ffmpeg was not found, so videos have no thumbnails. Open settings"
+};
 
 impl MainWindow {
-    pub(super) fn top_bar(
+    pub(super) fn toolbar(
         &self,
-        bars: Bars,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let p = palette(cx);
-        let roomy = bars.room >= Room::Wide;
-        let count = self.counts.filter(|counts| roomy && counts.total > 0);
-        let scan = self
-            .scan
-            .clone()
-            .filter(|_| bars.room > Room::Narrow)
-            .map(|text| {
-                div()
-                    .id("scan-label")
-                    .test_support()
-                    .aria_label(text.clone())
-                    .min_w(px(60.0))
-                    .max_w(px(260.0))
-                    .px(px(2.0))
-                    .text_size(px(12.0))
-                    .text_color(p.faint)
-                    .truncate()
-                    .child(text)
-            });
-        let navigation = (bars.navigation && !bars.bottom).then(|| {
-            h_flex()
-                .gap(px(6.0))
-                .flex_shrink_0()
-                .child(self.roll_navigation(cx))
-                .children(self.page_navigation(cx))
+        let room = match f32::from(window.viewport_size().width) {
+            width if width < WIDE => Room::Narrow,
+            _ => Room::Wide,
+        };
+        let wide = room == Room::Wide;
+        let rolled = !self.batches.is_empty();
+        let steps = (rolled && self.view == View::Grid).then(|| self.steps(cx));
+        let past = rolled.then(|| {
+            let button = if wide {
+                text_tool("past-rolls", Usable::Yes, cx).label("Past rolls")
+            } else {
+                tool("past-rolls", Icon::History, "Past rolls", Usable::Yes, cx)
+            };
+            self.menu_button(button.tooltip("Past rolls (Ctrl+H)"), Place::Past, cx)
+        });
+        let settings = tool(
+            "settings",
+            Icon::Settings,
+            "Settings (Ctrl+,)",
+            Usable::Yes,
+            cx,
+        )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_settings(Page::Library, window, cx);
+        }));
+        let no_ffmpeg = self.ffmpeg_missing.then(|| {
+            tool("no-ffmpeg", Icon::Warning, NO_FFMPEG, Usable::Yes, cx)
+                .icon(kit_icon(Icon::Warning, 16.0, p.warning))
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_settings(Page::Thumbnails, window, cx);
+                }))
         });
         h_flex()
             .id("toolbar")
             .test_support()
             .role(gpui_kit::Role::Toolbar)
             .aria_label("Toolbar")
+            .relative()
             .flex_shrink_0()
             .w_full()
             .px(px(10.0))
             .pt(px(8.0))
             .pb(px(7.0))
-            .gap(px(6.0))
+            .gap(px(if wide { 10.0 } else { 6.0 }))
             .bg(p.bar)
             .border_b_1()
             .border_color(p.border)
-            .when(roomy, |bar| {
-                bar.child(
-                    div()
-                        .id("brand")
-                        .test_support()
-                        .child(icon(Icon::Dice, 20.0, p.accent)),
-                )
-            })
-            .child(self.search_field(window, cx))
-            .child(self.kind_filters(bars, cx))
-            .children(count.map(|counts| count_label(counts, cx)))
-            .children(scan)
-            .child(div().flex_1().min_w_0())
-            .children(navigation)
-            .child(self.layout_button(bars, cx))
-            .child(self.roll_button(bars, cx))
+            .child(self.search_field(room, cx))
             .child(
-                tool(
-                    "settings",
-                    Icon::Settings,
-                    "Settings (Ctrl+,)",
-                    Usable::Yes,
-                    cx,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_settings(Page::Library, window, cx);
-                })),
+                h_flex()
+                    .flex_shrink_0()
+                    .gap(px(12.0))
+                    .child(self.kind_box(Kind::Video, room, cx))
+                    .child(self.kind_box(Kind::Audio, room, cx)),
             )
-            .when(self.ffmpeg_missing, |bar| {
-                bar.child(
-                    tool("no-ffmpeg", Icon::Warning, CODEC_TIP, Usable::Yes, cx)
-                        .icon(kit_icon(Icon::Warning, 16.0, p.warning))
-                        .accessibility_label("ffmpeg was not found")
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_settings(Page::Thumbnails, window, cx);
-                        })),
-                )
-            })
+            .child(self.cards_button(room, cx))
+            .child(self.roll_button(cx))
+            .child(div().flex_1().min_w_0())
+            .children(steps)
+            .children(past)
+            .children(no_ffmpeg)
+            .child(settings)
+            .children(self.scan.is_some().then(|| scan_line(cx)))
     }
 
-    fn search_field(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn search_field(&self, room: Room, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
-        let focused = self.search.read(cx).focus_handle(cx).is_focused(window);
-        let match_case = !self.prefs.flag("ignore_case");
         let small = |id: &'static str, picture, tip: &'static str, color| {
             tool(id, picture, tip, Usable::Yes, cx)
                 .size(px(24.0))
                 .rounded(px(5.0))
-                .icon(kit_icon(picture, 14.0, color))
-                .tab_stop(false)
+                .icon(kit_icon(picture, 16.0, color))
         };
-        let clear = self.filters_dirty(cx).then(|| {
-            small(
-                "clear-filters",
-                Icon::Close,
-                "Clear search and filters (Esc)",
-                p.faint,
-            )
-            .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx)))
+        let count = self.counts.filter(|counts| counts.total > 0).map(|counts| {
+            let (text, color) = match counts.matched {
+                0 => ("No matches".to_owned(), p.text),
+                matched => (items(matched), p.faint),
+            };
+            let short = thousands(counts.matched);
+            div()
+                .id("count")
+                .test_support()
+                .role(gpui_kit::Role::Status)
+                .aria_label(text.clone())
+                .flex_shrink_0()
+                .text_size(px(12.0))
+                .text_color(color)
+                .child(if room == Room::Wide { text } else { short })
         });
-        let case_color = if match_case { p.accent } else { p.faint };
+        let clear = self.filters_dirty(cx).then(|| {
+            let tip = "Clear search and filters (Esc)";
+            small("clear-filters", Icon::Close, tip, p.muted)
+                .on_click(cx.listener(|this, _, window, cx| this.reset_filters(window, cx)))
+        });
+        let match_case = !self.prefs.flag("ignore_case");
+        let case_color = if match_case { p.accent } else { p.muted };
         let case = small("match-case", Icon::Case, "Match case", case_color)
-            .icon(kit_icon(Icon::Case, 16.0, case_color))
             .toggled(match_case)
             .when(match_case, |button| button.bg(p.accent_soft))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_case(window, cx)));
-        h_flex()
-            .id("search-field")
+        div()
             .flex_1()
-            .flex_basis(px(440.0))
+            .flex_basis(px(560.0))
             .min_w(px(120.0))
-            .max_w(px(440.0))
-            .h(px(BAR_CONTROL))
-            .pl(px(8.0))
-            .pr(px(4.0))
-            .gap(px(4.0))
-            .rounded(px(8.0))
-            .bg(p.bg)
-            .border_1()
-            .border_color(if focused { p.accent } else { p.border })
-            .when(!focused, |field| {
-                field.hover(|field| field.border_color(p.border_strong))
-            })
-            .child(icon(Icon::Search, 14.0, p.faint))
+            .max_w(px(560.0))
             .child(
                 Input::new(&self.search)
                     .id("search")
                     .aria_label("Search")
-                    .appearance(false)
-                    .h(px(BAR_CONTROL - 2.0))
-                    .px(px(2.0))
+                    .h(px(BAR_CONTROL))
+                    .rounded(px(8.0))
+                    .bg(p.bg)
+                    .pr(px(4.0))
                     .text_size(px(TEXT))
-                    .flex_1()
-                    .min_w_0(),
+                    .prefix(icon(Icon::Search, 14.0, p.faint))
+                    .suffix(
+                        h_flex()
+                            .gap(px(4.0))
+                            .children(count)
+                            .children(clear)
+                            .child(case),
+                    ),
             )
-            .children(clear)
-            .child(case)
-            .tooltip(ui::tooltip_text(SEARCH_TIP.into()))
     }
 
-    fn kind_filters(&self, bars: Bars, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = palette(cx);
-        let button = |kind: Kind, cx: &mut Context<Self>| {
-            let (id, label, picture, setting, tip) = match kind {
-                Kind::Video => (
-                    "filter-video",
-                    "Video",
-                    Icon::Video,
-                    "filter_video",
-                    "Include video files",
-                ),
-                Kind::Audio => (
-                    "filter-audio",
-                    "Audio",
-                    Icon::Audio,
-                    "filter_audio",
-                    "Include audio files",
-                ),
-            };
-            let on = self.prefs.flag(setting);
-            let clear = p.hover.opacity(0.0);
-            let colors = ButtonCustomVariant::new(cx)
-                .color(clear)
-                .foreground(p.faint)
-                .hover(p.hover)
-                .hover_foreground(p.muted)
-                .active(p.pressed);
-            Button::new(id)
-                .custom(colors)
-                .bg(if on { p.card } else { clear })
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(px(6.0))
-                .text_size(px(TEXT))
-                .font_weight(FontWeight::SEMIBOLD)
-                .when(on, |button| button.text_color(p.text))
-                .icon(kit_icon(picture, 14.0, if on { p.accent } else { p.faint }))
-                .when(bars.room == Room::Full, |button| button.label(label))
-                .accessibility_label(label)
-                .toggled(on)
-                .tooltip(tip)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.toggle_kind(kind, window, cx);
-                }))
+    fn kind_box(&self, kind: Kind, room: Room, cx: &mut Context<Self>) -> Checkbox {
+        let (id, name, picture, setting) = match kind {
+            Kind::Video => ("filter-video", "Video", Icon::Video, "filter_video"),
+            Kind::Audio => ("filter-audio", "Audio", Icon::Audio, "filter_audio"),
         };
-        div()
-            .flex()
+        Checkbox::new(id)
             .flex_shrink_0()
-            .gap(px(2.0))
-            .p(px(2.0))
-            .rounded(px(8.0))
-            .bg(p.bg)
-            .border_1()
-            .border_color(p.border)
-            .child(button(Kind::Video, cx))
-            .child(button(Kind::Audio, cx))
+            .text_size(px(TEXT))
+            .checked(self.prefs.flag(setting))
+            .accessibility_label(name)
+            .map(|check| {
+                if room == Room::Wide {
+                    check.label(name)
+                } else {
+                    let color = palette(cx).muted;
+                    check.child(icon(picture, 16.0, color)).tooltip(name)
+                }
+            })
+            .on_change(cx.listener(move |this, _: &bool, window, cx| {
+                this.toggle_kind(kind, window, cx);
+            }))
     }
 
-    fn roll_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let (roll, rolls) = (self.batch, self.batches.len());
-        let mut tip = "Roll details (Ctrl+I)".to_owned();
-        if let Some(rolled) = self.rolled_at() {
-            tip = format!("{tip}\nRolled {rolled}");
-        }
-        let step = |id, picture, tip, step: Step, usable: bool, cx: &mut Context<Self>| {
-            tool(id, picture, tip, usable.into(), cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.step_roll(step, cx)))
-        };
-        h_flex()
-            .flex_shrink_0()
-            .child(step(
-                "previous-roll",
-                Icon::ChevronLeft,
-                "Previous roll (Alt+←)",
-                Step::Back,
-                roll > 0,
-                cx,
-            ))
-            .child(
-                text_tool("roll-number", Usable::Yes, cx)
-                    .px(px(6.0))
-                    .label(format!("{} / {rolls}", roll + 1))
-                    .tooltip(tip)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.show_roll_details(window, cx);
-                    })),
-            )
-            .child(step(
-                "next-roll",
-                Icon::ChevronRight,
-                "Next roll (Alt+→)",
-                Step::On,
-                roll + 1 < rolls,
-                cx,
-            ))
-    }
-
-    fn page_navigation(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (page, pages) = (self.page, self.pages());
-        if pages < 2 {
-            return None;
-        }
-        let step = |id, picture, tip, step: Step, usable: bool, cx: &mut Context<Self>| {
-            tool(id, picture, tip, usable.into(), cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.step_page(step, cx)))
-        };
-        let number = SharedString::from(format!("{} / {pages}", page + 1));
-        Some(
-            h_flex()
-                .flex_shrink_0()
-                .child(separator(px(20.0), cx))
-                .child(div().w(px(4.0)))
-                .child(step(
-                    "previous-page",
-                    Icon::ChevronUp,
-                    "Previous page (PgUp)",
-                    Step::Back,
-                    page > 0,
-                    cx,
-                ))
-                .child(
-                    div()
-                        .id("page-number")
-                        .test_support()
-                        .aria_label(number.clone())
-                        .px(px(4.0))
-                        .text_color(palette(cx).muted)
-                        .child(number),
-                )
-                .child(step(
-                    "next-page",
-                    Icon::ChevronDown,
-                    "Next page (PgDn)",
-                    Step::On,
-                    page + 1 < pages,
-                    cx,
-                )),
-        )
-    }
-
-    fn layout_button(&self, bars: Bars, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let muted = palette(cx).muted;
-        let (picture, label) = match self.view {
-            View::Feed => (Icon::Feed, "Feed".to_owned()),
-            View::Grid => {
-                let (rows, cols) = self.shown_preset();
-                (Icon::Grid, (rows * cols).to_string())
-            }
-        };
+    /// A button that opens and closes the menu under it.
+    fn menu_button(
+        &self,
+        button: Button,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let popup = self.popup(place);
         div()
             .relative()
             .flex_shrink_0()
             .child(
-                text_tool("layout", Usable::Yes, cx)
-                    .icon(kit_icon(picture, 16.0, muted))
-                    .accessibility_label(format!("Layout: {label}"))
-                    .map(|button| {
-                        if bars.room > Room::Narrow {
-                            button.px(px(10.0)).label(label)
-                        } else {
-                            button.w(px(36.0))
-                        }
-                    })
-                    .tooltip("Layout: how many items each roll shows, or the endless feed")
+                button
+                    .aria_expanded(popup.is_some())
+                    // The open menu must not close itself first.
                     .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();
                     })
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_menu(Place::Layout, window, cx);
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_menu(place, window, cx);
                     })),
             )
-            .children(
-                self.popup(Place::Layout)
-                    .map(|menu| div().absolute().left_0().top_full().child(menu)),
-            )
+            .children(popup.map(|menu| div().absolute().left_0().top_full().child(menu)))
     }
 
-    fn roll_tip(&self) -> &'static str {
-        if self.view == View::Feed {
-            "Shuffle the feed (Ctrl+R)"
-        } else if self.can_roll() {
-            "Roll a new set (Ctrl+R)"
-        } else if self.scan.is_some() {
-            "Waiting for the library to finish indexing"
-        } else {
-            "The library is empty. Add a folder first (Ctrl+O)"
-        }
+    fn cards_button(&self, room: Room, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let cards = self.cards_per_roll();
+        let label = match self.view {
+            View::Feed => "Feed".to_owned(),
+            View::Grid if room == Room::Wide => count(cards, "card"),
+            View::Grid => cards.to_string(),
+        };
+        let button = text_tool("cards", Usable::Yes, cx)
+            .px(px(8.0))
+            .accessibility_label(format!("Cards per roll: {label}"))
+            .label(label)
+            .dropdown_caret(true)
+            .tooltip("Number of cards, or the feed");
+        self.menu_button(button, Place::Cards, cx)
     }
 
-    fn roll_button(&self, bars: Bars, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    fn roll_button(&self, cx: &mut Context<Self>) -> Button {
         let p = palette(cx);
         let usable = self.can_roll();
         let label = match self.view {
             View::Grid => "Roll",
             View::Feed => "Shuffle",
         };
-        let color = if usable { p.on_accent } else { p.faint };
         Button::new("roll")
             .primary()
             .h(px(BAR_CONTROL))
+            .px(px(16.0))
             .flex_shrink_0()
             .rounded(px(8.0))
             .text_size(px(TEXT))
-            .font_weight(FontWeight(650.0))
-            .icon(kit_icon(Icon::Dice, 16.0, color))
-            .map(|button| {
-                if bars.room >= Room::Wide {
-                    button.pl(px(11.0)).pr(px(14.0)).label(label)
-                } else {
-                    button.w(px(46.0))
-                }
-            })
-            .accessibility_label(label)
+            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+            .label(label)
+            .tooltip(format!("{label} (R)"))
             .disabled(!usable)
             .when(!usable, |button| button.bg(p.border).text_color(p.faint))
-            .tooltip(self.roll_tip())
             .on_click(cx.listener(|this, _, window, cx| this.roll(window, cx)))
     }
 
-    /// A thin line that runs under the toolbar while the library is scanned.
-    pub(super) fn scan_line(&self, cx: &App) -> Option<AnyElement> {
-        self.scan.as_ref()?;
-        let accent = palette(cx).accent;
-        let line = div()
-            .id("scan-line")
-            .test_support()
-            .role(gpui_kit::Role::ProgressIndicator)
-            .aria_label("Scanning the library")
-            .flex_shrink_0()
-            .relative()
-            .w_full()
-            .h(px(2.0))
-            .overflow_hidden()
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .h_full()
-                    .w(relative(0.25))
-                    .bg(accent)
-                    .with_animation(
-                        "scan",
-                        Animation::new(Duration::from_millis(1600)).repeat(),
-                        |chunk, progress| chunk.left(relative(progress * 1.25 - 0.25)),
-                    ),
-            );
-        Some(line.into_any_element())
-    }
-
-    pub(super) fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = palette(cx);
+    /// Back and forward through the rolls.
+    fn steps(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let button = |id, picture, tip, step: Step| {
+            let usable = self.neighbour(step).is_some();
+            tool(id, picture, tip, usable.into(), cx)
+                .on_click(cx.listener(move |this, _, _, cx| this.step_roll(step, cx)))
+        };
         h_flex()
-            .id("bottom-bar")
-            .test_support()
             .flex_shrink_0()
-            .w_full()
-            .px(px(10.0))
-            .py(px(4.0))
-            .gap(px(4.0))
-            .bg(p.bar)
-            .border_t_1()
-            .border_color(p.border)
-            .child(self.roll_navigation(cx))
-            .child(div().flex_1())
-            .children(self.page_navigation(cx))
+            .child(button(
+                "previous-roll",
+                Icon::ChevronLeft,
+                "Previous roll (Alt+←)",
+                Step::Back,
+            ))
+            .child(button(
+                "next-roll",
+                Icon::ChevronRight,
+                "Next roll (Alt+→)",
+                Step::On,
+            ))
     }
+}
+
+/// Runs along the lower edge of the bar while the library is scanned.
+fn scan_line(cx: &App) -> impl IntoElement + use<> {
+    div()
+        .id("scan-line")
+        .test_support()
+        .role(gpui_kit::Role::ProgressIndicator)
+        .aria_label("Scanning the library")
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-1.0))
+        .h(px(2.0))
+        .overflow_hidden()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .h_full()
+                .w(relative(0.25))
+                .bg(palette(cx).accent)
+                .with_animation(
+                    "scan",
+                    Animation::new(Duration::from_millis(1600)).repeat(),
+                    |chunk, progress| chunk.left(relative(progress * 1.25 - 0.25)),
+                ),
+        )
 }

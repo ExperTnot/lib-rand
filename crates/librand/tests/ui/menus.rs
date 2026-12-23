@@ -19,9 +19,9 @@ fn the_menu_bar_opens_moves_and_closes(cx: &mut TestAppContext) {
     ui.press("escape");
     assert!(!ui.has_label("About lib·rand"));
     ui.press("alt-r");
-    assert!(ui.has_label("Roll details…"));
+    assert!(ui.has_label("Previous roll"));
     ui.click("Roll");
-    assert!(!ui.has_label("Roll details…"));
+    assert!(!ui.has_label("Clear roll history…"));
 }
 
 #[gpui_kit::test]
@@ -29,7 +29,7 @@ fn menu_entries_do_their_work(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     ui.click("Roll");
-    ui.click_label("Randomize");
+    ui.press("down enter");
     assert_eq!(ui.cards().len(), 9);
     ui.click("Help");
     ui.click_label("Keyboard shortcuts");
@@ -42,11 +42,15 @@ fn menu_entries_do_their_work(cx: &mut TestAppContext) {
 fn the_theme_is_chosen_in_the_menu(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
-    for (name, key) in [("Light", "light"), ("Dark", "dark"), ("System", "system")] {
+    for (name, key) in [
+        ("Light", "light"),
+        ("Dark", "dark"),
+        ("Same as the device", "system"),
+    ] {
         ui.click("View");
         ui.click_label("Theme");
         ui.click_label(name);
-        assert!(!ui.has_label("Focus search"));
+        assert!(!ui.has_label("Same as the device"));
         ui.cx.run_until_parked();
         let stored = Home::json(&home.paths().settings());
         assert_eq!(stored["theme"], json!(key));
@@ -64,7 +68,7 @@ fn clearing_the_history_asks_first(cx: &mut TestAppContext) {
         assert!(ui.has("confirm"));
         ui.click(button);
         assert!(!ui.has("confirm"));
-        assert_eq!(ui.has("roll-number"), rolls_left);
+        assert_eq!(ui.has("past-rolls"), rolls_left);
     }
     assert!(ui.has("empty-state"));
 
@@ -74,5 +78,5 @@ fn clearing_the_history_asks_first(cx: &mut TestAppContext) {
     ui.click_label("Clear roll history…");
     ui.press("enter");
     assert!(!ui.has("confirm"));
-    assert!(ui.has("roll-number"));
+    assert!(ui.has("past-rolls"));
 }

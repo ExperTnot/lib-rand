@@ -82,11 +82,7 @@ impl Page {
                 Icon::Dice,
                 "Karmic dice: media you have seen recently is less likely to be rolled again.",
             ),
-            Self::Appearance => (
-                "Appearance",
-                Icon::Sliders,
-                "Theme, layouts and card details.",
-            ),
+            Self::Appearance => ("Appearance", Icon::Sliders, "Theme and card details."),
             Self::Thumbnails => (
                 "Thumbnails",
                 Icon::Image,
@@ -215,10 +211,6 @@ fn draft(stored: &Values) -> Values {
         (
             "card_details",
             one_of("card_details", &["hover", "always", "never"]),
-        ),
-        (
-            "layout_memory",
-            one_of("layout_memory", &["sticky", "creation"]),
         ),
         ("thumb_width", if width > 0 { width } else { 512 }.into()),
         (

@@ -3,7 +3,7 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, Pixels, Role, Size, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext as _, Entity, Role, TestAppContext, Window,
     base::Root,
     px, size,
     test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
@@ -104,15 +104,20 @@ impl Home {
     }
 
     pub fn open<'a>(&self, cx: &'a mut TestAppContext) -> Ui<'a> {
-        self.open_sized(size(px(1180.0), px(760.0)), cx)
+        self.open_with(|_, _, _| false, cx)
     }
 
-    pub fn open_sized<'a>(&self, size: Size<Pixels>, cx: &'a mut TestAppContext) -> Ui<'a> {
+    /// Opens the app with a way of its own to make thumbnails.
+    pub fn open_with<'a>(
+        &self,
+        maker: impl Fn(&MediaItem, &Path, u32) -> bool + Send + Sync + 'static,
+        cx: &'a mut TestAppContext,
+    ) -> Ui<'a> {
         cx.executor().allow_parking();
         let settings = Arc::new(SettingsStore::open(self.paths().settings()));
         let options = ThumbOptions {
             workers: 1,
-            maker: Some(Arc::new(|_: &MediaItem, _: &Path, _| false)),
+            maker: Some(Arc::new(maker)),
             ..ThumbOptions::default()
         };
         let data = Backend::open_with(self.paths(), settings, options).unwrap();
@@ -121,7 +126,7 @@ impl Home {
             actions::bind_keys(cx);
         });
         let mut shown = None;
-        let window = cx.open_window(size, |window, cx| {
+        let window = cx.open_window(size(px(1180.0), px(760.0)), |window, cx| {
             let view = cx.new(|cx| MainWindow::new(data, window, cx));
             shown = Some(view.clone());
             Root::new(view, window, cx)

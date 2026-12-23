@@ -5,32 +5,32 @@ use gpui_kit::TestAppContext;
 use crate::support::Home;
 
 #[gpui_kit::test]
-fn the_toolbar_gives_way_in_steps(cx: &mut TestAppContext) {
+fn everything_on_the_bar_stays_in_sight(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     ui.press("ctrl-r");
-
-    let mut widths = Vec::new();
-    for (width, wide, bottom) in [
-        (1180.0, true, false),
-        (1050.0, true, false),
-        (900.0, false, false),
-        (700.0, false, true),
-        (560.0, false, true),
-    ] {
+    for width in [1180.0, 900.0, 899.0, 700.0, 560.0] {
         ui.resize(width, 700.0);
-        assert_eq!(ui.has("brand"), wide, "{width}");
-        assert_eq!(ui.has("count"), wide, "{width}");
-        assert_eq!(ui.has("bottom-bar"), bottom, "{width}");
-        assert!(ui.has("roll-number"), "{width}");
-        for id in ["search", "filter-video", "layout", "roll", "settings"] {
+        let mut end = 0.0;
+        for id in [
+            "search",
+            "filter-video",
+            "filter-audio",
+            "cards",
+            "roll",
+            "previous-roll",
+            "next-roll",
+            "past-rolls",
+            "settings",
+        ] {
             let bounds = ui.find(id).bounds();
-            assert!(f32::from(bounds.right()) <= width, "{id} at {width}");
+            assert!(f32::from(bounds.left()) >= end, "{id} at {width}");
+            end = bounds.right().into();
         }
-        widths.push(f32::from(ui.find("filter-video").bounds().size.width));
+        assert!(end <= width, "{width}");
+        let toolbar = ui.find("toolbar").bounds();
+        assert_eq!(f32::from(toolbar.size.height), 48.0, "{width}");
     }
-    // The type filters lose their labels first.
-    assert!(widths[1] < widths[0]);
 }
 
 #[gpui_kit::test]

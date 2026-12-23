@@ -7,7 +7,7 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful, Subscription,
     TestSupportExt as _, Window, anchored,
     component::{
-        Icon as KitIcon, Sizable as _, h_flex,
+        h_flex,
         menu::{PopupMenu, PopupMenuItem},
     },
     deferred, div,
@@ -19,14 +19,13 @@ use librand_core::constants::GRID_PRESETS;
 use super::{MainWindow, View, rolls::Step};
 use crate::{
     actions::{
-        AddFolder, BarMenu, ClearHistory, Escape, FocusSearch, NextPage, NextRoll, OpenDataFolder,
-        OpenLogFolder, OpenSettings, PreviousPage, PreviousRoll, Quit, Rescan, ResetKarma, Roll,
-        RollDetails, ShowAbout, ShowBarMenu, ShowShortcuts,
+        AddFolder, BarMenu, ClearHistory, Escape, FocusSearch, NextRoll, OpenDataFolder,
+        OpenLogFolder, OpenSettings, PreviousRoll, Quit, Rescan, ResetKarma, Roll, ScrollPage,
+        ShowAbout, ShowBarMenu, ShowPastRolls, ShowShortcuts,
     },
     dialogs::{about, settings::Page, shortcuts},
-    icons::{Icon, layout_icon},
+    format::count,
     theme::{ThemeChoice, palette},
-    ui,
 };
 
 /// Height of the menu bar with its border.
@@ -66,8 +65,10 @@ impl BarMenu {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Place {
     Bar(BarMenu),
-    /// Under the layout button.
-    Layout,
+    /// Under the button with the number of cards.
+    Cards,
+    /// Under the button for the past rolls.
+    Past,
     Pointer(Point<Pixels>),
 }
 
@@ -151,14 +152,15 @@ impl MainWindow {
         let focus = self.view_focus(cx);
         let this = cx.entity();
         let menu = PopupMenu::build(window, cx, |menu, window, cx| {
-            let menu = menu.action_context(focus).min_w(px(200.0));
+            let menu = menu.action_context(focus).min_w(px(160.0));
             match place {
-                Place::Bar(BarMenu::File) => file_menu(menu, cx),
-                Place::Bar(BarMenu::Library) => self.library_menu(menu, cx),
-                Place::Bar(BarMenu::Roll) => self.roll_menu(menu, cx),
+                Place::Bar(BarMenu::File) => file_menu(menu),
+                Place::Bar(BarMenu::Library) => self.library_menu(menu),
+                Place::Bar(BarMenu::Roll) => self.roll_menu(menu),
                 Place::Bar(BarMenu::View) => self.view_menu(menu, this, window, cx),
-                Place::Bar(BarMenu::Help) => help_menu(menu, cx),
-                Place::Layout => layout_menu(menu, self.layout_in_menu(), &this, cx),
+                Place::Bar(BarMenu::Help) => help_menu(menu),
+                Place::Cards => cards_menu(menu, self.preset_in_menu(), &this),
+                Place::Past => self.past_menu(menu, &this, window, cx),
                 Place::Pointer(_) => menu,
             }
         });
@@ -264,10 +266,14 @@ impl MainWindow {
             .on_action(cx.listener(|this, _: &Roll, window, cx| this.roll(window, cx)))
             .on_action(cx.listener(|this, _: &PreviousRoll, _, cx| this.step_roll(Step::Back, cx)))
             .on_action(cx.listener(|this, _: &NextRoll, _, cx| this.step_roll(Step::On, cx)))
-            .on_action(cx.listener(|this, _: &PreviousPage, _, cx| this.step_page(Step::Back, cx)))
-            .on_action(cx.listener(|this, _: &NextPage, _, cx| this.step_page(Step::On, cx)))
-            .on_action(cx.listener(|this, _: &RollDetails, window, cx| {
-                this.show_roll_details(window, cx);
+            .on_action(cx.listener(|this, ScrollPage(direction), _, cx| {
+                this.deck
+                    .update(cx, |deck, cx| deck.scroll_page(*direction, cx));
+            }))
+            .on_action(cx.listener(|this, _: &ShowPastRolls, window, cx| {
+                if !this.batches.is_empty() {
+                    this.toggle_menu(Place::Past, window, cx);
+                }
             }))
             .on_action(cx.listener(|this, _: &ClearHistory, window, cx| {
                 this.ask_to_clear_history(window, cx);
@@ -302,42 +308,32 @@ impl MainWindow {
 
     // ---- what is in the menus
 
-    fn library_menu(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+    fn library_menu(&self, menu: PopupMenu) -> PopupMenu {
         let scanning = self.scan.is_some();
-        let label = if scanning {
-            "Rescanning…"
-        } else {
-            "Rescan library"
-        };
+        let label = if scanning { "Rescanning…" } else { "Rescan" };
         let usable = !scanning && !self.prefs.texts("paths").is_empty();
-        let rescan = command(label, Rescan).icon(icon(Icon::Refresh, cx));
-        menu.item(rescan.disabled(!usable))
+        menu.item(command("Add folder…", AddFolder))
+            .item(command(label, Rescan).disabled(!usable))
             .separator()
             .item(command("Reset karmic dice…", ResetKarma))
     }
 
-    fn roll_menu(&self, menu: PopupMenu, cx: &App) -> PopupMenu {
+    fn roll_menu(&self, menu: PopupMenu) -> PopupMenu {
         let grid = self.view == View::Grid;
-        let roll = if grid { "Randomize" } else { "Shuffle feed" };
-        let roll = command(roll, Roll).icon(icon(Icon::Dice, cx));
-        let (batch, batches) = (self.batch, self.batches.len());
-        let (page, pages) = (self.page, self.pages());
-        let details = command("Roll details…", RollDetails).icon(icon(Icon::Info, cx));
-        menu.item(roll.disabled(!self.can_roll()))
+        let roll = if grid { "Roll" } else { "Shuffle" };
+        let step = |step| !grid || self.neighbour(step).is_none();
+        let none = self.batches.is_empty();
+        menu.item(command(roll, Roll).disabled(!self.can_roll()))
+            .item(command("Previous roll", PreviousRoll).disabled(step(Step::Back)))
+            .item(command("Next roll", NextRoll).disabled(step(Step::On)))
+            .item(command("Past rolls", ShowPastRolls).disabled(none))
             .separator()
-            .item(command("Previous roll", PreviousRoll).disabled(!grid || batch == 0))
-            .item(command("Next roll", NextRoll).disabled(!grid || batch + 1 >= batches))
-            .item(command("Previous page", PreviousPage).disabled(!grid || page == 0))
-            .item(command("Next page", NextPage).disabled(!grid || page + 1 >= pages))
-            .separator()
-            .item(details.disabled(!grid || batches == 0))
-            .separator()
-            .item(command("Clear roll history…", ClearHistory).disabled(batches == 0))
+            .item(command("Clear roll history…", ClearHistory).disabled(none))
     }
 
-    /// The layout with the check mark; `None` for the feed.
-    fn layout_in_menu(&self) -> Option<(u32, u32)> {
-        (self.view == View::Grid).then(|| self.shown_preset())
+    /// The number of cards with the check mark; `None` for the feed.
+    fn preset_in_menu(&self) -> Option<(u32, u32)> {
+        (self.view == View::Grid).then(|| self.preset())
     }
 
     fn view_menu(
@@ -347,36 +343,26 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
-        let (layout, theme) = (self.layout_in_menu(), self.theme_choice());
-        let for_layouts = this.clone();
-        menu.submenu("Layout", window, cx, move |menu, _, cx| {
-            layout_menu(menu, layout, &for_layouts, cx)
+        let (preset, theme) = (self.preset_in_menu(), self.theme_choice());
+        let for_cards = this.clone();
+        menu.submenu("Cards", window, cx, move |menu, _, _| {
+            cards_menu(menu, preset, &for_cards)
         })
-        .submenu("Theme", window, cx, move |menu, _, cx| {
+        .submenu("Theme", window, cx, move |menu, _, _| {
             ThemeChoice::ALL.into_iter().fold(menu, |menu, choice| {
                 let item = entry(choice.label(), &this, move |this, _, cx| {
                     this.choose_theme(choice, cx);
                 });
-                let dot = ui::kit_icon(Icon::Dot, 16.0, palette(cx).accent);
-                menu.item(if choice == theme {
-                    item.checked(true).icon(dot)
-                } else {
-                    item
-                })
+                menu.item(item.checked(choice == theme))
             })
         })
         .separator()
-        .item(command("Focus search", FocusSearch))
+        .item(command("Search", FocusSearch))
     }
 }
 
-fn icon(icon: Icon, cx: &App) -> KitIcon {
-    ui::kit_icon(icon, 16.0, palette(cx).text)
-}
-
-fn file_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
-    menu.item(command("Add folder…", AddFolder).icon(icon(Icon::FolderPlus, cx)))
-        .item(command("Settings…", OpenSettings).icon(icon(Icon::Settings, cx)))
+fn file_menu(menu: PopupMenu) -> PopupMenu {
+    menu.item(command("Settings…", OpenSettings))
         .separator()
         .item(command("Open data folder", OpenDataFolder))
         .item(command("Open log folder", OpenLogFolder))
@@ -384,56 +370,22 @@ fn file_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
         .item(command("Quit", Quit))
 }
 
-fn help_menu(menu: PopupMenu, cx: &App) -> PopupMenu {
-    menu.item(command("Keyboard shortcuts", ShowShortcuts).icon(icon(Icon::Keyboard, cx)))
+fn help_menu(menu: PopupMenu) -> PopupMenu {
+    menu.item(command("Keyboard shortcuts", ShowShortcuts))
         .item(command("About lib·rand", ShowAbout))
 }
 
-/// The layouts and the feed; `shown` is the layout with the check mark, `None` the feed.
-fn layout_menu(
-    menu: PopupMenu,
-    shown: Option<(u32, u32)>,
-    this: &Entity<MainWindow>,
-    cx: &App,
-) -> PopupMenu {
-    let muted = palette(cx).muted;
-    // `label` is what a screen reader says.
-    let layout = |icon: KitIcon, name: String, remark: &'static str, label: String| {
-        PopupMenuItem::element(move |_, _| {
-            div()
-                .flex()
-                .pl(px(8.0))
-                .child(div().w(px(52.0)).child(name.clone()))
-                .child(div().text_color(muted).child(remark))
-        })
-        .accessibility_label(label)
-        .icon(icon)
-    };
-    let mut menu = menu.min_w(px(176.0)).max_h(px(400.0));
-    for preset in GRID_PRESETS {
-        let (rows, cols) = preset;
-        let icon = KitIcon::empty()
-            .with_size(px(16.0))
-            .path(layout_icon(rows, cols))
-            .text_color(muted);
-        let count = rows * cols;
-        let label = format!("{count} {}", if count == 1 { "item" } else { "items" });
-        let this = this.clone();
-        menu = menu.item(
-            layout(icon, count.to_string(), "", label)
-                .checked(shown == Some(preset))
-                .on_click(move |_, window, cx| {
-                    this.update(cx, |this, cx| this.pick_preset(preset, window, cx));
-                }),
-        );
-    }
-    let this = this.clone();
-    let icon = ui::kit_icon(Icon::Feed, 16.0, muted);
-    menu.separator().item(
-        layout(icon, "Feed".into(), "endless", "Feed, endless".into())
-            .checked(shown.is_none())
-            .on_click(move |_, window, cx| {
-                this.update(cx, |this, cx| this.set_view(View::Feed, window, cx));
-            }),
-    )
+/// How many cards a roll has, or the feed; `chosen` gets the check mark, `None` is the feed.
+fn cards_menu(menu: PopupMenu, chosen: Option<(u32, u32)>, this: &Entity<MainWindow>) -> PopupMenu {
+    let menu = GRID_PRESETS.into_iter().fold(menu, |menu, preset| {
+        let label = count(u64::from(preset.0 * preset.1), "card");
+        let item = entry(label, this, move |this, window, cx| {
+            this.pick_preset(preset, window, cx);
+        });
+        menu.item(item.checked(chosen == Some(preset)))
+    });
+    let feed = entry("Feed", this, |this, window, cx| {
+        this.set_view(View::Feed, window, cx);
+    });
+    menu.separator().item(feed.checked(chosen.is_none()))
 }

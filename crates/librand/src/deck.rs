@@ -1,5 +1,5 @@
 //! The view of the cards: it scrolls, selects, draws and passes on what the user does with
-//! them. Where the cards are is up to an [`Arrangement`]: the page of a roll or the feed.
+//! them. Where the cards are is up to an [`Arrangement`]: a roll or the feed.
 
 use std::collections::HashSet;
 
@@ -128,9 +128,9 @@ impl Deck {
         cx.notify();
     }
 
-    /// Shows a page of a roll; `slots` is how many cards a full page has.
-    pub fn show_page(&mut self, items: Vec<MediaItem>, slots: usize, cx: &mut Context<Self>) {
-        let page = Page::new(items, slots, self.area.size);
+    /// Shows the cards of a roll.
+    pub fn show_page(&mut self, items: Vec<MediaItem>, cx: &mut Context<Self>) {
+        let page = Page::new(items, self.area.size);
         self.show(Content::Page(page), cx);
     }
 
@@ -174,6 +174,12 @@ impl Deck {
         let end = f64::from(self.scroll.max_offset().y);
         self.set_top((self.top() + by).min(end));
         cx.notify();
+    }
+
+    /// How many cards there are.
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.content.cards().count()
     }
 
     // ---- selection

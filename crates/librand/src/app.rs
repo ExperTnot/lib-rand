@@ -5,6 +5,7 @@ mod empty;
 mod feed_memory;
 mod library;
 mod menus;
+mod past;
 mod rolls;
 mod search;
 mod settings;
@@ -21,7 +22,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use librand_core::{Batch, MediaItem, Scanner, roll::valid_preset, unix_now};
+use librand_core::{Batch, Scanner, unix_now};
 use librand_shell::Player;
 
 use crate::{
@@ -75,11 +76,6 @@ pub struct MainWindow {
     /// The rolls, oldest first, and the one that is shown.
     batches: Vec<Batch>,
     batch: usize,
-    /// The items of that roll that are still in the library, shown in pages.
-    items: Vec<MediaItem>,
-    page: usize,
-    /// Rows and columns of a page.
-    preset: (u32, u32),
 
     /// `None` until the library was counted.
     counts: Option<Counts>,
@@ -136,10 +132,10 @@ impl MainWindow {
             cx.subscribe_in(
                 &search,
                 window,
-                |this, _, event: &InputEvent, window, cx| {
-                    if matches!(event, InputEvent::Change) {
-                        this.on_search_text(window, cx);
-                    }
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.on_search_text(window, cx),
+                    InputEvent::PressEnter { .. } => this.roll(window, cx),
+                    _ => {}
                 },
             ),
             cx.observe_window_activation(window, Self::on_activation),
@@ -161,9 +157,6 @@ impl MainWindow {
             open_menu: None,
             batch: batches.len().saturating_sub(1),
             batches,
-            items: Vec::new(),
-            page: 0,
-            preset: valid_preset(prefs.get("grid_rows"), prefs.get("grid_cols")),
             counts: None,
             scanner,
             scan: None,
@@ -289,9 +282,6 @@ impl Focusable for MainWindow {
 impl Render for MainWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = palette(cx);
-        let width = f32::from(window.viewport_size().width);
-        let bars = toolbar::Bars::new(width, self);
-        let toast_gap = if bars.bottom { 14.0 + 41.0 } else { 14.0 };
         let view = match self.empty_note(cx) {
             Some(note) => self.empty_view(note, cx).into_any_element(),
             None => self.deck.clone().into_any_element(),
@@ -312,16 +302,14 @@ impl Render for MainWindow {
             .on_scroll(cx.listener(|this, _, _, _| this.last_active = unix_now()))
             .on_mouse_down(MouseButton::Middle, |_, _, _| {})
             .child(self.menu_bar(cx))
-            .child(self.top_bar(bars, window, cx))
-            .children(self.scan_line(cx))
+            .child(self.toolbar(window, cx))
             .child(div().flex_1().min_h_0().w_full().child(view))
-            .children(bars.bottom.then(|| self.bottom_bar(cx)))
             .child(
                 div()
                     .absolute()
                     .left(px(14.0))
                     .right(px(14.0))
-                    .bottom(px(toast_gap))
+                    .bottom(px(14.0))
                     .flex()
                     .justify_center()
                     .child(self.toast.clone()),

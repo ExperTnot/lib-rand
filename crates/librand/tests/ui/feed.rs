@@ -15,8 +15,8 @@ fn scroll(ui: &mut Ui<'_>, by: f32) {
 }
 
 fn to_feed(ui: &mut Ui<'_>) {
-    ui.click("layout");
-    ui.click_label("Feed, endless");
+    ui.click("cards");
+    ui.click_label("Feed");
     ui.wait(Duration::from_secs(1));
 }
 
@@ -25,8 +25,8 @@ fn the_feed_goes_on_and_builds_only_cards_in_sight(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     to_feed(&mut ui);
-    assert_eq!(ui.label("layout"), "Layout: Feed");
-    assert!(!ui.has("roll-number"));
+    assert_eq!(ui.label("cards"), "Cards per roll: Feed");
+    assert!(!ui.has("previous-roll"));
     let first = ui.cards();
     assert!(!first.is_empty());
     for _ in 0..40 {

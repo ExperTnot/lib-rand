@@ -1,7 +1,7 @@
 //! Small building blocks shared by the toolbar, the views and the dialogs.
 
 use gpui_kit::{
-    App, ElementId, FontWeight, Hsla, IntoElement, Pixels, ScrollHandle, SharedString, Svg, Window,
+    App, ElementId, FontWeight, Hsla, ScrollHandle, SharedString, Svg, Window,
     base::Scrollbar,
     component::{
         Disableable as _, Icon as KitIcon, Sizable as _,
@@ -169,16 +169,6 @@ pub fn tooltip_text(
         })
         .build(window, cx)
     }
-}
-
-/// A thin vertical line between groups of controls.
-#[must_use]
-pub fn separator(height: Pixels, cx: &App) -> impl IntoElement {
-    div()
-        .flex_shrink_0()
-        .w(px(1.0))
-        .h(height)
-        .bg(palette(cx).border)
 }
 
 /// Width of the scroll bar; views leave this much room for it at their right edge.

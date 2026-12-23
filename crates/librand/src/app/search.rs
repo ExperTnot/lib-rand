@@ -51,18 +51,18 @@ impl MainWindow {
         cx.notify();
         let filters = self.filters(cx);
         self.tasks.count = Some(self.ask(
-            move |backend| logged("count the library", backend.counts(&filters)),
+            move |backend| Some(logged("count the library", backend.counts(&filters))),
             |this, counts, cx| {
-                this.counts = Some(counts);
+                match counts {
+                    Some(counts) => this.counts = Some(counts),
+                    None => {
+                        this.show_toast("Could not count. See the log for details.", 6000, cx);
+                    }
+                }
                 cx.notify();
             },
             cx,
         ));
-    }
-
-    /// Items in the library; 0 until it was counted.
-    pub(super) fn total(&self) -> u64 {
-        self.counts.map_or(0, |counts| counts.total)
     }
 
     pub(super) fn toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -77,12 +77,12 @@ impl MainWindow {
             Kind::Audio => ("filter_audio", "filter_video"),
         };
         let on = !self.prefs.flag(own);
-        if !on && !self.prefs.flag(other) {
-            self.show_toast("At least one media type must stay selected.", 3000, cx);
-            return;
-        }
         tracing::info!(filter = own, on, "Filter changed");
         self.prefs.set(own, on);
+        if !on {
+            // One of them is always on.
+            self.prefs.set(other, true);
+        }
         self.filters_changed(window, cx);
     }
 
@@ -120,7 +120,6 @@ impl MainWindow {
             ("filter_audio", (filters.audio || neither).into()),
         ]);
         self.filters_changed(window, cx);
-        self.show_toast("Applied the search and filters from that roll.", 4000, cx);
     }
 
     pub(super) fn reset_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -133,7 +132,6 @@ impl MainWindow {
             ("filter_audio", usual.audio.into()),
         ]);
         self.filters_changed(window, cx);
-        self.show_toast("Search and filters cleared.", 2500, cx);
     }
 
     pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {

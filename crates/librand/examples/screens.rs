@@ -36,6 +36,7 @@ const NARROW: Size<Pixels> = Size {
     width: px(700.0),
     height: px(900.0),
 };
+const SMALLEST: Size<Pixels> = librand::bounds::SMALLEST;
 
 struct Tour {
     cx: AsyncApp,
@@ -94,69 +95,65 @@ impl Tour {
             .with_context(|| format!("could not write {}", path.display()))
     }
 
+    /// Shoots in every size of the window.
+    async fn shoot_sizes(&mut self, name: &str) -> Step {
+        self.shoot(name).await?;
+        for (size, suffix) in [(NARROW, "narrow"), (SMALLEST, "small")] {
+            self.resize(size)?;
+            self.pause(1200).await;
+            self.shoot(&format!("{name}-{suffix}")).await?;
+        }
+        self.resize(NORMAL)?;
+        self.pause(1200).await;
+        Ok(())
+    }
+
+    /// Shoots what a key or a click opens, and closes it.
+    async fn shoot_open(&mut self, name: &str) -> Step {
+        self.pause(500).await;
+        self.shoot(name).await?;
+        self.press("escape").await?;
+        self.pause(500).await;
+        Ok(())
+    }
+
     async fn run(&mut self) -> Step {
         self.pause(400).await;
         self.shoot("empty").await?;
-        self.press("ctrl-r").await?;
+        self.press("/").await?;
+        self.act(|window, cx| window.input("beach | track", cx))?;
+        self.press("enter escape escape r").await?;
         self.pause(6000).await;
         self.press("home right").await?;
-        self.shoot("grid").await?;
-        self.resize(NARROW)?;
-        self.pause(800).await;
-        self.shoot("grid-narrow").await?;
-        self.resize(NORMAL)?;
-        self.pause(800).await;
+        self.shoot_sizes("grid").await?;
 
-        self.click("layout").await?;
-        self.shoot("layout-menu").await?;
-        self.press("escape").await?;
         for menu in ["File", "Library", "Roll", "View", "Help"] {
             self.click(menu).await?;
-            self.shoot(&format!("menu-{}", menu.to_lowercase())).await?;
-            self.press("escape").await?;
+            self.shoot_open(&format!("menu-{}", menu.to_lowercase()))
+                .await?;
         }
+        self.click("cards").await?;
+        self.shoot_open("cards-menu").await?;
+        self.click("past-rolls").await?;
+        self.shoot_open("past-rolls").await?;
         self.press("shift-f10").await?;
-        self.shoot("card-menu").await?;
-        self.press("escape").await?;
-
-        self.press("ctrl-,").await?;
-        self.pause(1500).await;
-        for page in 0..5 {
-            self.shoot(&format!("settings-{page}")).await?;
-            self.press("down").await?;
-        }
-        self.press("up up up").await?;
-        self.click("add-player").await?;
-        self.shoot("player").await?;
-        self.press("escape").await?;
-        self.pause(500).await;
-        self.press("escape").await?;
-        self.pause(500).await;
-
-        for (keys, name) in [("ctrl-i", "details"), ("f1", "shortcuts")] {
-            self.press(keys).await?;
-            self.shoot(name).await?;
-            self.press("escape").await?;
-            self.pause(500).await;
-        }
+        self.shoot_open("card-menu").await?;
+        self.press("f1").await?;
+        self.shoot_open("shortcuts").await?;
         self.click("Help").await?;
         self.click_label("About lib·rand").await?;
-        self.shoot("about").await?;
-        self.press("escape").await?;
-        self.pause(500).await;
-        self.click("Roll").await?;
-        self.click_label("Clear roll history…").await?;
-        self.shoot("confirm").await?;
-        self.press("escape").await?;
-        self.pause(500).await;
+        self.shoot_open("about").await?;
 
-        self.click("layout").await?;
-        self.click_label("Feed, endless").await?;
+        self.press("/").await?;
+        self.act(|window, cx| window.input("nothing like this", cx))?;
+        self.pause(500).await;
+        self.shoot("no-match").await?;
+        self.press("escape escape").await?;
+
+        self.click("cards").await?;
+        self.click_label("Feed").await?;
         self.pause(3000).await;
-        self.shoot("feed").await?;
-        self.resize(NARROW)?;
-        self.pause(1500).await;
-        self.shoot("feed-narrow").await
+        self.shoot_sizes("feed").await
     }
 }
 

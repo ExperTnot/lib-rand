@@ -15,9 +15,7 @@ actions!(
         Roll,
         PreviousRoll,
         NextRoll,
-        PreviousPage,
-        NextPage,
-        RollDetails,
+        ShowPastRolls,
         ClearHistory,
         FocusSearch,
         ShowShortcuts,
@@ -56,6 +54,11 @@ pub enum Direction {
 #[action(namespace = cards, no_json)]
 pub struct Select(pub Direction);
 
+/// Scrolls the cards by a screen.
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = cards, no_json)]
+pub struct ScrollPage(pub Direction);
+
 /// Key context of the main window.
 pub const WINDOW: &str = "Librand";
 /// Key context of the grid and the feed.
@@ -63,6 +66,7 @@ pub const CARDS: &str = "Cards";
 
 pub fn bind_keys(cx: &mut App) {
     let window = Some(WINDOW);
+    let not_typing = Some("Librand && !Input && !PopupMenu");
     let cards = Some(CARDS);
     cx.bind_keys([
         KeyBinding::new("ctrl-o", AddFolder, window),
@@ -72,11 +76,14 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-r", Roll, window),
         KeyBinding::new("alt-left", PreviousRoll, window),
         KeyBinding::new("alt-right", NextRoll, window),
-        KeyBinding::new("pageup", PreviousPage, window),
-        KeyBinding::new("pagedown", NextPage, window),
-        KeyBinding::new("ctrl-i", RollDetails, window),
+        KeyBinding::new("pageup", ScrollPage(Direction::Up), window),
+        KeyBinding::new("pagedown", ScrollPage(Direction::Down), window),
+        KeyBinding::new("ctrl-h", ShowPastRolls, window),
         KeyBinding::new("ctrl-f", FocusSearch, window),
         KeyBinding::new("f1", ShowShortcuts, window),
+        KeyBinding::new("r", Roll, not_typing),
+        KeyBinding::new("/", FocusSearch, not_typing),
+        KeyBinding::new("?", ShowShortcuts, not_typing),
         KeyBinding::new("escape", Escape, window),
         KeyBinding::new("alt-f", ShowBarMenu(BarMenu::File), window),
         KeyBinding::new("f10", ShowBarMenu(BarMenu::File), window),

@@ -19,7 +19,7 @@ fn typing_counts_after_a_pause_and_filters_the_next_roll(cx: &mut TestAppContext
     ui.wait(Duration::from_millis(100));
     assert_eq!(ui.label("count"), "40 items");
     ui.wait(PAUSE);
-    assert_eq!(ui.label("count"), "10 of 40");
+    assert_eq!(ui.label("count"), "10 items");
 
     ui.press("ctrl-r");
     let cards = ui.cards();
@@ -29,13 +29,9 @@ fn typing_counts_after_a_pause_and_filters_the_next_roll(cx: &mut TestAppContext
     ui.press("ctrl-f");
     ui.type_text("nothing");
     ui.wait(PAUSE);
-    assert_eq!(ui.label("count"), "0 of 40");
+    assert_eq!(ui.label("count"), "No matches");
     ui.press("ctrl-r");
-    assert_eq!(
-        ui.toast().unwrap(),
-        "No library items match the current search and filters."
-    );
-    assert_eq!(ui.label("roll-number"), "1 / 1");
+    assert_eq!(ui.cards(), cards);
 }
 
 #[gpui_kit::test]
@@ -45,11 +41,11 @@ fn matching_case_changes_what_is_found(cx: &mut TestAppContext) {
     ui.press("ctrl-f");
     ui.type_text("CLIP 05");
     ui.wait(PAUSE);
-    assert_eq!(ui.label("count"), "1 of 40");
+    assert_eq!(ui.label("count"), "1 item");
     ui.click("match-case");
-    assert_eq!(ui.label("count"), "0 of 40");
+    assert_eq!(ui.label("count"), "No matches");
     ui.click("match-case");
-    assert_eq!(ui.label("count"), "1 of 40");
+    assert_eq!(ui.label("count"), "1 item");
 }
 
 #[gpui_kit::test]
@@ -57,18 +53,15 @@ fn one_type_has_to_stay_on(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     ui.click("filter-video");
-    assert_eq!(ui.label("count"), "10 of 40");
+    assert_eq!(ui.label("count"), "10 items");
+    // Switching off the last one switches to the other.
     ui.click("filter-audio");
-    assert_eq!(ui.label("count"), "10 of 40");
-    assert_eq!(
-        ui.toast().unwrap(),
-        "At least one media type must stay selected."
-    );
+    assert_eq!(ui.label("count"), "30 items");
     ui.press("ctrl-r");
-    assert!(ui.cards().iter().all(|title| title.starts_with("Song")));
+    assert!(ui.cards().iter().all(|title| title.starts_with("Clip")));
     ui.close();
-    assert_eq!(home.setting("filter_video"), json!(false));
-    assert_eq!(home.setting("filter_audio"), json!(true));
+    assert_eq!(home.setting("filter_video"), json!(true));
+    assert_eq!(home.setting("filter_audio"), json!(false));
 }
 
 #[gpui_kit::test]
@@ -81,11 +74,11 @@ fn escape_clears_one_thing_at_a_time(cx: &mut TestAppContext) {
     ui.press("ctrl-f");
     ui.type_text("clip");
     ui.wait(PAUSE);
-    assert_eq!(ui.label("count"), "30 of 40");
+    assert_eq!(ui.label("count"), "30 items");
 
     ui.press("escape");
     assert_eq!(ui.query(), "");
-    assert_eq!(ui.label("count"), "30 of 40");
+    assert_eq!(ui.label("count"), "30 items");
     assert!(ui.has("clear-filters"));
     ui.press("escape");
     assert_eq!(ui.label("count"), "40 items");
@@ -109,7 +102,4 @@ fn the_cross_clears_search_and_filters(cx: &mut TestAppContext) {
     ui.click("clear-filters");
     assert_eq!(ui.query(), "");
     assert_eq!(ui.label("count"), "40 items");
-    assert_eq!(ui.toast().unwrap(), "Search and filters cleared.");
-    ui.wait(Duration::from_secs(4));
-    assert_eq!(ui.toast(), None);
 }

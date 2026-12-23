@@ -17,7 +17,7 @@ use super::{
     MainWindow, logged,
     menus::{OpenMenu, Place, entry},
 };
-use crate::{actions::CopyPath, deck::DeckEvent, icons::Icon, theme::palette, ui};
+use crate::{actions::CopyPath, deck::DeckEvent};
 
 /// Above other content, below dialogs.
 const MENU_LAYER: usize = 1;
@@ -51,9 +51,7 @@ impl MainWindow {
         let players = self.players();
         let default = self.default_player(&players).cloned();
         let focus = self.view_focus(cx);
-        let icon_color = palette(cx).text;
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
-            let icon = |icon| ui::kit_icon(icon, 16.0, icon_color);
             let play_label: SharedString = match &default {
                 Some(player) => format!("Play with {}", player.name).into(),
                 None => "Play".into(),
@@ -64,7 +62,6 @@ impl MainWindow {
                     div().font_weight(FontWeight::BOLD).child(label.clone())
                 })
                 .accessibility_label(play_label)
-                .icon(icon(Icon::Play))
                 .on_click(move |_, _, cx| this.update(cx, |this, cx| this.play(&item, cx)))
             };
             let open_with = {
@@ -104,28 +101,16 @@ impl MainWindow {
                 .action_context(focus.clone())
                 .min_w(px(190.0))
                 .item(play)
-                .submenu_with_icon(
-                    Some(icon(Icon::External)),
-                    "Open with",
-                    window,
-                    cx,
-                    open_with,
-                )
+                .submenu("Open with", window, cx, open_with)
                 .separator()
-                .item(
-                    entry("Show in folder", &this, move |this, _, cx| {
-                        this.show_in_folder(&shown, cx);
-                    })
-                    .icon(icon(Icon::Folder)),
-                )
-                .submenu_with_icon(Some(icon(Icon::Copy)), "Copy", window, cx, copy)
+                .item(entry("Show in folder", &this, move |this, _, cx| {
+                    this.show_in_folder(&shown, cx);
+                }))
+                .submenu("Copy", window, cx, copy)
                 .separator()
-                .item(
-                    entry("Remove from library", &this, move |this, _, cx| {
-                        this.remove_from_library(&gone, cx);
-                    })
-                    .icon(ui::kit_icon(Icon::Trash, 16.0, palette(cx).danger)),
-                )
+                .item(entry("Remove from library", &this, move |this, _, cx| {
+                    this.remove_from_library(&gone, cx);
+                }))
         });
         self.show_menu(menu, Place::Pointer(at), window, cx);
     }

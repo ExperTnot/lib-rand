@@ -17,7 +17,6 @@ fn cancelled_settings_change_nothing(cx: &mut TestAppContext) {
         assert!(ui.has("settings-dialog"));
         ui.click("Appearance");
         ui.click("light");
-        ui.click("layout-fixed");
         match leave {
             "escape" => ui.press("escape"),
             _ => ui.click("cancel-settings"),
@@ -39,7 +38,6 @@ fn saved_settings_are_used_and_stored(cx: &mut TestAppContext) {
     ui.click("karma-time");
     ui.click("Appearance");
     ui.click("light");
-    ui.click("layout-fixed");
     ui.click("save-settings");
     assert!(!ui.has("settings-dialog"));
     ui.close();
@@ -47,7 +45,6 @@ fn saved_settings_are_used_and_stored(cx: &mut TestAppContext) {
         ("rescan_on_start", json!(true)),
         ("karma_mode", json!("time")),
         ("theme", json!("light")),
-        ("layout_memory", json!("creation")),
         ("from_the_future", json!([1, 2])),
         ("win_geometry", json!("AdnQywAD")),
     ] {
@@ -68,28 +65,6 @@ fn folders_are_marked_and_removed(cx: &mut TestAppContext) {
     assert!(!ui.has(("folder", 2_usize)));
     ui.click("cancel-settings");
     assert_eq!(home.setting("paths"), json!(["/a", "/b", "/c"]));
-}
-
-#[gpui_kit::test]
-fn the_filters_of_a_roll_come_back(cx: &mut TestAppContext) {
-    let home = Home::with_library();
-    let mut ui = home.open(cx);
-    ui.click("filter-video");
-    ui.press("ctrl-f");
-    ui.type_text("song 0");
-    ui.wait(std::time::Duration::from_millis(300));
-    ui.press("ctrl-r");
-    ui.click("clear-filters");
-    assert_eq!(ui.label("count"), "40 items");
-
-    ui.press("ctrl-i");
-    ui.click("use-filters");
-    assert_eq!(ui.query(), "song 0");
-    assert_eq!(ui.label("count"), "10 of 40");
-    assert_eq!(
-        ui.toast().unwrap(),
-        "Applied the search and filters from that roll."
-    );
 }
 
 #[gpui_kit::test]

@@ -5,26 +5,25 @@ use gpui_kit::{App, FontWeight, ScrollHandle, Window, component::h_flex, div, pr
 use super::{badge, page_title, show};
 use crate::{theme::palette, ui};
 
-const SHORTCUTS: [(&str, &str); 19] = [
+const SHORTCUTS: [(&str, &str); 18] = [
+    ("R, Ctrl+R", "Roll, or shuffle the feed"),
+    ("Alt+Left, Alt+Right", "Previous and next roll"),
+    ("Ctrl+H", "Past rolls"),
+    ("/, Ctrl+F", "Search"),
+    ("Enter", "In the search: roll"),
+    ("|", "In the search: or, as in beach | snow"),
+    ("Esc", "Clear the search, then the filters"),
+    ("Arrow keys", "Move between the cards"),
+    ("Page Up, Page Down", "Scroll"),
+    ("Enter, Double-click", "Play the card"),
+    ("Drag", "Drop the card into a player or a folder"),
+    ("Ctrl+C", "Copy the path of the card"),
+    ("Shift+F10", "Menu of the card"),
     ("Ctrl+O", "Add folder"),
+    ("F5", "Rescan"),
     ("Ctrl+,", "Settings"),
     ("Ctrl+Q", "Quit"),
-    ("F5", "Rescan library"),
-    ("Ctrl+R", "Randomize (in the feed: shuffle)"),
-    ("Alt+Left", "Previous roll"),
-    ("Alt+Right", "Next roll"),
-    ("PgUp", "Previous page (in the feed: scroll)"),
-    ("PgDn", "Next page (in the feed: scroll)"),
-    ("Ctrl+I", "Roll details"),
-    ("Ctrl+F", "Focus search"),
-    ("Esc", "Clear search, filters, then selection"),
-    ("F1", "Keyboard shortcuts"),
-    ("Arrow keys", "Move selection"),
-    ("Enter", "Play selected item"),
-    ("Ctrl+C", "Copy path of selected item"),
-    ("Menu / Shift+F10", "Open context menu"),
-    ("Double-click", "Play"),
-    ("Drag", "Drop an item into a player"),
+    ("?, F1", "Keyboard shortcuts"),
 ];
 
 const ROW: f32 = 34.0;
@@ -35,14 +34,14 @@ pub fn open(window: &mut Window, cx: &mut App) {
         let p = palette(cx);
         let rows = SHORTCUTS.map(|(keys, action)| {
             let keys = keys
-                .split(" / ")
+                .split(", ")
                 .map(|key| badge(key, cx).font_weight(FontWeight::SEMIBOLD));
             h_flex()
                 .h(px(ROW))
                 .flex_shrink_0()
                 .child(
                     div()
-                        .w(px(160.0))
+                        .w(px(210.0))
                         .pl(px(8.0))
                         .flex()
                         .gap(px(4.0))

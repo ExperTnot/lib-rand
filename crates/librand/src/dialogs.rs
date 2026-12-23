@@ -3,7 +3,6 @@
 pub mod about;
 pub mod command;
 pub mod confirm;
-pub mod details;
 pub mod settings;
 pub mod shortcuts;
 

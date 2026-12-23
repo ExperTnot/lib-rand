@@ -301,11 +301,15 @@ impl Images {
         let (Some(file), target) = (slot.file.clone(), slot.target) else {
             return;
         };
-        let decoded = cx.background_spawn(async move {
+        // The disk and the database come first: a roll must not wait for pictures.
+        let decoding = async move {
             decode(&file, target).inspect_err(|error| {
                 tracing::warn!(file = %file.display(), %error, "Could not read a thumbnail");
             })
-        });
+        };
+        let decoded = cx
+            .background_executor()
+            .spawn_with_priority(gpui_kit::Priority::Low, decoding);
         slot.loading = Some(cx.spawn(async move |this, cx| {
             let decoded = decoded.await;
             let _ = this.update(cx, |this, cx| {

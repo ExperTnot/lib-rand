@@ -8,26 +8,23 @@ use gpui_kit::{
 use super::{MainWindow, View};
 use crate::{
     dialogs::settings::Page,
-    format::items,
-    icons::Icon,
+    format::{items, thousands},
     theme::palette,
-    ui::{self, Usable, icon},
+    ui::{self, Usable},
 };
 
 pub(super) struct EmptyNote {
-    icon: Icon,
     title: &'static str,
     text: SharedString,
-    /// The next step: the label of its button, and what that does.
+    /// The next step, when the bar has no button for it.
     step: Option<(&'static str, NextStep)>,
 }
 
 type NextStep = fn(&mut MainWindow, &mut Window, &mut Context<MainWindow>);
 
 impl EmptyNote {
-    fn new(icon: Icon, title: &'static str, text: impl Into<SharedString>) -> Self {
+    fn new(title: &'static str, text: impl Into<SharedString>) -> Self {
         Self {
-            icon,
             title,
             text: text.into(),
             step: None,
@@ -45,49 +42,52 @@ impl MainWindow {
     /// known yet whether there are.
     pub(super) fn empty_note(&self, cx: &App) -> Option<EmptyNote> {
         let empty = match self.view {
-            View::Grid => self.items.is_empty() && self.tasks.show.is_none(),
+            View::Grid => self.deck.read(cx).count() == 0 && self.tasks.show.is_none(),
             View::Feed => self.deck.read(cx).feed_is_empty(),
         };
         if !empty {
             return None;
         }
         if self.view == View::Grid && !self.batches.is_empty() {
-            let text = "None of its items are in your library any more.";
-            return Some(EmptyNote::new(Icon::History, "This roll is empty", text));
+            let text = "They are no longer in your library.";
+            return Some(EmptyNote::new("The items of this roll are gone", text));
         }
         if self.prefs.texts("paths").is_empty() {
-            let text = "Add a folder with videos or music to get started.";
-            let note = EmptyNote::new(Icon::FolderPlus, "Build your library", text);
-            return Some(note.step("Add folder…", |this, window, cx| {
-                this.add_folder(window, cx)
-            }));
+            let text = "Add a folder with videos or music.";
+            return Some(
+                EmptyNote::new("No folders yet", text)
+                    .step("Add folder", |this, window, cx| this.add_folder(window, cx)),
+            );
         }
-        let total = self.counts?.total;
-        Some(
-            if total == 0
-                && let Some(progress) = &self.scan
-            {
-                EmptyNote::new(Icon::Refresh, "Indexing your library…", progress.clone())
-            } else if total == 0 {
-                let text = "None of your folders contain supported audio or video files.";
-                EmptyNote::new(Icon::Folder, "No media found", text).step(
-                    "Open settings",
-                    |this, window, cx| {
-                        this.open_settings(Page::Library, window, cx);
-                    },
-                )
-            } else if self.view == View::Feed {
-                let text = "No library items match the current search and filters.";
-                EmptyNote::new(Icon::Search, "Nothing matches", text)
-                    .step("Clear filters", Self::reset_filters)
-            } else {
-                let text = format!("{} in your library. Press Roll or Ctrl+R.", items(total));
-                EmptyNote::new(Icon::Dice, "Ready when you are", text).step("Roll", Self::roll)
-            },
-        )
+        let counts = self.counts?;
+        Some(if counts.total == 0 && self.scan.is_some() {
+            EmptyNote::new(
+                "Reading your folders…",
+                "The first items can take a minute.",
+            )
+        } else if counts.total == 0 {
+            let text = "Add another folder, or rescan when there are files.";
+            EmptyNote::new("No videos or music found", text)
+                .step("Open settings", |this, window, cx| {
+                    this.open_settings(Page::Library, window, cx)
+                })
+        } else if counts.matched == 0 {
+            let text = "Nothing in your library matches the search and filters.";
+            EmptyNote::new("No matches", text).step("Clear search and filters", Self::reset_filters)
+        } else if self.view == View::Grid {
+            let cards = self.cards_per_roll().min(counts.total);
+            let text = format!(
+                "Roll picks {} of your {} at random.",
+                thousands(cards),
+                items(counts.total)
+            );
+            EmptyNote::new("Nothing rolled yet", text)
+        } else {
+            return None;
+        })
     }
 
-    /// Centred icon, title and text, with a button for the next step.
+    /// Centred title and text, with a button for the next step.
     pub(super) fn empty_view(
         &self,
         note: EmptyNote,
@@ -107,10 +107,8 @@ impl MainWindow {
             .p(px(24.0))
             .items_center()
             .child(spring(1.0))
-            .child(icon(note.icon, 48.0, p.faint))
             .child(
                 div()
-                    .mt(px(13.0))
                     .text_size(px(18.0))
                     .line_height(px(24.0))
                     .font_weight(FontWeight::SEMIBOLD)
