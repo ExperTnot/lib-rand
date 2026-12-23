@@ -5,6 +5,7 @@ use std::sync::Arc;
 use librand_core::{
     SettingsStore,
     compat::{is_truthy, same_value, to_int},
+    store::texts,
 };
 use librand_shell::CustomPlayer;
 use serde_json::{Map, Value};
@@ -45,22 +46,24 @@ impl Prefs {
     /// Whether the setting is on.
     #[must_use]
     pub fn flag(&self, key: &str) -> bool {
-        flag(&self.values, key)
+        is_truthy(self.get(key))
     }
 
+    /// A whole number; 0 when it is unset or not a number.
     #[must_use]
     pub fn int(&self, key: &str) -> i64 {
-        int(&self.values, key)
+        to_int(self.get(key)).unwrap_or_default()
     }
 
+    /// A text; empty when it is unset or not a text.
     #[must_use]
     pub fn text(&self, key: &str) -> &str {
-        text(&self.values, key)
+        self.get(key).as_str().unwrap_or_default()
     }
 
     #[must_use]
     pub fn texts(&self, key: &str) -> Vec<String> {
-        texts(&self.values, key)
+        texts(self.values.get(key))
     }
 
     /// Changes one setting. Returns whether it was different.
@@ -92,34 +95,6 @@ impl Prefs {
     }
 }
 
-#[must_use]
-pub fn flag(values: &Values, key: &str) -> bool {
-    values.get(key).is_some_and(is_truthy)
-}
-
-/// A whole number; 0 when it is unset or not a number.
-#[must_use]
-pub fn int(values: &Values, key: &str) -> i64 {
-    values.get(key).and_then(to_int).unwrap_or_default()
-}
-
-/// A text; empty when it is unset or not a text.
-#[must_use]
-pub fn text<'a>(values: &'a Values, key: &str) -> &'a str {
-    values.get(key).and_then(Value::as_str).unwrap_or_default()
-}
-
-/// The texts in a list; anything else in it is left out.
-#[must_use]
-pub fn texts(values: &Values, key: &str) -> Vec<String> {
-    let list = values.get(key).and_then(Value::as_array);
-    list.into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect()
-}
-
 /// The players added by the user; damaged entries are left out.
 #[must_use]
 pub fn custom_players(values: &Values) -> Vec<CustomPlayer> {
@@ -127,14 +102,9 @@ pub fn custom_players(values: &Values) -> Vec<CustomPlayer> {
     list.into_iter()
         .flatten()
         .filter_map(|entry| {
-            let cmd = entry.get("cmd")?.as_array()?;
             Some(CustomPlayer {
                 name: entry.get("name")?.as_str()?.to_owned(),
-                cmd: cmd
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect(),
+                cmd: texts(entry.get("cmd")),
             })
         })
         .collect()

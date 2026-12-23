@@ -4,9 +4,7 @@ use std::{ffi::c_void, marker::PhantomData, path::Path};
 
 use windows::{
     Win32::{
-        Foundation::{
-            DRAGDROP_S_DROP, E_FAIL, HWND, LPARAM, POINT, RPC_E_CHANGED_MODE, SIZE, WPARAM,
-        },
+        Foundation::{E_FAIL, HWND, LPARAM, POINT, RPC_E_CHANGED_MODE, SIZE, WPARAM},
         Graphics::Gdi::{
             BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS,
             DeleteDC, GetDIBits, GetObjectW, HBITMAP, HDC, ScreenToClient,
@@ -34,7 +32,7 @@ use windows::{
     core::{Error, HRESULT, HSTRING, Interface, Owned, PCWSTR},
 };
 
-use crate::{DragOutcome, ShellError, Thumbnail};
+use crate::{ShellError, Thumbnail};
 
 /// Explorer keeps no thumbnail with a side longer than this.
 const MAX_SIDE: u32 = 2560;
@@ -126,11 +124,11 @@ fn file_data_object(path: &Path) -> Result<IDataObject, ShellError> {
         .map_err(failed("BindToHandler(BHID_DataObject)"))
 }
 
-// The `windows` crate folds the result into Ok(()), but dropped and cancelled are
-// both successes and only the HRESULT tells them apart.
+// The `windows` crate folds the result into Ok(()); for the log, the HRESULT tells
+// dropped and cancelled apart.
 windows::core::link!("shell32.dll" "system" fn SHDoDragDrop(hwnd: HWND, data: *mut c_void, source: *mut c_void, allowed: DROPEFFECT, effect: *mut DROPEFFECT) -> HRESULT);
 
-pub fn start_file_drag(hwnd: isize, path: &Path) -> Result<DragOutcome, ShellError> {
+pub fn start_file_drag(hwnd: isize, path: &Path) -> Result<(), ShellError> {
     let hwnd = HWND(std::ptr::with_exposed_provenance_mut(hwnd.cast_unsigned()));
     let _ole = Ole::init()?;
     let data = file_data_object(path)?;
@@ -152,20 +150,7 @@ pub fn start_file_drag(hwnd: isize, path: &Path) -> Result<DragOutcome, ShellErr
     if let Err(error) = release_mouse_after_drag(hwnd) {
         tracing::warn!(%error, "Could not release mouse after drag");
     }
-    hr.ok().map_err(failed("SHDoDragDrop"))?;
-    Ok(drag_outcome(hr, effect))
-}
-
-fn drag_outcome(hr: HRESULT, effect: DROPEFFECT) -> DragOutcome {
-    if hr != DRAGDROP_S_DROP {
-        return DragOutcome::Cancelled;
-    }
-    match effect {
-        DROPEFFECT_NONE => DragOutcome::Cancelled,
-        DROPEFFECT_COPY => DragOutcome::Copied,
-        DROPEFFECT_LINK => DragOutcome::Linked,
-        DROPEFFECT(other) => DragOutcome::Other(other),
-    }
+    hr.ok().map_err(failed("SHDoDragDrop"))
 }
 
 /// The OLE loop eats the button-up; tell the window the left button is released.
@@ -404,7 +389,7 @@ mod tests {
     use tempfile::TempDir;
     use windows::{
         Win32::{
-            Foundation::{DRAGDROP_S_CANCEL, S_FALSE, S_OK},
+            Foundation::{S_FALSE, S_OK},
             Graphics::Gdi::{CreateDIBSection, HBITMAP},
             System::{
                 Com::{
@@ -574,17 +559,6 @@ mod tests {
             CoUninitialize();
             CoUninitialize();
         }
-    }
-
-    #[test]
-    fn drop_effects_become_outcomes() {
-        use DragOutcome::{Cancelled, Copied, Linked, Other};
-        let dropped = |effect| drag_outcome(DRAGDROP_S_DROP, effect);
-        assert_eq!(dropped(DROPEFFECT_COPY), Copied);
-        assert_eq!(dropped(DROPEFFECT_LINK), Linked);
-        assert_eq!(dropped(DROPEFFECT(2)), Other(2));
-        assert_eq!(dropped(DROPEFFECT_NONE), Cancelled);
-        assert_eq!(drag_outcome(DRAGDROP_S_CANCEL, DROPEFFECT_COPY), Cancelled);
     }
 
     #[test]

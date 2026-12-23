@@ -85,8 +85,7 @@ pub struct MainWindow {
     /// `None` until the library was counted.
     counts: Option<Counts>,
     scanner: Arc<Scanner>,
-    /// Progress of the running scan.
-    scan: Option<SharedString>,
+    scanning: bool,
     detected: Vec<Player>,
     /// Where ffmpeg and ffprobe are, once they were looked for.
     tools: Option<(Option<PathBuf>, Option<PathBuf>)>,
@@ -167,7 +166,7 @@ impl MainWindow {
             batches,
             counts: None,
             scanner,
-            scan: None,
+            scanning: false,
             detected: Vec::new(),
             tools: None,
             feed_filters: None,
@@ -222,6 +221,22 @@ impl MainWindow {
     fn post(&self, job: impl FnOnce(&Backend) + Send + 'static) {
         let backend = Arc::clone(&self.backend);
         self.jobs.post(move || job(&backend));
+    }
+
+    /// Does something slow in the background. An error is a text for the user.
+    fn try_later(
+        &self,
+        act: impl FnOnce() -> Result<(), String> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let done = cx.background_spawn(async move { act() });
+        cx.spawn(async move |this, cx| {
+            if let Err(text) = done.await {
+                // Fails only when the window is gone.
+                let _ = this.update(cx, |this, cx| this.show_toast(text, 6000, cx));
+            }
+        })
+        .detach();
     }
 
     pub fn show_toast(&self, text: impl Into<SharedString>, ms: u64, cx: &mut Context<Self>) {

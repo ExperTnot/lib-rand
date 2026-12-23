@@ -130,7 +130,6 @@ impl fmt::Debug for Images {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Images")
             .field("slots", &self.slots.len())
-            .field("bytes", &self.bytes())
             .finish_non_exhaustive()
     }
 }
@@ -155,12 +154,6 @@ impl Images {
     #[must_use]
     pub fn thumbs(&self) -> &Arc<Thumbnails> {
         &self.thumbs
-    }
-
-    /// Bytes of all decoded thumbnails.
-    #[must_use]
-    pub fn bytes(&self) -> usize {
-        self.slots.values().map(Slot::bytes).sum()
     }
 
     /// The thumbnail for a box, as far as it is known; asks for it otherwise. While a

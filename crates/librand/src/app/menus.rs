@@ -310,7 +310,7 @@ impl MainWindow {
     // ---- what is in the menus
 
     fn library_menu(&self, menu: PopupMenu) -> PopupMenu {
-        let scanning = self.scan.is_some();
+        let scanning = self.scanning;
         let label = if scanning { "Rescanning…" } else { "Rescan" };
         let usable = !scanning && !self.prefs.texts("paths").is_empty();
         menu.item(command("Add folder…", AddFolder))

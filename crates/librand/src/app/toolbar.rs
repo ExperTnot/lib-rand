@@ -111,7 +111,7 @@ impl MainWindow {
             .children(past)
             .children(no_ffmpeg)
             .child(settings)
-            .children(self.scan.is_some().then(|| scan_line(cx)))
+            .children(self.scanning.then(|| scan_line(cx)))
     }
 
     fn search_field(&self, room: Room, cx: &mut Context<Self>) -> impl IntoElement + use<> {

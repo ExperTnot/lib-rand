@@ -60,12 +60,6 @@ impl Toast {
         self.phase = phase;
         cx.notify();
     }
-
-    /// The message on the screen.
-    #[must_use]
-    pub fn message(&self) -> Option<&str> {
-        (self.phase != Phase::Hidden).then_some(&self.text)
-    }
 }
 
 impl Render for Toast {

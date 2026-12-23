@@ -197,7 +197,9 @@ impl SettingsStore {
     }
 }
 
-fn texts(value: Option<&Value>) -> Vec<String> {
+/// The texts in a list; anything else in it is left out.
+#[must_use]
+pub fn texts(value: Option<&Value>) -> Vec<String> {
     let items = value.and_then(Value::as_array).into_iter().flatten();
     items.filter_map(Value::as_str).map(str::to_owned).collect()
 }

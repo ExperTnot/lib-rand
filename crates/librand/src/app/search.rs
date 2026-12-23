@@ -111,7 +111,7 @@ impl MainWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        tracing::info!(?filters, "Using the filters of a roll");
+        tracing::info!(?filters, "Search and filters changed");
         self.set_query(&filters.query, window, cx);
         let neither = !filters.video && !filters.audio;
         self.prefs.set_many([
@@ -123,15 +123,7 @@ impl MainWindow {
     }
 
     pub(super) fn reset_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        tracing::info!("Search and filters reset");
-        self.set_query("", window, cx);
-        let usual = Filters::default();
-        self.prefs.set_many([
-            ("ignore_case", usual.ignore_case.into()),
-            ("filter_video", usual.video.into()),
-            ("filter_audio", usual.audio.into()),
-        ]);
-        self.filters_changed(window, cx);
+        self.use_filters(Filters::default(), window, cx);
     }
 
     pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {

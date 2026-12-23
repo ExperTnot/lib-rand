@@ -2,7 +2,7 @@
 
 use std::{path::Path, process::Command};
 
-use crate::{DragOutcome, ShellError, Thumbnail, process::spawn_detached};
+use crate::{ShellError, Thumbnail, process::spawn_detached};
 
 const OPENER: &str = if cfg!(target_os = "macos") {
     "open"
@@ -38,7 +38,7 @@ pub fn reveal(path: &Path) -> Result<(), ShellError> {
     spawn_detached(reveal_command(path))
 }
 
-pub fn start_file_drag(_hwnd: isize, _path: &Path) -> Result<DragOutcome, ShellError> {
+pub fn start_file_drag(_hwnd: isize, _path: &Path) -> Result<(), ShellError> {
     Err(ShellError::Unsupported("dragging with a shell data object"))
 }
 

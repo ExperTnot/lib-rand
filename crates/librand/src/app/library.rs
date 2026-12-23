@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc};
-use gpui_kit::{AppContext as _, Context, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, Window};
 use librand_core::{
     ScanEvent, ScanOutcome, Scanner,
     compat::{norm_case, norm_path},
@@ -17,13 +17,6 @@ use crate::{
     format::{count, thousands},
     prefs,
 };
-
-const STARTING: &str = "Starting scan…";
-
-enum Message {
-    Progress(String),
-    Finished(Option<ScanOutcome>),
-}
 
 /// Tells that the library may be out of date.
 fn unreadable_note(folders: &[PathBuf]) -> String {
@@ -39,7 +32,7 @@ fn unreadable_note(folders: &[PathBuf]) -> String {
     }
 }
 
-/// The scanner, with its news forwarded to the window.
+/// The scanner, with its results forwarded to the window.
 pub(super) fn scanner(backend: &Arc<Backend>, cx: &mut Context<MainWindow>) -> Arc<Scanner> {
     let (sender, mut inbox) = mpsc::unbounded();
     let settings = Arc::clone(&backend.settings);
@@ -47,20 +40,15 @@ pub(super) fn scanner(backend: &Arc<Backend>, cx: &mut Context<MainWindow>) -> A
         Arc::clone(&backend.library),
         move || settings.texts("paths"),
         move |event| {
-            let message = match event {
-                ScanEvent::Progress(text) => Message::Progress(text.to_owned()),
-                ScanEvent::Finished(outcome) => Message::Finished(outcome),
-            };
-            // Fails only when the window is gone.
-            let _ = sender.unbounded_send(message);
+            if let ScanEvent::Finished(outcome) = event {
+                // Fails only when the window is gone.
+                let _ = sender.unbounded_send(outcome);
+            }
         },
     );
     cx.spawn(async move |this, cx| {
-        while let Some(message) = inbox.next().await {
-            let received = this.update(cx, |this, cx| match message {
-                Message::Progress(text) => this.on_scan_progress(text.into(), cx),
-                Message::Finished(outcome) => this.on_scan_done(outcome, cx),
-            });
+        while let Some(outcome) = inbox.next().await {
+            let received = this.update(cx, |this, cx| this.on_scan_done(outcome, cx));
             if received.is_err() {
                 break;
             }
@@ -73,7 +61,7 @@ pub(super) fn scanner(backend: &Arc<Backend>, cx: &mut Context<MainWindow>) -> A
 impl MainWindow {
     /// Scans, unless a scan is running already.
     pub(super) fn rescan(&mut self, cx: &mut Context<Self>) {
-        if self.scan.is_none() && !self.prefs.texts("paths").is_empty() {
+        if !self.scanning && !self.prefs.texts("paths").is_empty() {
             self.start_scan(cx);
         }
     }
@@ -81,7 +69,7 @@ impl MainWindow {
     /// Scans, once more after the running scan if there is one.
     pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
         self.commit_removal(cx);
-        self.scan.get_or_insert(STARTING.into());
+        self.scanning = true;
         // After the settings are written, because the scanner reads the folders there.
         let scanner = Arc::clone(&self.scanner);
         self.post(move |_| {
@@ -90,13 +78,8 @@ impl MainWindow {
         cx.notify();
     }
 
-    fn on_scan_progress(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        self.scan = Some(text);
-        cx.notify();
-    }
-
     fn on_scan_done(&mut self, outcome: Option<ScanOutcome>, cx: &mut Context<Self>) {
-        self.scan = None;
+        self.scanning = false;
         self.recount(cx);
         let changed = outcome
             .as_ref()

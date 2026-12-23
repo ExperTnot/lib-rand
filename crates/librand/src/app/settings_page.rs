@@ -403,7 +403,7 @@ impl SettingsPage {
     fn library(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folders = self.prefs(cx).texts("paths");
         let main = self.main.read(cx);
-        let scanning = main.scan.is_some();
+        let scanning = main.scanning;
         let stats = main.counts.filter(|counts| counts.total > 0);
         let stats = stats.map(|counts| {
             let (videos, songs) = (counts.videos, counts.total - counts.videos);

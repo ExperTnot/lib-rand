@@ -59,7 +59,7 @@ impl MainWindow {
             );
         }
         let counts = self.counts?;
-        Some(if counts.total == 0 && self.scan.is_some() {
+        Some(if counts.total == 0 && self.scanning {
             EmptyNote::new(
                 "Reading your folders…",
                 "The first items can take a minute.",

@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use gpui_kit::{AppContext as _, Context};
+use gpui_kit::Context;
 use serde_json::Value;
 
 use super::{MainWindow, logged};
@@ -83,22 +83,19 @@ impl MainWindow {
     }
 
     pub(super) fn open_folder(&self, folder: &Path, cx: &mut Context<Self>) {
-        let (shown, folder) = (folder.display().to_string(), folder.to_owned());
-        let opened = cx.background_spawn(async move {
+        let folder = folder.to_owned();
+        let open = move || {
             std::fs::create_dir_all(&folder)
                 .map_err(|error| error.to_string())
                 .and_then(|()| {
                     librand_shell::open_folder(&folder).map_err(|error| error.to_string())
                 })
-        });
-        cx.spawn(async move |this, cx| {
-            if let Err(error) = opened.await {
-                tracing::warn!(folder = shown, error, "Could not open a folder");
-                let _ = this.update(cx, |this, cx| {
-                    this.show_toast(format!("Cannot open {shown}: {error}"), 6000, cx);
-                });
-            }
-        })
-        .detach();
+                .map_err(|error| {
+                    let shown = folder.display();
+                    tracing::warn!(%shown, error, "Could not open a folder");
+                    format!("Cannot open {shown}: {error}")
+                })
+        };
+        self.try_later(open, cx);
     }
 }

@@ -31,17 +31,6 @@ pub use error::ShellError;
 pub use files::{open_folder, open_with_default, reveal_in_file_manager};
 pub use players::{CustomPlayer, Player, detect_players, launch, merge_custom_players};
 
-/// How a drag started with [`start_file_drag`] ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DragOutcome {
-    /// Cancelled, or the target did not take the file.
-    Cancelled,
-    Copied,
-    Linked,
-    /// The target reported another `DROPEFFECT`, given here as it came.
-    Other(u32),
-}
-
 /// A picture as rows of 8-bit RGB, top row first, without padding.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Thumbnail {
@@ -59,7 +48,7 @@ pub struct Thumbnail {
 /// Call it on the window's thread while the left button is down. It blocks until
 /// the file is dropped or the drag is cancelled. On an error no drag took place
 /// and the caller can fall back to its toolkit's drag.
-pub fn start_file_drag(hwnd: isize, path: &Path) -> Result<DragOutcome, ShellError> {
+pub fn start_file_drag(hwnd: isize, path: &Path) -> Result<(), ShellError> {
     sys::start_file_drag(hwnd, path)
 }
 

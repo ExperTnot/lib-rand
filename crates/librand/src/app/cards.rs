@@ -3,8 +3,8 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, FontWeight, IntoElement,
-    SharedString, Task, Window, anchored,
+    AnyElement, App, ClipboardItem, Context, FontWeight, IntoElement, SharedString, Task, Window,
+    anchored,
     component::menu::{PopupMenu, PopupMenuItem},
     deferred, div,
     prelude::*,
@@ -201,20 +201,13 @@ impl MainWindow {
         cx: &mut Context<Self>,
     ) {
         let path = Arc::clone(&item.path);
-        let done = cx.background_spawn(async move {
-            let result = act(Path::new(&*path));
-            if let Err(error) = &result {
+        let act = move || {
+            act(Path::new(&*path)).map_err(|error| {
                 tracing::warn!(%path, %error, "Could not hand over a file");
-            }
-            result.is_ok()
-        });
-        cx.spawn(async move |this, cx| {
-            if !done.await {
-                // Fails only when the window is gone.
-                let _ = this.update(cx, |this, cx| this.show_toast(failed, 6000, cx));
-            }
-        })
-        .detach();
+                failed
+            })
+        };
+        self.try_later(act, cx);
     }
 
     fn launch(&self, player: &Player, item: &MediaItem, cx: &mut Context<Self>) {
@@ -337,7 +330,7 @@ fn drag(item: &MediaItem, window: &Window, cx: &App) {
     let (hwnd, path) = (handle.hwnd.get(), Arc::clone(&item.path));
     cx.spawn(
         async move |_| match librand_shell::start_file_drag(hwnd, Path::new(&*path)) {
-            Ok(outcome) => tracing::info!(%path, ?outcome, "Dragged a card"),
+            Ok(()) => tracing::info!(%path, "Dragged a card"),
             Err(error) => tracing::warn!(%path, %error, "Could not start a drag"),
         },
     )

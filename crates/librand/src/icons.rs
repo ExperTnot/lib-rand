@@ -40,7 +40,6 @@ icons! {
     ChevronLeft = "chevron-left": "<path d='M10 3.5L5.5 8 10 12.5'/>",
     ChevronRight = "chevron-right": "<path d='M6 3.5L10.5 8 6 12.5'/>",
     Close = "close": "<path d='M3.8 3.8L12.2 12.2M12.2 3.8L3.8 12.2'/>",
-    External = "external": "<path d='M6.6 3.4L3.6 3.4 2.6 4.4 2.6 12.4 3.6 13.4 11.6 13.4 12.6 12.4 12.6 9.4M9.4 2.6L13.4 2.6 13.4 6.6M13.2 2.8L7.2 8.8'/>",
     History = "history": format!("<g transform='matrix(-1 0 0 1 16 0)'>{ARC_ARROW}</g><path d='M8 5.2L8 8 10 9.4'/>"),
     More = "more": dots(&[(3.6, 8.0), (8.0, 8.0), (12.4, 8.0)], 1.25),
     Search = "search": "<circle cx='7' cy='7' r='4.7'/><path d='M10.6 10.6L14 14'/>",
