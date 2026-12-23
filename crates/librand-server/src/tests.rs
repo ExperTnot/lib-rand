@@ -396,13 +396,6 @@ async fn parts_of_a_file() {
     let head = get("bytes=5-2000000", Method::HEAD).await;
     assert_eq!(head.header("content-length"), "1999996");
     assert!(head.body.is_empty());
-    let many = get("bytes=0-1,600000-1200000", Method::GET).await;
-    assert_eq!(many.header("content-length"), many.body.len().to_string());
-    let text = many
-        .body
-        .windows(600_001)
-        .any(|part| part == &data[600_000..=1_200_000]);
-    assert!(text);
 }
 
 #[tokio::test]

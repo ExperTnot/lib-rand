@@ -320,6 +320,8 @@ async fn ranges_and_validators_of_files() {
     };
     for (url, range, status, shown, part) in [
         (&url, "", 200, "", 0..1000),
+        // Several parts are never asked for by players.
+        (&url, "bytes=0-1, 100-103,-2", 200, "", 0..1000),
         (&url, "bytes=-5", 206, "bytes 995-999/1000", 995..1000),
         (&url, "bytes=990-5000", 206, "bytes 990-999/1000", 990..1000),
         (&url, "bytes=1000-", 416, "bytes */1000", 0..0),
@@ -341,20 +343,6 @@ async fn ranges_and_validators_of_files() {
     }
     let malformed = ask("GET", &url, "bytes=5-2", "").await;
     malformed.is(400, "Malformed Range header");
-
-    let many = ask("GET", &url, "bytes=0-1, 100-103,-2", "").await;
-    assert_eq!(many.status, StatusCode::PARTIAL_CONTENT);
-    let (kind, boundary) = many.header("content-type").split_once("=").unwrap();
-    assert_eq!(kind, "multipart/byteranges; boundary");
-    let mut expected = Vec::new();
-    for (shown, part) in [("0-1", 0..2), ("100-103", 100..104), ("998-999", 998..1000)] {
-        let head = format!(
-            "--{boundary}\r\nContent-Type: video/mp4\r\nContent-Range: bytes {shown}/1000\r\n\r\n"
-        );
-        expected.extend([head.as_bytes(), &data[part], b"\r\n"].concat());
-    }
-    expected.extend(format!("--{boundary}--").bytes());
-    assert_eq!(many.body, expected);
 
     let first = rig.get(&url).await;
     let (etag, modified) = (first.header("etag"), first.header("last-modified"));

@@ -1,6 +1,5 @@
 //! Sending files, whole or in parts.
 
-use std::collections::VecDeque;
 use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::num::IntErrorKind;
@@ -16,13 +15,10 @@ use axum::http::header::{
 use axum::http::{HeaderMap, Method, StatusCode, response};
 use axum::response::Response;
 use futures_util::stream::try_unfold;
-use rand::RngExt;
 
 use crate::error::ApiError;
 
 const CHUNK: usize = 256 * 1024;
-/// A request for more parts than this gets the whole file.
-const MAX_RANGES: usize = 100;
 /// The last time an HTTP date can express: the end of the year 9999.
 const MAX_HTTP_TIME_S: u64 = 253_402_300_799;
 
@@ -64,26 +60,16 @@ pub fn send(path: &Path, content_type: &str, wanted: &Wanted) -> Result<Response
     match selection {
         Selection::Whole => {
             let head = head.header(CONTENT_TYPE, content_type);
-            finish(head, path, wanted, [Piece::Part(0..size)].into())
+            finish(head, path, wanted, 0..size)
         }
-        Selection::Parts(parts) => match <[_; 1]>::try_from(parts) {
-            Ok([part]) => {
-                let head = head
-                    .status(StatusCode::PARTIAL_CONTENT)
-                    .header(CONTENT_TYPE, content_type)
-                    .header(CONTENT_RANGE, content_range(&part, size));
-                finish(head, path, wanted, [Piece::Part(part)].into())
-            }
-            Err(parts) => {
-                let boundary = format!("{:032x}", rand::rng().random::<u128>());
-                let head = head.status(StatusCode::PARTIAL_CONTENT).header(
-                    CONTENT_TYPE,
-                    format!("multipart/byteranges; boundary={boundary}"),
-                );
-                let pieces = multipart(parts, &boundary, content_type, size);
-                finish(head, path, wanted, pieces)
-            }
-        },
+        Selection::Part(part) => {
+            let range = format!("bytes {}-{}/{size}", part.start, part.end - 1);
+            let head = head
+                .status(StatusCode::PARTIAL_CONTENT)
+                .header(CONTENT_TYPE, content_type)
+                .header(CONTENT_RANGE, range);
+            finish(head, path, wanted, part)
+        }
         Selection::Unsatisfiable => Response::builder()
             .status(StatusCode::RANGE_NOT_SATISFIABLE)
             .header(CONTENT_RANGE, format!("bytes */{size}"))
@@ -97,17 +83,13 @@ fn finish(
     head: response::Builder,
     path: &Path,
     wanted: &Wanted,
-    pieces: VecDeque<Piece>,
+    part: Range<u64>,
 ) -> Result<Response, ApiError> {
-    let length: u64 = pieces.iter().map(Piece::len).sum();
+    let length = part.end - part.start;
     let body = if wanted.method == Method::HEAD || length == 0 {
         Body::empty()
     } else {
-        let content = Content {
-            file: File::open(path)?,
-            pieces,
-        };
-        Body::from_stream(try_unfold(content, Content::next))
+        Body::from_stream(try_unfold((File::open(path)?, part), next_chunk))
     };
     head.header(CONTENT_LENGTH, length)
         .body(body)
@@ -149,46 +131,29 @@ impl Validators {
 #[derive(Debug, PartialEq)]
 enum Selection {
     Whole,
-    /// In ascending order, neither empty nor overlapping.
-    Parts(Vec<Range<u64>>),
+    /// Not empty.
+    Part(Range<u64>),
     Unsatisfiable,
     Malformed,
 }
 
-/// Reads a `Range` header for a file of `size` bytes. Like the Python server, it leaves
-/// out parts it cannot read and refuses the header when nothing is left.
+/// Reads a `Range` header for a file of `size` bytes. Who asks for several parts gets the
+/// whole file, as the standard allows.
 fn select(header: &str, size: u64) -> Selection {
-    let Some((unit, list)) = header.split_once('=') else {
+    let Some((unit, part)) = header.split_once('=') else {
         return Selection::Malformed;
     };
     if !unit.trim().eq_ignore_ascii_case("bytes") {
         return Selection::Malformed;
     }
-    if list.split(',').count() > MAX_RANGES {
+    if part.contains(',') {
         return Selection::Whole;
     }
-    let mut parts: Vec<_> = list
-        .split(',')
-        .filter_map(|part| read_part(part, size))
-        .collect();
-    if parts.is_empty() {
-        return Selection::Malformed;
+    match read_part(part, size) {
+        Some(part) if part.start >= size => Selection::Unsatisfiable,
+        Some(part) if !part.is_empty() => Selection::Part(part),
+        _ => Selection::Malformed,
     }
-    if parts.iter().any(|part| part.start >= size) {
-        return Selection::Unsatisfiable;
-    }
-    if parts.iter().any(Range::is_empty) {
-        return Selection::Malformed;
-    }
-    parts.sort_unstable_by_key(|part| (part.start, part.end));
-    let mut merged: Vec<Range<u64>> = Vec::with_capacity(parts.len());
-    for part in parts {
-        match merged.last_mut() {
-            Some(last) if part.start <= last.end => last.end = last.end.max(part.end),
-            _ => merged.push(part),
-        }
-    }
-    Selection::Parts(merged)
 }
 
 fn read_part(part: &str, size: u64) -> Option<Range<u64>> {
@@ -213,78 +178,26 @@ fn position(text: &str) -> Option<u64> {
     }
 }
 
-fn content_range(part: &Range<u64>, size: u64) -> String {
-    format!("bytes {}-{}/{size}", part.start, part.end.saturating_sub(1))
-}
-
-fn multipart(
-    parts: Vec<Range<u64>>,
-    boundary: &str,
-    content_type: &str,
-    size: u64,
-) -> VecDeque<Piece> {
-    let mut pieces = VecDeque::with_capacity(parts.len() * 2 + 1);
-    let mut line_end = "";
-    for part in parts {
-        let range = content_range(&part, size);
-        pieces.push_back(Piece::Text(format!(
-            "{line_end}--{boundary}\r\nContent-Type: {content_type}\r\nContent-Range: {range}\r\n\r\n"
-        )));
-        pieces.push_back(Piece::Part(part));
-        line_end = "\r\n";
+/// The next bytes of `part`, and what is left of it.
+async fn next_chunk(
+    (file, part): (File, Range<u64>),
+) -> io::Result<Option<(Bytes, (File, Range<u64>))>> {
+    if part.is_empty() {
+        return Ok(None);
     }
-    pieces.push_back(Piece::Text(format!("{line_end}--{boundary}--")));
-    pieces
-}
-
-enum Piece {
-    Text(String),
-    /// Bytes of the file.
-    Part(Range<u64>),
-}
-
-impl Piece {
-    fn len(&self) -> u64 {
-        match self {
-            Self::Text(text) => text.len() as u64,
-            Self::Part(part) => part.end - part.start,
+    let read = move || {
+        let wanted = (part.end - part.start).min(CHUNK as u64);
+        let mut data = Vec::with_capacity(usize::try_from(wanted).unwrap_or(CHUNK));
+        (&file).seek(SeekFrom::Start(part.start))?;
+        (&file).take(wanted).read_to_end(&mut data)?;
+        if data.is_empty() {
+            // Cut short since; the client notices the missing bytes.
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-    }
-}
-
-/// What is left to send.
-struct Content {
-    file: File,
-    pieces: VecDeque<Piece>,
-}
-
-impl Content {
-    async fn next(self) -> io::Result<Option<(Bytes, Self)>> {
-        tokio::task::spawn_blocking(move || self.read()).await?
-    }
-
-    fn read(mut self) -> io::Result<Option<(Bytes, Self)>> {
-        match self.pieces.pop_front() {
-            None => Ok(None),
-            Some(Piece::Text(text)) => Ok(Some((text.into(), self))),
-            Some(Piece::Part(part)) => {
-                let wanted = (part.end - part.start).min(CHUNK as u64);
-                let mut data =
-                    Vec::with_capacity(CHUNK.min(usize::try_from(wanted).unwrap_or(CHUNK)));
-                self.file.seek(SeekFrom::Start(part.start))?;
-                (&self.file).take(wanted).read_to_end(&mut data)?;
-                if data.is_empty() {
-                    // Cut short since; the client notices the missing bytes.
-                    return Err(io::ErrorKind::UnexpectedEof.into());
-                }
-                let rest = part.start + data.len() as u64..part.end;
-                if !rest.is_empty() {
-                    self.pieces.push_front(Piece::Part(rest));
-                }
-                Ok(Some((data.into(), self)))
-            }
-        }
-    }
+        let rest = part.start + data.len() as u64..part.end;
+        Ok(Some((data.into(), (file, rest))))
+    };
+    tokio::task::spawn_blocking(read).await?
 }
 
 /// `Content-Disposition` for a file name in any script.
@@ -311,17 +224,15 @@ mod tests {
 
     #[test]
     fn ranges() {
-        let one = |start, end| Selection::Parts(vec![Range { start, end }]);
+        let one = |start, end| Selection::Part(start..end);
         for (header, expected) in [
             ("bytes=0-9", one(0, 10)),
             ("BYTES = 5 - ", one(5, 100)),
             ("bytes=-5", one(95, 100)),
             ("bytes=-500", one(0, 100)),
             ("bytes=90-99999999999999999999999", one(90, 100)),
-            ("bytes=0-5,3-9,10-11", one(0, 12)),
-            ("bytes=20-29,x,0-0", Selection::Parts(vec![0..1, 20..30])),
+            ("bytes=0-5,3-9,10-11", Selection::Whole),
             ("bytes=100-", Selection::Unsatisfiable),
-            ("bytes=0-1,200-", Selection::Unsatisfiable),
             ("bytes=-0", Selection::Unsatisfiable),
             ("bytes=5-2", Selection::Malformed),
             ("bytes=", Selection::Malformed),
@@ -332,8 +243,6 @@ mod tests {
             assert_eq!(select(header, 100), expected, "{header}");
         }
         assert_eq!(select("bytes=0-", 0), Selection::Unsatisfiable);
-        let many = format!("bytes={}", ["0-1"; 101].join(","));
-        assert_eq!(select(&many, 100), Selection::Whole);
     }
 
     #[test]
