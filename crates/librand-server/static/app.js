@@ -939,6 +939,13 @@ function openPlayer(index) {
     }
     media.controls = true;
     media.preload = "auto";
+    // As loud as the last time, and half at first. iPhones only have their own buttons.
+    media.volume = storeGet("volume") ?? 0.5;
+    media.muted = storeGet("muted") === "true";
+    media.addEventListener("volumechange", () => {
+      storeSet("volume", media.volume);
+      storeSet("muted", media.muted);
+    });
     media.src = item.file;
     media.addEventListener("error", () => { if (stage.contains(media)) cannot(); });
     media.play().catch(() => { /* the browser wants a tap first; the controls are there */ });
