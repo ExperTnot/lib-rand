@@ -68,6 +68,8 @@ pub(super) enum Place {
     /// Under the button for the past rolls.
     Past,
     Pointer(Point<Pixels>),
+    /// Under the ⋯ of the card with this item.
+    More(Point<Pixels>, i64),
 }
 
 /// The menu that is open; there is one at most.
@@ -121,9 +123,10 @@ impl MainWindow {
     }
 
     fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(open) = self.open_menu.take()
-            && open.menu.focus_handle(cx).contains_focused(window, cx)
-        {
+        let Some(open) = self.open_menu.take() else {
+            return;
+        };
+        if open.menu.focus_handle(cx).contains_focused(window, cx) {
             self.focus_view(window, cx);
         }
         cx.notify();
@@ -159,7 +162,7 @@ impl MainWindow {
                 Place::Bar(BarMenu::Help) => help_menu(menu),
                 Place::Cards => cards_menu(menu, self.preset_in_menu(), &this),
                 Place::Past => self.past_menu(menu, &this, window, cx),
-                Place::Pointer(_) => menu,
+                Place::Pointer(_) | Place::More(..) => menu,
             }
         });
         self.show_menu(menu, place, window, cx);
@@ -242,42 +245,63 @@ impl MainWindow {
             .children(items)
     }
 
+    /// Handles a command. The open menu goes first: a shortcut works while it is open, and
+    /// it may be about something that is not there any more afterwards.
+    fn on_command<A: Action>(
+        root: Stateful<Div>,
+        cx: &Context<Self>,
+        run: impl Fn(&mut Self, &A, &mut Window, &mut Context<Self>) + 'static,
+    ) -> Stateful<Div> {
+        root.on_action(cx.listener(move |this, action: &A, window, cx| {
+            this.close_menu(window, cx);
+            run(this, action, window, cx);
+        }))
+    }
+
     pub(super) fn on_actions(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
-        root.on_action(cx.listener(|this, _: &AddFolder, window, cx| this.add_folder(window, cx)))
-            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_settings(window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &OpenDataFolder, _, cx| {
-                this.open_folder(&this.backend.paths.data, cx);
-            }))
-            .on_action(cx.listener(|this, _: &OpenLogFolder, _, cx| {
-                this.open_folder(&this.backend.paths.logs(), cx);
-            }))
-            .on_action(cx.listener(|this, _: &Quit, window, cx| {
-                this.shut_down(window, cx);
-                window.remove_window();
-            }))
-            .on_action(cx.listener(|this, _: &Rescan, _, cx| this.rescan(cx)))
-            .on_action(cx.listener(|this, _: &Roll, window, cx| this.roll(window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousRoll, _, cx| this.step_roll(Step::Back, cx)))
-            .on_action(cx.listener(|this, _: &NextRoll, _, cx| this.step_roll(Step::On, cx)))
-            .on_action(cx.listener(|this, ScrollPage(direction), _, cx| {
-                this.deck
-                    .update(cx, |deck, cx| deck.scroll_page(*direction, cx));
-            }))
+        let root = Self::on_command(root, cx, |this, _: &AddFolder, window, cx| {
+            this.add_folder(window, cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &OpenSettings, window, cx| {
+            this.open_settings(window, cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &OpenDataFolder, _, cx| {
+            this.open_folder(&this.backend.paths.data, cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &OpenLogFolder, _, cx| {
+            this.open_folder(&this.backend.paths.logs(), cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &Quit, window, cx| {
+            this.shut_down(window, cx);
+            window.remove_window();
+        });
+        let root = Self::on_command(root, cx, |this, _: &Rescan, _, cx| this.rescan(cx));
+        let root = Self::on_command(root, cx, |this, _: &Roll, window, cx| this.roll(window, cx));
+        let root = Self::on_command(root, cx, |this, _: &PreviousRoll, _, cx| {
+            this.step_roll(Step::Back, cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &NextRoll, _, cx| {
+            this.step_roll(Step::On, cx);
+        });
+        let root = Self::on_command(root, cx, |this, ScrollPage(direction), _, cx| {
+            this.deck
+                .update(cx, |deck, cx| deck.scroll_page(*direction, cx));
+        });
+        let root = Self::on_command(root, cx, |this, _: &FocusSearch, window, cx| {
+            this.focus_search(window, cx);
+        });
+        let root = Self::on_command(root, cx, |_, _: &ShowShortcuts, window, cx| {
+            shortcuts::open(window, cx);
+        });
+        let root = Self::on_command(root, cx, |this, _: &ShowAbout, window, cx| {
+            about::open(&this.backend.paths, window, cx);
+        });
+        root.on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, _: &ShowPastRolls, window, cx| {
                 if !this.batches.is_empty() {
                     this.toggle_menu(Place::Past, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
-                this.focus_search(window, cx);
-            }))
-            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
-            .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
-                about::open(&this.backend.paths, window, cx);
-            }))
-            .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, ShowBarMenu(menu), window, cx| {
                 this.toggle_menu(Place::Bar(*menu), window, cx);
             }))

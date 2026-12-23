@@ -261,6 +261,10 @@ section h3 { font-size: 16px; margin-bottom: 4px; }
 .row small:not(.error) { color: var(--muted); }
 .row + .stack { margin: 4px 0; }
 .ask { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 599.98px) {
+  .row:has(> .ask) { flex-wrap: wrap; }
+  .row > .ask { width: 100%; }
+}
 summary { padding: 12px 0; }
 .keys { columns: 2 260px; column-gap: 24px; }
 .menu .keys { columns: auto; }
@@ -278,7 +282,7 @@ kbd { font: inherit; font-size: 12px; padding: 1px 5px; border: 1px solid var(--
 .player .btn { background: rgba(255, 255, 255, .12); border-color: transparent; color: #fff; }
 .player .btn:hover { background: rgba(255, 255, 255, .24); }
 .player-stage { flex: 1; min-height: 0; display: grid; place-items: center; }
-.player-stage video { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+.player-stage video { width: 100%; height: 100%; min-height: 0; object-fit: contain; outline: 0; }
 .player-audio { display: grid; justify-items: center; gap: 16px; width: min(92vw, 480px); }
 .cover { position: relative; width: min(66vw, 320px); aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #23262e; }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }

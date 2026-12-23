@@ -3,8 +3,8 @@
 use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, FontWeight, IntoElement, Pixels,
-    Point, SharedString, Task, Window, anchored,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, FontWeight, IntoElement,
+    SharedString, Task, Window, anchored,
     component::menu::{PopupMenu, PopupMenuItem},
     deferred, div,
     prelude::*,
@@ -40,7 +40,14 @@ impl MainWindow {
     ) {
         match event {
             DeckEvent::Play(item) => self.play(item, cx),
-            DeckEvent::Menu(item, at) => self.open_card_menu(item.clone(), *at, window, cx),
+            DeckEvent::Menu(item, at) => {
+                self.open_card_menu(item.clone(), Place::Pointer(*at), window, cx);
+            }
+            // The press has closed the menu that was open; a second one on ⋯ ends there.
+            DeckEvent::More(item, _) if self.pressed_more == Some(item.id) => {}
+            DeckEvent::More(item, at) => {
+                self.open_card_menu(item.clone(), Place::More(*at, item.id), window, cx);
+            }
             DeckEvent::CopyPath(item) => self.copy_text(&item.path, "Path copied.", cx),
             DeckEvent::Drag(item) => drag(item, window, cx),
             DeckEvent::Undo => self.undo_removal(cx),
@@ -53,7 +60,7 @@ impl MainWindow {
     fn open_card_menu(
         &mut self,
         item: MediaItem,
-        at: Point<Pixels>,
+        place: Place,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -122,14 +129,14 @@ impl MainWindow {
                     this.remove(&gone, cx);
                 }))
         });
-        self.show_menu(menu, Place::Pointer(at), window, cx);
+        self.show_menu(menu, place, window, cx);
     }
 
     /// The open card menu, at the pointer.
     pub(super) fn card_menu(&self) -> Option<AnyElement> {
         let Some(OpenMenu {
             menu,
-            place: Place::Pointer(at),
+            place: Place::Pointer(at) | Place::More(at, _),
             ..
         }) = &self.open_menu
         else {

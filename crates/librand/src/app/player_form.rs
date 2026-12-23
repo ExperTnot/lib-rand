@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use super::settings_page::{SettingsPage, long};
 use crate::{
-    dialogs::help,
+    dialogs::{error, help},
     prefs,
     theme::TEXT,
     ui::{self, CONTROL, Usable},
@@ -33,6 +33,10 @@ pub(super) struct PlayerForm {
     program: Entity<InputState>,
     arguments: Entity<InputState>,
     missing: bool,
+    /// What was in the fields when it was opened.
+    opened: [SharedString; 3],
+    /// The settings were to be closed although something here is not stored yet.
+    unsaved: bool,
 }
 
 /// Splits arguments at spaces, except inside quotes.
@@ -68,6 +72,10 @@ fn join_args(args: &[String]) -> String {
 }
 
 impl PlayerForm {
+    fn texts(&self, cx: &App) -> [SharedString; 3] {
+        [&self.name, &self.program, &self.arguments].map(|field| field.read(cx).value())
+    }
+
     fn program(&self, cx: &App) -> String {
         let program = self.program.read(cx).value();
         program.trim().trim_matches('"').to_owned()
@@ -102,6 +110,7 @@ impl SettingsPage {
             });
             cx.subscribe(&field, |this: &mut Self, _, event: &InputEvent, cx| {
                 if let (InputEvent::Change, Some(form)) = (event, &mut this.player) {
+                    form.unsaved = false;
                     let program = form.program(cx);
                     form.missing =
                         !program.is_empty() && resolve_tool(&program, &program).is_none();
@@ -111,16 +120,40 @@ impl SettingsPage {
             .detach();
             field
         };
-        let form = PlayerForm {
+        let mut form = PlayerForm {
             index,
             name: field(name, "VLC fullscreen"),
             program: field(cmd.first().cloned().unwrap_or_default(), EXAMPLE),
             arguments: field(join_args(cmd.get(1..).unwrap_or_default()), "--fullscreen"),
             missing: false,
+            opened: Default::default(),
+            unsaved: false,
         };
+        form.opened = form.texts(cx);
         form.name.update(cx, |name, cx| name.focus(window, cx));
         self.player = Some(form);
         cx.notify();
+    }
+
+    /// Whether the settings can be closed. Not while the form has something that would be
+    /// lost: then it says so.
+    pub(super) fn may_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(form) = &mut self.player else {
+            return true;
+        };
+        if form.texts(cx) == form.opened {
+            return true;
+        }
+        form.unsaved = true;
+        // Brings the form into sight.
+        let field = if form.name.read(cx).value().trim().is_empty() {
+            &form.name
+        } else {
+            &form.program
+        };
+        field.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+        false
     }
 
     /// Stores the player in the form, when it is complete, and closes the form.
@@ -242,10 +275,12 @@ impl SettingsPage {
                 cx.notify();
             },
         ));
-        let note: SharedString = if form.missing {
-            "This program was not found. Check the path.".into()
+        let note = if form.unsaved {
+            error("Save or cancel this player first.", cx)
+        } else if form.missing {
+            help("This program was not found. Check the path.", cx)
         } else {
-            "The file to play is added at the end.".into()
+            help("The file to play is added at the end.", cx)
         };
         let form = v_flex()
             .py(px(4.0))
@@ -257,7 +292,7 @@ impl SettingsPage {
                 h_flex()
                     .pl(px(88.0))
                     .gap(px(8.0))
-                    .child(help(note, cx).flex_1())
+                    .child(note.flex_1())
                     .child(cancel)
                     .child(save),
             );

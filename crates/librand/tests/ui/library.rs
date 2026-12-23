@@ -79,3 +79,14 @@ fn the_library_is_scanned_at_the_start_when_wanted(cx: &mut TestAppContext) {
         ui.has("count") && ui.label("count") == "1 item"
     });
 }
+
+#[gpui_kit::test]
+fn a_scan_tells_which_folder_it_could_not_read(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    ui.press("f5");
+    wait_until(&mut ui, |ui| ui.toast().is_some());
+    let folder = home.setting("paths")[0].as_str().unwrap().to_owned();
+    assert!(ui.toast().unwrap().contains(&folder), "{:?}", ui.toast());
+    assert_eq!(ui.label("count"), "40 items");
+}

@@ -359,7 +359,7 @@ impl Card<'_> {
                     cx.stop_propagation();
                     window.prevent_default();
                     let at = event.position + point(px(-size / 2.0), px(size / 2.0));
-                    deck.open_menu(index, at, cx);
+                    deck.open_more(index, at, cx);
                 }),
             )
     }

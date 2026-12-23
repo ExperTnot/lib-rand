@@ -6,7 +6,7 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, IntoElement, Render,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, IntoElement, Render,
     ScrollHandle, SharedString, TestSupportExt as _, Window,
     base::input::{InputEvent, InputState},
     component::{
@@ -379,7 +379,11 @@ impl SettingsPage {
                 cx.notify();
             }));
         let go = ui::push("confirm", yes, Usable::Yes, cx).on_click(cx.listener(
-            move |this, _, window, cx| {
+            move |this, event: &ClickEvent, window, cx| {
+                // It appears under the pointer: a double click is no answer.
+                if event.click_count() > 1 {
+                    return;
+                }
                 this.question.1 = false;
                 window.focus(&this.answer, cx);
                 act(this, cx);
@@ -696,7 +700,7 @@ impl MainWindow {
         });
         let shown = page.clone();
         window.open_dialog(cx, move |dialog, _, cx| {
-            let (entered, left) = (shown.clone(), shown.clone());
+            let (entered, asked, left) = (shown.clone(), shown.clone(), shown.clone());
             shape(dialog, px(WIDTH), cx)
                 .title(div().pl(px(24.0)).child("Settings"))
                 .px(px(0.0))
@@ -705,6 +709,9 @@ impl MainWindow {
                 .on_ok(move |_, _, cx| {
                     entered.update(cx, SettingsPage::save_player);
                     false
+                })
+                .on_cancel(move |_, window, cx| {
+                    asked.update(cx, |page, cx| page.may_close(window, cx))
                 })
                 .on_close(move |_, _, cx| left.update(cx, SettingsPage::apply_all))
         });

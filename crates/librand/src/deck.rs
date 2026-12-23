@@ -4,9 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle, TestSupportExt as _,
-    Window, div, point, prelude::*, px,
+    AnyElement, Bounds, Context, DispatchPhase, Entity, EventEmitter, FocusHandle, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle,
+    TestSupportExt as _, Window, div, point, prelude::*, px,
 };
 use librand_core::MediaItem;
 
@@ -72,6 +72,8 @@ pub enum DeckEvent {
     CopyPath(MediaItem),
     /// Bring the removed item back.
     Undo,
+    /// Its ⋯ was pressed: open or close the menu there.
+    More(MediaItem, Point<Pixels>),
     /// The pointer drags the card.
     Drag(MediaItem),
     /// The feed was scrolled or got more cards: remember it soon.
@@ -93,6 +95,10 @@ pub struct Deck {
     gone: HashMap<i64, Gone>,
     /// The card under the pressed button of the mouse, and where that was pressed.
     pressed: Option<(MediaItem, Point<Pixels>)>,
+    /// The item whose card took the last press of the mouse, and the press before it.
+    /// `None` when that press was for something else, such as a menu above the card.
+    last_press: Option<i64>,
+    press_before: Option<i64>,
 }
 
 impl EventEmitter<DeckEvent> for Deck {}
@@ -120,6 +126,8 @@ impl Deck {
             live: HashSet::new(),
             gone: HashMap::new(),
             pressed: None,
+            last_press: None,
+            press_before: None,
         }
     }
 
@@ -293,7 +301,9 @@ impl Deck {
         let Some(item) = self.pick(index, cx) else {
             return;
         };
-        if event.click_count == 2 {
+        self.last_press = Some(item.id);
+        // The first click may have closed something above the card.
+        if event.click_count == 2 && self.press_before == Some(item.id) {
             cx.emit(DeckEvent::Play(item));
         } else {
             self.pressed = Some((item, event.position));
@@ -303,6 +313,12 @@ impl Deck {
     pub fn open_menu(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
         if let Some(item) = self.pick(index, cx) {
             cx.emit(DeckEvent::Menu(item, at));
+        }
+    }
+
+    pub fn open_more(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(item) = self.pick(index, cx) {
+            cx.emit(DeckEvent::More(item, at));
         }
     }
 
@@ -396,13 +412,25 @@ impl Render for Deck {
             Content::Feed(_) => "feed",
         };
         let deck = cx.entity();
+        let pressed = deck.downgrade();
         let cards = gpui_kit::canvas(
             move |area, window, cx| {
                 let mut cards = deck.update(cx, |deck, cx| deck.draw(area, window, cx));
                 cards.prepaint_as_root(area.origin, area.size.into(), window, cx);
                 cards
             },
-            |_, mut cards, window, cx| cards.paint(window, cx),
+            move |_, mut cards, window, cx| {
+                // Before the cards and whatever is above them get the press.
+                window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture {
+                        // Fails only when the window is gone.
+                        let _ = pressed.update(cx, |deck, _| {
+                            deck.press_before = deck.last_press.take();
+                        });
+                    }
+                });
+                cards.paint(window, cx);
+            },
         );
         div()
             .size_full()

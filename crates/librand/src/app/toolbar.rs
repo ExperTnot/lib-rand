@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Animation, AnimationExt as _, App, Context, IntoElement, TestSupportExt as _, Window,
+    Animation, AnimationExt as _, App, ClickEvent, Context, IntoElement, TestSupportExt as _,
+    Window,
     component::{
         Disableable as _,
         button::{Button, ButtonVariants as _},
@@ -210,13 +211,19 @@ impl MainWindow {
             .child(
                 button
                     .aria_expanded(popup.is_some())
-                    // The open menu must not close itself first.
-                    .on_mouse_down(gpui_kit::MouseButton::Left, |_, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.toggle_menu(place, window, cx);
+                    // The press closes an open menu, so the release is too late to toggle it.
+                    .on_mouse_down(
+                        gpui_kit::MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            this.toggle_menu(place, window, cx);
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if !matches!(event, ClickEvent::Mouse(_)) {
+                            this.toggle_menu(place, window, cx);
+                        }
                     })),
             )
             .children(popup.map(|menu| div().absolute().left_0().top_full().child(menu)))

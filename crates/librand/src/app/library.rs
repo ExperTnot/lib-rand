@@ -1,6 +1,6 @@
 //! Folders, scans, and the tools and players that are installed.
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::{AppContext as _, Context, SharedString, Window};
@@ -14,7 +14,7 @@ use super::{MainWindow, View};
 use crate::{
     backend::Backend,
     dialogs::{Pick, pick_path},
-    format::thousands,
+    format::{count, thousands},
     prefs,
 };
 
@@ -23,6 +23,20 @@ const STARTING: &str = "Starting scan…";
 enum Message {
     Progress(String),
     Finished(Option<ScanOutcome>),
+}
+
+/// Tells that the library may be out of date.
+fn unreadable_note(folders: &[PathBuf]) -> String {
+    match folders {
+        [folder] => format!(
+            "Could not read {}, so nothing was removed. Is its drive connected?",
+            folder.display()
+        ),
+        _ => format!(
+            "Could not read {}, so nothing was removed. Are their drives connected?",
+            count(folders.len() as u64, "folder")
+        ),
+    }
 }
 
 /// The scanner, with its news forwarded to the window.
@@ -84,7 +98,9 @@ impl MainWindow {
     fn on_scan_done(&mut self, outcome: Option<ScanOutcome>, cx: &mut Context<Self>) {
         self.scan = None;
         self.recount(cx);
-        let changed = outcome.is_none_or(|outcome| outcome.changed + outcome.removed > 0);
+        let changed = outcome
+            .as_ref()
+            .is_none_or(|outcome| outcome.changed + outcome.removed > 0);
         match self.view {
             View::Feed => self.refresh_feed_pool(cx),
             View::Grid if self.batches.is_empty() || changed => self.render_roll(cx),
@@ -94,7 +110,9 @@ impl MainWindow {
             Some(outcome) => {
                 tracing::info!(?outcome, "Scan done");
                 // A scan that was stopped has no total.
-                if let Some(total) = outcome.total.map(thousands) {
+                if outcome.total.is_some() && !outcome.unreadable.is_empty() {
+                    self.show_toast(unreadable_note(&outcome.unreadable), 8000, cx);
+                } else if let Some(total) = outcome.total.map(thousands) {
                     self.show_toast(format!("Library updated: {total} items."), 3500, cx);
                 }
             }

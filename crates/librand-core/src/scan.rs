@@ -29,7 +29,7 @@ pub fn media_kind(name: &str) -> Option<Kind> {
 }
 
 /// What a scan did.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScanOutcome {
     /// Media files found.
     pub processed: usize,
@@ -39,6 +39,8 @@ pub struct ScanOutcome {
     pub removed: usize,
     /// Items now in the library; `None` when the scan was stopped early.
     pub total: Option<u64>,
+    /// Folders that could not be read. If there are any, nothing was dropped.
+    pub unreadable: Vec<PathBuf>,
 }
 
 struct Scan<'a> {
@@ -144,6 +146,7 @@ pub fn run_scan(
         changed,
         removed,
         total,
+        unreadable,
     })
 }
 

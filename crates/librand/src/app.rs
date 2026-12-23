@@ -40,7 +40,7 @@ use crate::{
     theme::{self, TEXT, ThemeChoice, palette},
     toast::Toast,
 };
-use menus::OpenMenu;
+use menus::{OpenMenu, Place};
 
 pub const TITLE: &str = "lib·rand";
 /// How long a running scan can hold back the end of the app.
@@ -74,6 +74,8 @@ pub struct MainWindow {
     toast: Entity<Toast>,
     view: View,
     open_menu: Option<OpenMenu>,
+    /// The item whose ⋯ menu was open when a button of the mouse went down last.
+    pressed_more: Option<i64>,
 
     /// The rolls, oldest first, and the one that is shown.
     batches: Vec<Batch>,
@@ -159,6 +161,7 @@ impl MainWindow {
             toast: cx.new(|_| Toast::default()),
             view,
             open_menu: None,
+            pressed_more: None,
             removal: None,
             batch: batches.len().saturating_sub(1),
             batches,
@@ -292,8 +295,12 @@ impl Render for MainWindow {
             Some(note) => self.empty_view(note, cx).into_any_element(),
             None => self.deck.clone().into_any_element(),
         };
-        let note_activity = cx.listener(|this, _: &gpui_kit::MouseDownEvent, _, _| {
+        let note_press = cx.listener(|this, _: &gpui_kit::MouseDownEvent, _, _| {
             this.last_active = unix_now();
+            this.pressed_more = match this.open_menu.as_ref().map(|open| open.place) {
+                Some(Place::More(_, id)) => Some(id),
+                _ => None,
+            };
         });
         let root = div().id("main-window").key_context(WINDOW).size_full();
         self.on_actions(root, cx)
@@ -303,7 +310,7 @@ impl Render for MainWindow {
             .text_color(p.text)
             .text_size(px(TEXT))
             .line_height(px(18.0))
-            .capture_any_mouse_down(note_activity)
+            .capture_any_mouse_down(note_press)
             .capture_key_down(cx.listener(|this, _, _, _| this.last_active = unix_now()))
             .on_scroll(cx.listener(|this, _, _, _| this.last_active = unix_now()))
             .on_mouse_down(MouseButton::Middle, |_, _, _| {})

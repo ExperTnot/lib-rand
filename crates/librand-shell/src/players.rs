@@ -158,14 +158,19 @@ fn executable_key(exe: &OsStr) -> OsString {
     }
 }
 
-/// Append the user's players, skipping executables that are already listed and
+/// Equal for two commands that do the same. Other arguments make another player.
+fn command_key(cmd: &[OsString]) -> Option<(OsString, Vec<OsString>)> {
+    let (exe, args) = cmd.split_first()?;
+    Some((executable_key(exe), args.to_vec()))
+}
+
+/// Append the user's players, skipping commands that are already listed and
 /// numbering names that are already taken.
 pub fn merge_custom_players(detected: Vec<Player>, custom: &[CustomPlayer]) -> Vec<Player> {
     let mut players = detected;
-    let mut executables: HashSet<OsString> = players
+    let mut commands: HashSet<_> = players
         .iter()
-        .filter_map(|player| player.cmd.first())
-        .map(|exe| executable_key(exe))
+        .filter_map(|player| command_key(&player.cmd))
         .collect();
     let mut names: HashSet<String> = players
         .iter()
@@ -179,8 +184,10 @@ pub fn merge_custom_players(detected: Vec<Player>, custom: &[CustomPlayer]) -> V
             .filter(|part| !part.trim().is_empty())
             .map(OsString::from)
             .collect();
-        let Some(exe) = cmd.first() else { continue };
-        if name.is_empty() || !executables.insert(executable_key(exe)) {
+        let Some(key) = command_key(&cmd) else {
+            continue;
+        };
+        if name.is_empty() || !commands.insert(key) {
             continue;
         }
         let mut unique = name.to_owned();
@@ -255,16 +262,18 @@ mod tests {
     }
 
     #[test]
-    fn merge_skips_listed_executables() {
+    fn merge_skips_listed_commands() {
         let merged = merge_custom_players(
             vec![player("VLC", "/bin/vlc")],
             &[
-                custom("Same", &["/bin/vlc", "--fullscreen"]),
+                custom("Same", &["/bin/vlc"]),
+                custom("Fullscreen", &["/bin/vlc", "--fullscreen"]),
+                custom("Fullscreen again", &["/bin/vlc", "--fullscreen"]),
                 custom("First", &["/opt/x"]),
                 custom("Second", &["/opt/x"]),
             ],
         );
-        assert_eq!(names(&merged), ["VLC", "First"]);
+        assert_eq!(names(&merged), ["VLC", "Fullscreen", "First"]);
     }
 
     #[cfg(windows)]

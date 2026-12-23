@@ -108,7 +108,8 @@ fn scan_indexes_media_and_drops_stale() {
             processed: 4,
             changed: 4,
             removed: 0,
-            total: Some(4)
+            total: Some(4),
+            unreadable: Vec::new(),
         }
     );
     assert_eq!(
@@ -124,7 +125,8 @@ fn scan_indexes_media_and_drops_stale() {
             processed: 3,
             changed: 0,
             removed: 1,
-            total: Some(3)
+            total: Some(3),
+            unreadable: Vec::new(),
         }
     );
     assert_ne!(library.version(), version);
@@ -256,6 +258,7 @@ fn a_file_below_two_roots_counts_twice_but_is_written_once() {
             changed,
             removed: 0,
             total: Some(4),
+            unreadable: Vec::new(),
         };
         assert_eq!(outcome, expected);
     }

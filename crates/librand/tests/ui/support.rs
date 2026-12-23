@@ -3,7 +3,8 @@
 use std::{fs, path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, Role, TestAppContext, Window,
+    AnyWindowHandle, App, AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, TestAppContext, Window,
     base::Root,
     px, size,
     test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
@@ -186,6 +187,43 @@ impl Ui<'_> {
     pub fn click(&mut self, id: impl Into<gpui_kit::ElementId>) {
         self.update(|window, cx| window.click(id, cx));
         self.settle();
+    }
+
+    /// Presses and releases the left button; a frame is drawn in between, as in the real app.
+    /// `count` is 2 for the second click of a double click.
+    pub fn click_at(&mut self, position: Point<Pixels>, count: usize) {
+        let (button, modifiers) = (MouseButton::Left, Modifiers::default());
+        let moved = PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            pressed_button: None,
+            modifiers,
+        });
+        let down = PlatformInput::MouseDown(MouseDownEvent {
+            button,
+            position,
+            modifiers,
+            click_count: count,
+            first_mouse: false,
+        });
+        let up = PlatformInput::MouseUp(MouseUpEvent {
+            button,
+            position,
+            modifiers,
+            click_count: count,
+        });
+        for event in [moved, down, up] {
+            self.update(|window, cx| window.dispatch_event(event, cx));
+            self.settle();
+        }
+    }
+
+    pub fn double_click_at(&mut self, position: Point<Pixels>) {
+        self.click_at(position, 1);
+        self.click_at(position, 2);
+    }
+
+    pub fn center(&mut self, id: impl Into<gpui_kit::ElementId>) -> Point<Pixels> {
+        self.find(id).bounds().center()
     }
 
     pub fn click_label(&mut self, label: &str) {

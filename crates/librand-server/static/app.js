@@ -162,6 +162,7 @@ function setOnline(online) {
       refreshCount();
       if (F && F.failed) retryFeed();
       if (S.view === "grid" && !S.roll && S.server.rolls) loadRoll(-1);
+      if (Object.keys(unsaved).length) saveSettings({});
     }
   } else if (S.server) {
     message("No connection to the server. Trying again…", { ms: 0 });
@@ -182,9 +183,11 @@ async function poll() {
   clearTimeout(pollTimer);
   if (!S.server) { await boot(); return; }
   try {
-    const before = S.server;
-    S.server = await api("GET", "/api/state");
-    S.settings = { ...S.server.settings };
+    const before = S.server, count = saves;
+    const now = await api("GET", "/api/state");
+    if (count !== saves) now.settings = S.server.settings; // saved since that was asked
+    S.server = now;
+    S.settings = { ...S.server.settings, ...unsaved };
     applyTheme();
     if (before.total !== S.server.total) { refreshCount(); if (F && !F.placed.length) retryFeed(); }
     if (before.scan.running && !S.server.scan.running) {
@@ -216,6 +219,7 @@ function openLayer(node, { onClose, focus } = {}) {
   const entry = { node, onClose, restore: document.activeElement };
   D.layer.appendChild(node);
   layers.push(entry);
+  lockScroll();
   D.app.inert = true;
   const target = focus || focusables(node)[0];
   if (target) target.focus({ preventScroll: true });
@@ -223,11 +227,22 @@ function openLayer(node, { onClose, focus } = {}) {
   return () => closeLayer(entry);
 }
 
+/* A mouse wheel would scroll the cards under a layer. The width of the scroll bar is kept
+   free, so that nothing moves. */
+function lockScroll() {
+  if (isTouch) return;
+  const page = document.documentElement, lock = layers.length > 0;
+  if (lock === (page.style.overflow === "hidden")) return;
+  document.body.style.paddingRight = lock ? `${innerWidth - page.clientWidth}px` : "";
+  page.style.overflow = lock ? "hidden" : "";
+}
+
 function closeLayer(entry) {
   const i = layers.indexOf(entry);
   if (i < 0) return;
   layers.splice(i, 1);
   D.app.inert = layers.length > 0;
+  lockScroll();
   if (entry.onClose) entry.onClose();
   entry.node.remove();
   if (entry.restore && entry.restore.isConnected) entry.restore.focus({ preventScroll: true });
@@ -246,7 +261,8 @@ function trapTab(e, node) {
   }
 }
 
-/* kind: "menu" (beside `at` on a PC), "side" (below the top bar's end), "page" (everything).
+/* kind: "menu" (beside `at` on a PC, or above `at.above` when there is no room below),
+   "side" (below the top bar's end), "page" (everything).
    Menus and side lists come from the bottom on a phone. */
 function sheet({ title, sub = "", body = "", kind = "menu", at }) {
   const page = kind === "page";
@@ -271,7 +287,8 @@ function sheet({ title, sub = "", body = "", kind = "menu", at }) {
     const box = $(".sheet", node);
     node.classList.add("beside");
     box.style.left = `${Math.max(8, Math.min(at.x, innerWidth - box.offsetWidth - 8))}px`;
-    box.style.top = `${Math.max(8, Math.min(at.y, innerHeight - box.offsetHeight - 8))}px`;
+    const room = innerHeight - box.offsetHeight - 8, above = at.above - box.offsetHeight;
+    box.style.top = `${at.y > room && above >= 8 ? above : Math.max(8, Math.min(at.y, room))}px`;
   }
   return Object.assign(entry, { node, body: content, close });
 }
@@ -357,9 +374,30 @@ function applyTheme() {
   $('meta[name="theme-color"]').content = dark ? "#17181d" : "#ffffff";
 }
 
+/* What the server did not take yet. It is sent again when the connection is back. */
+const unsaved = {};
+let saves = 0;
+
 async function saveSettings(values) {
   Object.assign(S.settings, values);
-  try { await api("POST", "/api/settings", values); } catch (err) { fail(err); }
+  Object.assign(unsaved, values);
+  const sent = { ...unsaved };
+  const settle = () => { for (const key in sent) if (unsaved[key] === sent[key]) delete unsaved[key]; };
+  try {
+    await api("POST", "/api/settings", sent);
+    saves += 1;
+    Object.assign(S.server.settings, sent);
+    settle();
+  } catch (err) {
+    if (err.status === 0) message("No connection to the server. Your change will be saved when it is back.", { ms: 0 });
+    if (err.status === 0 || err.status === 401) return;
+    settle();
+    S.settings = { ...S.server.settings, ...unsaved };
+    applyTheme();
+    applyDetails();
+    if (settingsPage) drawSettings();
+    fail(err);
+  }
 }
 
 /* ================================================================ filters */
@@ -806,7 +844,7 @@ async function openCardMenu(index, at) {
   if (!item || isGone(item)) return;
   const list = el('<div class="menu-list"></div>');
   const r = cardAt(index).getBoundingClientRect();
-  const s = sheet({ title: item.title, sub: itemFacts(item), body: list, at: at || { x: r.left + 8, y: r.top + 8 } });
+  let s;
   const add = (html, run) => {
     const node = el(html);
     if (run) node.addEventListener("click", () => { s.close(); run(); });
@@ -821,8 +859,9 @@ async function openCardMenu(index, at) {
   button("Copy path", () => copyText(itemPath(item), "Path"));
   button("Copy file name", () => copyText(item.name, "File name"));
   button("Remove from library", () => removeItem(index), "danger");
-  const first = $(".item", list);
-  first.focus({ preventScroll: true });
+  // Once the list is complete: its height decides where the menu goes.
+  s = sheet({ title: item.title, sub: itemFacts(item), body: list, at: at || { x: r.left + 8, y: r.top + 8 } });
+  $(".item", list).focus({ preventScroll: true });
 }
 
 /* --- removing ----------------------------------------------------------------------- */
@@ -887,6 +926,16 @@ async function commitRemoval() {
 
 /* ================================================================= player */
 
+/* Why a file does not arrive; empty when it does. The browser does not tell. */
+async function whyNot(item) {
+  const lost = "The connection to the server was lost.";
+  try {
+    const { ok, status } = await fetch(item.file, { method: "HEAD", cache: "no-store" });
+    if (ok) return "";
+    return status >= 502 && status <= 504 ? lost : "The server could not read this file. It may have been moved, or its drive is not connected.";
+  } catch { return lost; }
+}
+
 function openPlayer(index) {
   const node = el(`
     <div class="player" role="dialog" aria-modal="true" aria-label="Player">
@@ -911,7 +960,9 @@ function openPlayer(index) {
     return items[i] ? i : -1;
   };
 
-  function show(i) {
+  /* The keyboard goes to the video or song, unless one of the buttons was used with it.
+     `from`: where to start, in seconds. */
+  function show(i, byKey = false, from = 0) {
     const item = shownItems()[i];
     if (!item) return;
     current = i;
@@ -921,10 +972,13 @@ function openPlayer(index) {
     prev.disabled = beside(-1) < 0;
     next.disabled = beside(1) < 0;
     $(".player-foot", node).innerHTML = APPS.map(([, name, url]) => `<a class="btn" href="${esc(url(item))}">Open in ${name}</a>`).join("");
-    const cannot = () => {
-      stage.innerHTML = `<div class="player-error"><p>${esc(cannotPlay(item))}</p><a class="btn" href="${esc(downloadUrl(item))}" download>Download</a></div>`;
+    const cannot = (text, retry) => {
+      stage.innerHTML = `<div class="player-error"><p role="alert">${esc(text)}</p>${retry ? '<button class="btn" type="button">Try again</button>' : `<a class="btn" href="${esc(downloadUrl(item))}" download>Download</a>`}</div>`;
+      if (retry) $("button", stage).addEventListener("click", retry);
+      const button = document.activeElement;
+      if (!node.contains(button) || button.disabled) $("[data-close]", node).focus();
     };
-    if (!canPlay(item)) { cannot(); return; }
+    if (!canPlay(item)) { cannot(cannotPlay(item)); return; }
     const media = document.createElement(item.kind);
     stage.innerHTML = "";
     if (item.kind === "video") {
@@ -947,16 +1001,29 @@ function openPlayer(index) {
       storeSet("muted", media.muted);
     });
     media.src = item.file;
-    media.addEventListener("error", () => { if (stage.contains(media)) cannot(); });
+    media.tabIndex = 0;
+    const button = document.activeElement;
+    if (!byKey || !node.contains(button) || button.disabled) media.focus({ preventScroll: true });
+    if (from) media.currentTime = from;
+    media.addEventListener("error", async () => {
+      const at = media.currentTime || from;
+      const problem = await whyNot(item);
+      if (!stage.contains(media)) return;
+      if (!problem) cannot("This file could not be played. It may be damaged, or hold a format that this browser does not know.");
+      else cannot(problem, async () => { await freshItem(i).catch(fail); if (current === i) show(i, false, at); });
+    });
     media.play().catch(() => { /* the browser wants a tap first; the controls are there */ });
   }
 
   const close = openLayer(node, { onClose: () => { stage.innerHTML = ""; } });
   const layer = topLayer();
-  layer.go = (delta) => show(beside(delta));
+  layer.go = (delta, byKey) => show(beside(delta), byKey);
+  for (const type of ["keydown", "keyup"]) {
+    node.addEventListener(type, (e) => onPlayerKey(e, $("video, audio", stage)), true);
+  }
   $("[data-close]", node).addEventListener("click", close);
-  prev.addEventListener("click", () => layer.go(-1));
-  next.addEventListener("click", () => layer.go(1));
+  prev.addEventListener("click", (e) => layer.go(-1, !e.detail));
+  next.addEventListener("click", (e) => layer.go(1, !e.detail));
   $("[data-more]", node).addEventListener("click", () => { close(); openCardMenu(current); });
   show(index);
 }
@@ -990,7 +1057,8 @@ function askFirst(button, question, okText, run) {
     const [no, yes] = $$("button", ask);
     const back = () => { ask.replaceWith(button); button.focus(); };
     no.addEventListener("click", back);
-    yes.addEventListener("click", async () => {
+    yes.addEventListener("click", async (e) => {
+      if (e.detail > 1) return; // it appears under the pointer: a double click is no answer
       yes.disabled = true;
       try { await run(); } catch (err) { fail(err); }
       if (ask.isConnected) back();
@@ -1089,14 +1157,11 @@ function drawSettings() {
   folderActions.append(add, scan, el('<span class="note" role="status" data-stats></span>'));
 
   const byTime = st.karma_mode === "time";
-  const thumbs = row("Stored thumbnails", "…", button("Delete"));
-  $("button", thumbs).addEventListener("click", async () => {
-    try {
-      await api("POST", "/api/thumbs/clear");
-      drawSettings();
-      if (S.view === "grid" && S.roll) renderRoll();
-    } catch (err) { fail(err); }
-  });
+  const thumbs = row("Stored thumbnails", "…", askFirst(button("Delete"), "Delete all thumbnails?", "Delete", async () => {
+    await api("POST", "/api/thumbs/clear");
+    drawSettings();
+    if (S.view === "grid" && S.roll) renderRoll();
+  }));
   const prepare = checkRow("Make all thumbnails in advance", "Needs disk space, and hours for a large library", "thumb_prepare");
   api("GET", "/api/thumbs/stats").then((cache) => {
     $("small", thumbs).textContent = `${plural(cache.count, "file")}, ${fmtSize(cache.bytes)}`;
@@ -1149,6 +1214,7 @@ function shortcutsHTML() {
   return `<dl class="keys">${[
     ["R", "Roll, or shuffle the feed"], ["/", "Search"], ["Enter", "In the search: roll"], ["P N", "Previous and next roll, or item in the player"],
     ["H", "Past rolls"], ["← ↑ ↓ →", "Move between the cards"], ["Enter", "Play the card"], ["Shift+F10", "Menu of the card"],
+    ["Space", "In the player: play or pause"], ["← →", "In the player: 5 seconds back or on"],
     ["Ctrl+C", "Copy the path of the card"], ["Esc", "Close, or clear the search"], ["?", "Keyboard shortcuts"],
     ["|", "In the search: or, as in beach | snow"],
   ].map(([keys, what]) => `<div><dt>${keys.split(" ").map((k) => `<kbd>${k}</kbd>`).join(" ")}</dt><dd>${what}</dd></div>`).join("")}</dl>`;
@@ -1907,6 +1973,22 @@ function onLayerKey(e, top, typing) {
   items[to].focus();
 }
 
+/* Browsers have keys of their own for a focused video, on the press or the release, so
+   these must not get there. Space on a button of the player presses that button. */
+function onPlayerKey(e, media) {
+  if (!media || e.ctrlKey || e.metaKey || e.altKey) return;
+  const by = { ArrowLeft: -5, ArrowRight: 5 }[e.key];
+  if (!by && (e.key !== " " || e.target.closest("button, a"))) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.type === "keyup") return;
+  if (by) {
+    if (media.duration) media.currentTime = Math.max(0, Math.min(media.currentTime + by, media.duration));
+  } else if (!e.repeat) {
+    if (media.paused) media.play().catch(() => {}); else media.pause();
+  }
+}
+
 function showShortcuts() { sheet({ title: "Keyboard shortcuts", body: shortcutsHTML() }); }
 
 /* =================================================================== login */
@@ -1977,7 +2059,7 @@ function bindDom() {
     const i = indexOf(e);
     if (i < 0 || afterPress()) return;
     const more = e.target.closest(".more");
-    if (more) { const r = more.getBoundingClientRect(); openCardMenu(i, { x: r.left, y: r.bottom + 4 }); }
+    if (more) { const r = more.getBoundingClientRect(); openCardMenu(i, { x: r.left, y: r.bottom + 4, above: r.top - 4 }); }
     else if (e.target.closest(".open")) activate(i);
   });
   D.main.addEventListener("contextmenu", (e) => {
@@ -2049,7 +2131,7 @@ async function boot() {
     schedulePoll();
     return;
   }
-  S.settings = { ...S.server.settings };
+  S.settings = { ...S.server.settings, ...unsaved };
   applyTheme();
   applyDetails();
   fillCardChoice();

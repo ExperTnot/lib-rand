@@ -17,7 +17,7 @@ const STOP_WAIT: Duration = Duration::from_secs(10);
 const FAILED: &str = "Scan failed — see the log.";
 
 /// What a [`Scanner`] tells its owner, from the scan thread.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub enum ScanEvent<'a> {
     Progress(&'a str),
     /// No more scans are queued. Holds the last pass's result with the changes of all
@@ -137,7 +137,9 @@ impl Shared {
     fn run(&self) {
         let mut outcome = self.scan_once();
         while self.next_pass() {
-            let (changed, removed) = outcome.map_or((0, 0), |done| (done.changed, done.removed));
+            let (changed, removed) = outcome
+                .as_ref()
+                .map_or((0, 0), |done| (done.changed, done.removed));
             outcome = self.scan_once().map(|last| ScanOutcome {
                 changed: changed + last.changed,
                 removed: removed + last.removed,

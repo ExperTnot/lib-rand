@@ -220,3 +220,45 @@ fn the_row_with_the_keyboard_focus_is_in_sight(cx: &mut TestAppContext) {
     let field = ui.find("ffmpeg_path").bounds();
     assert!(page.contains(&field.center()), "{field:?} in {page:?}");
 }
+
+#[gpui_kit::test]
+fn a_double_click_does_not_answer_a_question(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    home.set(json!({ "paths": ["/a", "/b"] }));
+    let mut ui = settings(&home, cx);
+    let button = ui.center("remove /b");
+    ui.double_click_at(button);
+    assert!(ui.has("confirm"));
+    assert_eq!(home.setting("paths"), json!(["/a", "/b"]));
+    let confirm = ui.center("confirm");
+    ui.click_at(confirm, 1);
+    assert_eq!(home.setting("paths"), json!(["/a"]));
+}
+
+#[gpui_kit::test]
+fn settings_stay_open_while_a_player_is_not_saved(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = settings(&home, cx);
+    // An untouched form holds nothing back.
+    ui.click("add-player");
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+
+    ui.wait(Duration::from_millis(500));
+    ui.press("ctrl-,");
+    ui.click("add-player");
+    ui.type_text("Cinema");
+    ui.press("escape");
+    assert!(ui.has("settings-page"));
+    let beside = gpui_kit::point(gpui_kit::px(20.0), gpui_kit::px(800.0));
+    ui.click_at(beside, 1);
+    assert!(ui.has("settings-page"));
+    ui.click("close");
+    assert!(ui.has("settings-page"));
+    assert_eq!(ui.find("player-name").value(), Some("Cinema"));
+
+    ui.click("cancel-player");
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+    assert_eq!(home.setting("custom_players"), json!([]));
+}
