@@ -12,7 +12,7 @@ use librand::{
     actions,
     app::MainWindow,
     args::{Args, Paths},
-    data::Data,
+    backend::Backend,
 };
 use librand_core::library::FoundFile;
 use librand_core::{Kind, Library, MediaItem, SettingsStore, ThumbOptions};
@@ -115,7 +115,7 @@ impl Home {
             maker: Some(Arc::new(|_: &MediaItem, _: &Path, _| false)),
             ..ThumbOptions::default()
         };
-        let data = Data::open_with(self.paths(), settings, options).unwrap();
+        let data = Backend::open_with(self.paths(), settings, options).unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
             actions::bind_keys(cx);

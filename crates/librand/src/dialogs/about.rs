@@ -1,8 +1,8 @@
 //! Name, version and the folders of the app.
 
-use std::path::{Path, PathBuf};
+use std::{path::Path, rc::Rc};
 
-use gpui_kit::{App, AppContext as _, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{App, SharedString, Window, div, prelude::*, px};
 
 use super::{muted, page_title, show};
 use crate::{
@@ -12,27 +12,16 @@ use crate::{
     ui::{self, Usable},
 };
 
-fn open_folder(folder: PathBuf, cx: &App) {
-    cx.background_spawn(async move {
-        let opened = std::fs::create_dir_all(&folder)
-            .map_err(anyhow::Error::from)
-            .and_then(|()| Ok(librand_shell::open_folder(&folder)?));
-        if let Err(error) = opened {
-            tracing::warn!(folder = %folder.display(), %error, "Could not open a folder");
-        }
-    })
-    .detach();
-}
-
-fn folder_row(
+fn folder_row<F: Fn(&Path, &mut App) + 'static>(
     id: &'static str,
     name: &'static str,
     tip: &'static str,
     folder: &Path,
+    open: &Rc<F>,
     cx: &App,
-) -> impl IntoElement + use<> {
+) -> impl IntoElement + use<F> {
     let shown = SharedString::from(folder.display().to_string());
-    let folder = folder.to_owned();
+    let (folder, open) = (folder.to_owned(), Rc::clone(open));
     div()
         .flex()
         .items_center()
@@ -50,11 +39,18 @@ fn folder_row(
         .child(
             ui::tool(id, Icon::External, tip, Usable::Yes, cx)
                 .size(px(28.0))
-                .on_click(move |_, _, cx| open_folder(folder.clone(), cx)),
+                .on_click(move |_, _, cx| open(&folder, cx)),
         )
 }
 
-pub fn open(paths: &Paths, window: &mut Window, cx: &mut App) {
+/// Shows the dialog; `open_folder` opens a folder in the file manager.
+pub fn open(
+    paths: &Paths,
+    open_folder: impl Fn(&Path, &mut App) + 'static,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let open_folder = Rc::new(open_folder);
     let (data, logs) = (paths.data.clone(), paths.logs());
     let content = move |_: &mut Window, cx: &mut App| {
         div()
@@ -90,6 +86,7 @@ pub fn open(paths: &Paths, window: &mut Window, cx: &mut App) {
                         "Data folder",
                         "Open data folder",
                         &data,
+                        &open_folder,
                         cx,
                     ))
                     .child(folder_row(
@@ -97,6 +94,7 @@ pub fn open(paths: &Paths, window: &mut Window, cx: &mut App) {
                         "Log folder",
                         "Open log folder",
                         &logs,
+                        &open_folder,
                         cx,
                     )),
             )

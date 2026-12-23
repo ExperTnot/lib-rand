@@ -154,19 +154,41 @@ fn show(
     });
 }
 
-/// Lets the user choose a program for a field.
-fn pick_program(field: &Entity<InputState>, prompt: &'static str, window: &Window, cx: &App) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    Folder,
+    Program,
+}
+
+/// Lets the user choose a folder or a program in the dialog of the system.
+pub fn pick_path(
+    what: Pick,
+    prompt: &'static str,
+    cx: &App,
+) -> impl Future<Output = Option<String>> + use<> {
     let answer = cx.prompt_for_paths(PathPromptOptions {
-        files: true,
-        directories: false,
+        files: what == Pick::Program,
+        directories: what == Pick::Folder,
         multiple: false,
         prompt: Some(prompt.into()),
     });
+    async move {
+        let chosen = answer
+            .await
+            .ok()?
+            .inspect_err(|error| tracing::warn!(%error, "Could not ask for a path"))
+            .ok()??;
+        Some(norm_path(&chosen.first()?.to_string_lossy()))
+    }
+}
+
+/// Lets the user choose a program for a field.
+fn pick_program(field: &Entity<InputState>, prompt: &'static str, window: &Window, cx: &App) {
+    let program = pick_path(Pick::Program, prompt, cx);
     let field = field.downgrade();
     window
         .spawn(cx, async move |cx| {
-            let chosen = answer.await.ok()?.ok()??.into_iter().next()?;
-            let program = norm_path(&chosen.to_string_lossy());
+            let program = program.await?;
             // Fails only when the dialog is gone.
             let _ = field.update_in(cx, |field, window, cx| {
                 field.set_value(program, window, cx);

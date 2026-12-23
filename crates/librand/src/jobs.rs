@@ -35,10 +35,10 @@ impl Jobs {
     }
 
     /// Like [`Jobs::post`], with an answer; `None` when the job did not get to run.
-    pub fn run<R: Send + 'static>(
+    pub fn run<R: Send + 'static, J: FnOnce() -> R + Send + 'static>(
         &self,
-        job: impl FnOnce() -> R + Send + 'static,
-    ) -> impl Future<Output = Option<R>> + 'static {
+        job: J,
+    ) -> impl Future<Output = Option<R>> + use<R, J> {
         let (sender, answer) = oneshot::channel();
         self.post(move || {
             // The asker may have lost interest.

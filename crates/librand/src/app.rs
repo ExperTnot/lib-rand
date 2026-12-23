@@ -10,7 +10,7 @@ mod search;
 mod settings;
 mod toolbar;
 
-use std::{sync::Arc, time::Duration};
+use std::{fmt, sync::Arc, time::Duration};
 
 use futures::future::select;
 use gpui_kit::{
@@ -21,27 +21,22 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use librand_core::{Batch, MediaItem, Scanner, Thumbnails, roll::valid_preset, unix_now};
+use librand_core::{Batch, MediaItem, Scanner, roll::valid_preset, unix_now};
 use librand_shell::Player;
 
 use crate::{
     actions::WINDOW,
-    args::Paths,
     backend::{Backend, Counts},
     bounds,
     card::Details,
-    data::Data,
-    deck::DeckEvent,
-    feed::{FeedEvent, FeedView},
+    deck::{Deck, DeckEvent},
     format::Roots,
-    grid::GridView,
     images::Images,
     jobs::Jobs,
     prefs::Prefs,
     theme::{self, TEXT, ThemeChoice, palette},
     toast::Toast,
 };
-use empty::EmptyKind;
 use menus::OpenMenu;
 
 pub const TITLE: &str = "lib·rand";
@@ -65,20 +60,17 @@ impl View {
 }
 
 pub struct MainWindow {
-    paths: Paths,
     prefs: Prefs,
     backend: Arc<Backend>,
-    thumbs: Arc<Thumbnails>,
     jobs: Jobs,
 
-    grid: Entity<GridView>,
-    feed: Entity<FeedView>,
+    /// The cards of the grid or the feed.
+    deck: Entity<Deck>,
     images: Entity<Images>,
     search: Entity<InputState>,
     toast: Entity<Toast>,
     view: View,
     open_menu: Option<OpenMenu>,
-    empty_kind: Option<EmptyKind>,
 
     /// The rolls, oldest first, and the one that is shown.
     batches: Vec<Batch>,
@@ -86,11 +78,11 @@ pub struct MainWindow {
     /// The items of that roll that are still in the library, shown in pages.
     items: Vec<MediaItem>,
     page: usize,
+    /// Rows and columns of a page.
+    preset: (u32, u32),
 
-    counts: Counts,
-    /// Whether `counts` was read from the library already.
-    counted: bool,
-    roots: Arc<Roots>,
+    /// `None` until the library was counted.
+    counts: Option<Counts>,
     scanner: Arc<Scanner>,
     /// Progress of the running scan.
     scan: Option<SharedString>,
@@ -120,21 +112,15 @@ struct Tasks {
 }
 
 impl MainWindow {
-    pub fn new(data: Data, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let Data {
-            paths,
-            backend,
-            thumbs,
-        } = data;
+    pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let backend = Arc::new(backend);
         let jobs = Jobs::new(cx.background_executor());
         let prefs = Prefs::new(Arc::clone(&backend.settings), jobs.clone());
         theme::apply(ThemeChoice::from_key(prefs.text("theme")), cx);
-        let roots = Arc::new(Roots::new(&prefs.texts("paths")));
+        let roots = Roots::new(&prefs.texts("paths"));
         let details = Details::from_key(prefs.text("card_details"));
-        let images = Images::new(Arc::clone(&thumbs), cx);
-        let preset = valid_preset(prefs.get("grid_rows"), prefs.get("grid_cols"));
-        let grid = cx.new(|cx| GridView::new(&images, preset, details, cx));
-        let feed = cx.new(|cx| FeedView::new(&images, Arc::clone(&roots), details, cx));
+        let images = cx.new(|cx| Images::new(Arc::clone(&backend.thumbs), cx));
+        let deck = cx.new(|cx| Deck::new(&images, roots, details, cx));
         let search =
             cx.new(|cx| InputState::new(window, cx).placeholder("Search titles and folders"));
         let batches = backend.batches();
@@ -144,15 +130,8 @@ impl MainWindow {
             View::Grid
         };
         let subscriptions = vec![
-            cx.subscribe_in(&grid, window, |this, _, event, window, cx| {
+            cx.subscribe_in(&deck, window, |this, _, event: &DeckEvent, window, cx| {
                 this.on_deck(event, window, cx);
-            }),
-            cx.subscribe_in(&feed, window, |this, _, event: &DeckEvent, window, cx| {
-                this.on_deck(event, window, cx);
-            }),
-            cx.subscribe(&feed, |this, _, event: &FeedEvent, cx| match event {
-                FeedEvent::Changed => this.save_feed_soon(cx),
-                FeedEvent::Empty => this.show_empty_state(cx),
             }),
             cx.subscribe_in(
                 &search,
@@ -172,25 +151,20 @@ impl MainWindow {
         ];
         let scanner = library::scanner(&backend, cx);
         let mut this = Self {
-            paths,
             backend,
-            thumbs,
             jobs,
-            grid,
-            feed,
+            deck,
             images,
             search,
             toast: cx.new(|_| Toast::default()),
             view,
             open_menu: None,
-            empty_kind: None,
             batch: batches.len().saturating_sub(1),
             batches,
             items: Vec::new(),
             page: 0,
-            counts: Counts::default(),
-            counted: false,
-            roots,
+            preset: valid_preset(prefs.get("grid_rows"), prefs.get("grid_cols")),
+            counts: None,
             scanner,
             scan: None,
             detected: Vec::new(),
@@ -225,6 +199,30 @@ impl MainWindow {
         }
     }
 
+    /// Runs `job` in the background after the ones before it, and hands its answer to
+    /// `then`; `None` means there is nothing to do. Dropping the task forgets the answer.
+    fn ask<R: Send + 'static>(
+        &self,
+        job: impl FnOnce(&Backend) -> Option<R> + Send + 'static,
+        then: impl FnOnce(&mut Self, R, &mut Context<Self>) + 'static,
+        cx: &Context<Self>,
+    ) -> Task<()> {
+        let backend = Arc::clone(&self.backend);
+        let answer = self.jobs.run(move || job(&backend));
+        cx.spawn(async move |this, cx| {
+            if let Some(answer) = answer.await.flatten() {
+                // Fails only when the window is gone.
+                let _ = this.update(cx, |this, cx| then(this, answer, cx));
+            }
+        })
+    }
+
+    /// Runs `job` in the background after the ones before it.
+    fn post(&self, job: impl FnOnce(&Backend) + Send + 'static) {
+        let backend = Arc::clone(&self.backend);
+        self.jobs.post(move || job(&backend));
+    }
+
     pub fn show_toast(&self, text: impl Into<SharedString>, ms: u64, cx: &mut Context<Self>) {
         self.toast.update(cx, |toast, cx| {
             toast.show(text, Duration::from_millis(ms), cx);
@@ -238,10 +236,7 @@ impl MainWindow {
     }
 
     fn view_focus(&self, cx: &App) -> FocusHandle {
-        match self.view {
-            View::Grid => self.grid.focus_handle(cx),
-            View::Feed => self.feed.focus_handle(cx),
-        }
+        self.deck.read(cx).focus.clone()
     }
 
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -263,8 +258,8 @@ impl MainWindow {
         self.prefs
             .set("win_bounds", bounds::to_setting(window.window_bounds()));
         self.tasks = Tasks::default();
-        let (scanner, thumbs) = (Arc::clone(&self.scanner), Arc::clone(&self.thumbs));
-        self.jobs.post(move || thumbs.stop());
+        let scanner = Arc::clone(&self.scanner);
+        self.post(|backend| backend.thumbs.stop());
         let saved = self.jobs.run(|| ());
         let scanned = cx.background_spawn(async move { scanner.stop() });
         let patience = cx.background_executor().timer(SCAN_PATIENCE);
@@ -276,6 +271,13 @@ impl MainWindow {
             })
             .detach();
     }
+}
+
+/// The result, or a line in the log about what could not be done.
+fn logged<T>(task: &str, result: Result<T, impl fmt::Display>) -> Option<T> {
+    result
+        .inspect_err(|error| tracing::error!(%error, "Could not {task}"))
+        .ok()
 }
 
 impl Focusable for MainWindow {
@@ -290,9 +292,9 @@ impl Render for MainWindow {
         let width = f32::from(window.viewport_size().width);
         let bars = toolbar::Bars::new(width, self);
         let toast_gap = if bars.bottom { 14.0 + 41.0 } else { 14.0 };
-        let view = match self.view {
-            View::Grid => self.grid.clone().into_any_element(),
-            View::Feed => self.feed.clone().into_any_element(),
+        let view = match self.empty_note(cx) {
+            Some(note) => self.empty_view(note, cx).into_any_element(),
+            None => self.deck.clone().into_any_element(),
         };
         let note_activity = cx.listener(|this, _: &gpui_kit::MouseDownEvent, _, _| {
             this.last_active = unix_now();

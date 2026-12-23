@@ -1,11 +1,11 @@
 //! Search and type filters.
 
-use std::{sync::Arc, time::Duration};
+use std::time::Duration;
 
 use gpui_kit::{App, Context, Window};
 use librand_core::{Filters, Kind};
 
-use super::{MainWindow, View, feed_memory::Start};
+use super::{MainWindow, View, feed_memory::Start, logged};
 use crate::feed_model::filters_key;
 
 /// Typing has to pause this long before the search runs.
@@ -49,27 +49,20 @@ impl MainWindow {
     /// Updates how many items there are and how many match.
     pub(super) fn recount(&mut self, cx: &mut Context<Self>) {
         cx.notify();
-        let backend = Arc::clone(&self.backend);
         let filters = self.filters(cx);
-        let counts = self.jobs.run(move || backend.counts(&filters));
-        self.tasks.count = Some(cx.spawn(async move |this, cx| {
-            let counts = match counts.await {
-                Some(Ok(counts)) => counts,
-                Some(Err(error)) => {
-                    tracing::error!(%error, "Could not count the library");
-                    return;
-                }
-                None => return,
-            };
-            let _ = this.update(cx, |this, cx| {
-                let old = std::mem::replace(&mut this.counts, counts);
-                let first = !std::mem::replace(&mut this.counted, true);
-                if (first || old.total != counts.total) && this.empty_kind.is_some() {
-                    this.show_empty_state(cx);
-                }
+        self.tasks.count = Some(self.ask(
+            move |backend| logged("count the library", backend.counts(&filters)),
+            |this, counts, cx| {
+                this.counts = Some(counts);
                 cx.notify();
-            });
-        }));
+            },
+            cx,
+        ));
+    }
+
+    /// Items in the library; 0 until it was counted.
+    pub(super) fn total(&self) -> u64 {
+        self.counts.map_or(0, |counts| counts.total)
     }
 
     pub(super) fn toggle_case(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -157,24 +150,10 @@ impl MainWindow {
             self.filters_changed(window, cx);
         } else if self.filters_dirty(cx) {
             self.reset_filters(window, cx);
-        } else if self.has_selection(cx) {
-            self.clear_selection(cx);
+        } else if self.deck.read(cx).has_selection() {
+            self.deck.update(cx, |deck, cx| deck.clear_selection(cx));
         } else {
             self.focus_view(window, cx);
-        }
-    }
-
-    fn has_selection(&self, cx: &App) -> bool {
-        match self.view {
-            View::Grid => self.grid.read(cx).selected().is_some(),
-            View::Feed => self.feed.read(cx).selected().is_some(),
-        }
-    }
-
-    fn clear_selection(&self, cx: &mut Context<Self>) {
-        match self.view {
-            View::Grid => self.grid.update(cx, |grid, cx| grid.clear_selection(cx)),
-            View::Feed => self.feed.update(cx, |feed, cx| feed.clear_selection(cx)),
         }
     }
 }

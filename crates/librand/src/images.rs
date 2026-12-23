@@ -5,20 +5,18 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
 };
 
-use futures::{StreamExt, channel::mpsc};
-use gpui_kit::{App, AppContext, Context, DevicePixels, Entity, EventEmitter, RenderImage, Size};
+use futures::channel::oneshot;
+use gpui_kit::{
+    App, AppContext as _, Context, DevicePixels, EventEmitter, RenderImage, Size, Task,
+};
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageReader,
     imageops::{self, FilterType},
 };
 use librand_core::{MediaItem, Priority, ThumbOutcome, Thumbnails, Ticket, media::jpeg_size};
-use parking_lot::Mutex;
 
 use crate::jobs::Jobs;
 
@@ -80,77 +78,39 @@ pub struct Measured {
     pub ratio: Option<f64>,
 }
 
-/// One request to the engine; taken back when dropped.
-#[derive(Default)]
-struct Request(Arc<RequestState>);
-
-#[derive(Default)]
-struct RequestState {
-    dropped: AtomicBool,
-    ticket: Mutex<Option<Ticket>>,
-}
-
-impl RequestState {
-    fn dropped(&self) -> bool {
-        self.dropped.load(Ordering::Acquire)
-    }
-
-    fn cancel(&self) {
-        let ticket = self.ticket.lock().take();
-        if let Some(ticket) = ticket {
-            ticket.cancel();
-        }
-    }
-}
+/// A request to the engine; taken back when dropped.
+struct Request(Option<Ticket>);
 
 impl Drop for Request {
     fn drop(&mut self) {
-        self.0.dropped.store(true, Ordering::Release);
-        self.0.cancel();
+        if let Some(ticket) = self.0.take() {
+            ticket.cancel();
+        }
     }
 }
 
 struct Slot {
     /// Size and time of the media file; a changed file gets a new thumbnail.
     version: (i64, u64),
+    /// The box it was wanted for last.
     target: Target,
-    state: State,
+    /// The thumbnail on the disk, once the engine has made it.
+    file: Option<PathBuf>,
+    /// Waits for the file or decodes it. When neither this nor `file` is there, there is
+    /// no thumbnail.
+    loading: Option<Task<()>>,
     /// The thumbnail and the box it was decoded for.
     image: Option<(Target, Arc<RenderImage>)>,
     shown: bool,
     last_shown: u64,
 }
 
-enum State {
-    /// The engine was asked for the file.
-    Asked {
-        _request: Request,
-    },
-    /// The file is being decoded for this box.
-    Decoding {
-        file: PathBuf,
-        target: Target,
-        _request: Request,
-    },
-    Ready(PathBuf),
-    /// There is no thumbnail.
-    Missing,
-}
-
-enum Message {
-    File(i64, PathBuf),
-    Image(i64, Target, Arc<RenderImage>),
-    Missing(i64),
-    Measured(Measured),
-}
-
 pub struct Images {
     thumbs: Arc<Thumbnails>,
     /// Asking the engine reads the disk, so that happens in the background as well.
     requests: Jobs,
-    messages: mpsc::UnboundedSender<Message>,
     slots: HashMap<i64, Slot>,
-    measuring: HashMap<i64, Request>,
+    measuring: HashMap<i64, Task<()>>,
     clock: u64,
 }
 
@@ -167,36 +127,14 @@ impl EventEmitter<Measured> for Images {}
 
 impl Images {
     #[must_use]
-    pub fn new(thumbs: Arc<Thumbnails>, cx: &mut App) -> Entity<Self> {
-        let requests = Jobs::new(cx.background_executor());
-        let (messages, mut inbox) = mpsc::unbounded();
-        cx.new(|cx: &mut Context<Self>| {
-            cx.spawn(async move |this, cx| {
-                while let Some(first) = inbox.next().await {
-                    let mut batch = vec![first];
-                    while let Ok(more) = inbox.try_recv() {
-                        batch.push(more);
-                    }
-                    let received = this.update(cx, |this, cx| {
-                        for message in batch {
-                            this.receive(message, cx);
-                        }
-                    });
-                    if received.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-            Self {
-                thumbs,
-                requests,
-                messages,
-                slots: HashMap::new(),
-                measuring: HashMap::new(),
-                clock: 0,
-            }
-        })
+    pub fn new(thumbs: Arc<Thumbnails>, cx: &App) -> Self {
+        Self {
+            thumbs,
+            requests: Jobs::new(cx.background_executor()),
+            slots: HashMap::new(),
+            measuring: HashMap::new(),
+            clock: 0,
+        }
     }
 
     #[must_use]
@@ -220,62 +158,54 @@ impl Images {
     ) -> Option<Arc<RenderImage>> {
         self.clock += 1;
         let version = (item.size, item.mtime.to_bits());
-        let known = |slot: &Slot| slot.version == version;
-        if !self.slots.get(&item.id).is_some_and(known) {
+        if self.slots.get(&item.id).map(|slot| slot.version) != Some(version) {
             let slot = Slot {
                 version,
                 target,
-                state: State::Asked {
-                    _request: self.request(item, Priority::Now, Message::File),
-                },
+                file: None,
+                loading: Some(self.load(item, cx)),
                 image: None,
                 shown: true,
                 last_shown: self.clock,
             };
             let old = self.slots.insert(item.id, slot);
-            drop_textures(old.into_iter().filter_map(Slot::into_image).collect(), cx);
+            drop_textures(old.and_then(|slot| slot.picture()), cx);
             return None;
         }
         let slot = self.slots.get_mut(&item.id)?;
         slot.shown = true;
         slot.last_shown = self.clock;
-        slot.target = target;
         let decoded = slot.image.as_ref().map(|(target, _)| *target);
-        let file = match &slot.state {
-            State::Decoding {
-                file,
-                target: wanted,
-                ..
-            } if *wanted != target => Some(file.clone()),
-            State::Ready(file) if decoded != Some(target) => Some(file.clone()),
-            _ => None,
-        };
-        if let Some(file) = file {
-            let request = self.decode(item.id, file.clone(), target, cx);
-            if let Some(slot) = self.slots.get_mut(&item.id) {
-                slot.state = State::Decoding {
-                    file,
-                    target,
-                    _request: request,
-                };
-            }
+        let picture = slot.picture();
+        let decoding = slot.loading.is_some() && slot.target == target;
+        slot.target = target;
+        if slot.file.is_some() && decoded != Some(target) && !decoding {
+            self.decode(item.id, cx);
         }
-        self.slots.get(&item.id)?.picture()
+        picture
     }
 
     /// Asks for the shape of a thumbnail that will be shown soon; the answer comes as a
     /// [`Measured`] event.
-    pub fn measure(&mut self, item: &MediaItem) {
-        if self.measuring.contains_key(&item.id) {
+    pub fn measure(&mut self, item: &MediaItem, cx: &mut Context<Self>) {
+        let id = item.id;
+        if self.measuring.contains_key(&id) {
             return;
         }
-        let request = self.request(item, Priority::Ahead, |id, file| {
-            Message::Measured(Measured {
-                id,
-                ratio: jpeg_size(&file).map(|(width, height)| f64::from(width) / f64::from(height)),
-            })
+        let file = self.ask(item, Priority::Ahead);
+        let shape = cx.background_spawn(async move {
+            let (width, height) = jpeg_size(&file.await?)?;
+            Some(f64::from(width) / f64::from(height))
         });
-        self.measuring.insert(item.id, request);
+        let task = cx.spawn(async move |this, cx| {
+            let ratio = shape.await;
+            // Fails only when the app has ended.
+            let _ = this.update(cx, |this, cx| {
+                this.measuring.remove(&id);
+                cx.emit(Measured { id, ratio });
+            });
+        });
+        self.measuring.insert(id, task);
     }
 
     pub fn stop_measuring(&mut self) {
@@ -289,9 +219,7 @@ impl Images {
         self.slots.retain(|id, slot| {
             if slot.shown && !live.contains(id) {
                 slot.shown = false;
-                if let State::Decoding { file, .. } = &slot.state {
-                    slot.state = State::Ready(file.clone());
-                }
+                slot.loading = None;
                 textures.extend(slot.picture());
             }
             slot.shown || slot.image.is_some()
@@ -316,132 +244,91 @@ impl Images {
 
     /// Forgets everything, for example when the thumbnails on disk are gone.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        let images = self.slots.drain().filter_map(|(_, slot)| slot.into_image());
-        drop_textures(images.collect(), cx);
+        let images = self.slots.drain().filter_map(|(_, slot)| slot.picture());
+        drop_textures(images, cx);
         self.measuring.clear();
         cx.notify();
     }
 
-    fn request(
+    /// The file with the thumbnail, which is made if need be; `None` when it cannot be
+    /// made. Dropping the future takes the request back.
+    fn ask(
         &self,
         item: &MediaItem,
         priority: Priority,
-        ready: impl FnOnce(i64, PathBuf) -> Message + Send + 'static,
-    ) -> Request {
-        let request = Request::default();
-        let state = Arc::clone(&request.0);
-        let thumbs = Arc::clone(&self.thumbs);
-        let messages = self.messages.clone();
-        let item = item.clone();
-        self.requests.post(move || {
-            if state.dropped() {
-                return;
-            }
-            let id = item.id;
-            let done = Arc::clone(&state);
-            let ticket = thumbs.request(&item, priority, move |outcome| {
-                if done.dropped() {
-                    return;
-                }
-                let message = match outcome {
-                    ThumbOutcome::Ready(file) => ready(id, file),
-                    ThumbOutcome::Failed | ThumbOutcome::Cancelled => failed(id, priority),
-                };
-                // Fails only when the app has ended.
-                let _ = messages.unbounded_send(message);
-            });
-            *state.ticket.lock() = Some(ticket);
-            if state.dropped() {
-                state.cancel();
-            }
+    ) -> impl Future<Output = Option<PathBuf>> + Send + use<> {
+        let (sender, outcome) = oneshot::channel();
+        let (thumbs, item) = (Arc::clone(&self.thumbs), item.clone());
+        let request = self.requests.run(move || {
+            // Nobody may be waiting any more.
+            let wanted = !sender.is_canceled();
+            Request(wanted.then(|| {
+                thumbs.request(&item, priority, move |outcome| {
+                    let _ = sender.send(outcome);
+                })
+            }))
         });
-        request
-    }
-
-    fn decode(&self, id: i64, file: PathBuf, target: Target, cx: &App) -> Request {
-        let request = Request::default();
-        let state = Arc::clone(&request.0);
-        let messages = self.messages.clone();
-        cx.background_spawn(async move {
-            if state.dropped() {
-                return;
-            }
-            let message = match decode(&file, target) {
-                Ok(image) => Message::Image(id, target, image),
-                Err(error) => {
-                    tracing::warn!(file = %file.display(), %error, "Could not read a thumbnail");
-                    Message::Missing(id)
-                }
-            };
-            let _ = messages.unbounded_send(message);
-        })
-        .detach();
-        request
-    }
-
-    fn receive(&mut self, message: Message, cx: &mut Context<Self>) {
-        match message {
-            Message::File(id, file) => {
-                let Some(target) = self.slots.get(&id).map(|slot| slot.target) else {
-                    return;
-                };
-                let request = self.decode(id, file.clone(), target, cx);
-                if let Some(slot) = self.slots.get_mut(&id) {
-                    slot.state = State::Decoding {
-                        file,
-                        target,
-                        _request: request,
-                    };
-                }
-            }
-            Message::Image(id, target, image) => {
-                let Some(slot) = self.slots.get_mut(&id) else {
-                    return;
-                };
-                let State::Decoding {
-                    file,
-                    target: wanted,
-                    ..
-                } = &slot.state
-                else {
-                    return;
-                };
-                if *wanted != target {
-                    return;
-                }
-                slot.state = State::Ready(file.clone());
-                let old = slot.image.replace((target, image));
-                drop_textures(old.into_iter().map(|(_, image)| image).collect(), cx);
-                cx.notify();
-            }
-            Message::Missing(id) => {
-                if let Some(slot) = self.slots.get_mut(&id) {
-                    slot.state = State::Missing;
-                }
-            }
-            Message::Measured(measured) => {
-                if self.measuring.remove(&measured.id).is_some() {
-                    cx.emit(measured);
-                }
+        async move {
+            let _request = request.await;
+            match outcome.await {
+                Ok(ThumbOutcome::Ready(file)) => Some(file),
+                _ => None,
             }
         }
     }
-}
 
-fn failed(id: i64, priority: Priority) -> Message {
-    match priority {
-        Priority::Now => Message::Missing(id),
-        Priority::Ahead | Priority::Idle => Message::Measured(Measured { id, ratio: None }),
+    /// Gets the thumbnail for a new slot.
+    fn load(&self, item: &MediaItem, cx: &Context<Self>) -> Task<()> {
+        let (id, file) = (item.id, self.ask(item, Priority::Now));
+        cx.spawn(async move |this, cx| {
+            let file = file.await;
+            // Fails only when the app has ended.
+            let _ = this.update(cx, |this, cx| {
+                if let Some(slot) = this.slots.get_mut(&id) {
+                    slot.loading = None;
+                    slot.file = file;
+                    this.decode(id, cx);
+                }
+            });
+        })
+    }
+
+    /// Decodes the thumbnail for the box it is wanted for now.
+    fn decode(&mut self, id: i64, cx: &Context<Self>) {
+        let Some(slot) = self.slots.get_mut(&id) else {
+            return;
+        };
+        let (Some(file), target) = (slot.file.clone(), slot.target) else {
+            return;
+        };
+        let decoded = cx.background_spawn(async move {
+            decode(&file, target).inspect_err(|error| {
+                tracing::warn!(file = %file.display(), %error, "Could not read a thumbnail");
+            })
+        });
+        slot.loading = Some(cx.spawn(async move |this, cx| {
+            let decoded = decoded.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(slot) = this.slots.get_mut(&id) else {
+                    return;
+                };
+                slot.loading = None;
+                match decoded {
+                    Ok(image) => {
+                        let old = slot.image.replace((target, image));
+                        drop_textures(old.map(|(_, image)| image), cx);
+                        cx.notify();
+                    }
+                    Err(_) => slot.file = None,
+                }
+            });
+        }));
     }
 }
 
 impl Slot {
     fn picture(&self) -> Option<Arc<RenderImage>> {
         self.image.as_ref().map(|(_, image)| Arc::clone(image))
-    }
-
-    fn into_image(self) -> Option<Arc<RenderImage>> {
-        self.image.map(|(_, image)| image)
     }
 
     fn bytes(&self) -> usize {
@@ -454,7 +341,8 @@ impl Slot {
 
 /// Frees the graphics memory of images. Deferred, because the window that shows them may
 /// be the one being drawn.
-fn drop_textures(images: Vec<Arc<RenderImage>>, cx: &mut App) {
+fn drop_textures(images: impl IntoIterator<Item = Arc<RenderImage>>, cx: &mut App) {
+    let images: Vec<_> = images.into_iter().collect();
     if images.is_empty() {
         return;
     }

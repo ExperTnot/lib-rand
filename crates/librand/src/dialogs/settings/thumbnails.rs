@@ -5,14 +5,14 @@ use std::sync::Arc;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, IntoElement, Task, Window,
     base::input::{InputEvent, InputState},
-    component::{checkbox::Checkbox, input::Input},
+    component::input::Input,
     div,
     prelude::*,
     px,
 };
 use librand_core::{constants::THUMB_QUALITY, media::resolve_tool};
 
-use super::{Event, SettingsDialog, Status, help, section_title, select};
+use super::{Choice, Event, SettingsDialog, Status, help, section_title, select};
 use crate::{
     dialogs::{Question, confirm, muted, pick_program, status_line},
     format::{cache_size, thousands},
@@ -43,23 +43,18 @@ pub(super) struct Cache {
     filled: bool,
 }
 
-/// The widths to choose from and which of them is stored; an unusual one is added.
-pub(super) fn qualities(stored: i64) -> (Vec<u32>, usize) {
-    let mut widths: Vec<u32> = THUMB_QUALITY.iter().map(|(_, width)| *width).collect();
-    let stored = u32::try_from(stored).ok().filter(|width| *width > 0);
-    let stored = stored.unwrap_or(512);
-    let at = widths.iter().position(|width| *width == stored);
-    let at = at.unwrap_or_else(|| {
-        widths.push(stored);
-        widths.len() - 1
-    });
-    (widths, at)
-}
-
-pub(super) fn quality_label(width: u32) -> String {
-    let known = THUMB_QUALITY.iter().find(|(_, known)| *known == width);
-    let name = known.map_or("Custom", |(name, _)| name);
-    format!("{name} ({width} px)")
+/// The widths to choose from; an unusual one that is stored is added.
+pub(super) fn qualities(draft: &Values) -> Vec<Choice> {
+    let quality = |name: &str, width: u32| Choice::new(format!("{name} ({width} px)"), width);
+    let mut choices: Vec<_> = THUMB_QUALITY
+        .into_iter()
+        .map(|(name, width)| quality(name, width))
+        .collect();
+    let stored = u32::try_from(prefs::int(draft, "thumb_width")).unwrap_or(0);
+    if THUMB_QUALITY.iter().all(|(_, width)| *width != stored) {
+        choices.push(quality("Custom", stored));
+    }
+    choices
 }
 
 pub(super) fn tool_field(
@@ -230,13 +225,8 @@ impl SettingsDialog {
         .on_click(cx.listener(|this, _, window, cx| this.ask_to_clear(window, cx)));
         // Only Windows has thumbnails of its own.
         let system = cfg!(windows).then(|| {
-            Checkbox::new("system-thumbnails")
-                .label("Use Explorer's thumbnails when ffmpeg is unavailable")
-                .checked(self.use_system_thumbs)
-                .on_change(cx.listener(|this, on: &bool, _, cx| {
-                    this.use_system_thumbs = *on;
-                    cx.notify();
-                }))
+            let name = "Use Explorer's thumbnails when ffmpeg is unavailable";
+            self.checkbox("system-thumbnails", name, "native_video_thumbs", cx)
         });
         div()
             .flex()

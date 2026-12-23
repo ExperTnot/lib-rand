@@ -12,7 +12,6 @@ pub mod args;
 pub mod backend;
 pub mod bounds;
 pub mod card;
-pub mod data;
 pub mod deck;
 pub mod dialogs;
 pub mod feed;

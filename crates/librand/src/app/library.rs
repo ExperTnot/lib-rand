@@ -3,7 +3,7 @@
 use std::{sync::Arc, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc};
-use gpui_kit::{AppContext as _, Context, PathPromptOptions, SharedString, Window};
+use gpui_kit::{AppContext as _, Context, SharedString, Window};
 use librand_core::{
     ScanEvent, ScanOutcome, Scanner,
     compat::{norm_case, norm_path},
@@ -11,7 +11,12 @@ use librand_core::{
 use librand_shell::{Player, detect_players, merge_custom_players};
 
 use super::{MainWindow, View};
-use crate::{backend::Backend, format::thousands, prefs};
+use crate::{
+    backend::Backend,
+    dialogs::{Pick, pick_path},
+    format::thousands,
+    prefs,
+};
 
 const STARTING: &str = "Starting scan…";
 
@@ -60,19 +65,15 @@ impl MainWindow {
         self.scan = Some(STARTING.into());
         // After the settings are written, because the scanner reads the folders there.
         let scanner = Arc::clone(&self.scanner);
-        self.jobs.post(move || {
+        self.post(move |_| {
             scanner.start();
         });
-        if self.view == View::Grid && self.batches.is_empty() {
-            self.show_empty_state(cx);
-        }
         cx.notify();
     }
 
     fn on_scan_progress(&mut self, text: SharedString, cx: &mut Context<Self>) {
         if self.scan.is_some() {
             self.scan = Some(text);
-            self.refresh_scan_note(cx);
             cx.notify();
         }
     }
@@ -116,25 +117,11 @@ impl MainWindow {
     }
 
     pub(super) fn add_folder(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add folder".into()),
-        });
+        let folder = pick_path(Pick::Folder, "Add folder", cx);
         cx.spawn_in(window, async move |this, cx| {
-            let folder = match answer.await {
-                Ok(Ok(Some(folders))) => folders.into_iter().next(),
-                Ok(Err(error)) => {
-                    tracing::warn!(%error, "Could not ask for a folder");
-                    None
-                }
-                Ok(Ok(None)) | Err(_) => None,
-            };
-            if let Some(folder) = folder {
-                let _ = this.update(cx, |this, cx| {
-                    this.add_library_folder(&folder.to_string_lossy(), cx);
-                });
+            if let Some(folder) = folder.await {
+                // Fails only when the window is gone.
+                let _ = this.update(cx, |this, cx| this.add_library_folder(&folder, cx));
             }
         })
         .detach();
@@ -155,16 +142,14 @@ impl MainWindow {
 
     /// Looks for ffmpeg; the toolbar warns when it is missing.
     pub(super) fn find_tools(&mut self, cx: &mut Context<Self>) {
-        let thumbs = Arc::clone(&self.thumbs);
-        let tools = self.jobs.run(move || thumbs.tools());
-        self.tasks.tools = Some(cx.spawn(async move |this, cx| {
-            if let Some((ffmpeg, _)) = tools.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.ffmpeg_missing = ffmpeg.is_none();
-                    cx.notify();
-                });
-            }
-        }));
+        self.tasks.tools = Some(self.ask(
+            |backend| Some(backend.thumbs.tools().0.is_none()),
+            |this, missing, cx| {
+                this.ffmpeg_missing = missing;
+                cx.notify();
+            },
+            cx,
+        ));
     }
 
     pub(super) fn find_players(&mut self, cx: &mut Context<Self>) {

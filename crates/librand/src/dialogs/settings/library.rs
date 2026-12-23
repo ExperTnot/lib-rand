@@ -1,16 +1,11 @@
 //! Folders and scanning.
 
-use gpui_kit::{
-    App, Context, IntoElement, Modifiers, PathPromptOptions, Role, SharedString,
-    TestSupportExt as _, Window, component::checkbox::Checkbox, div, prelude::*, px,
-};
-use librand_core::compat::norm_path;
+use gpui_kit::{Context, IntoElement, Modifiers, Role, SharedString, Window, div, prelude::*, px};
 
-use super::{Event, SettingsDialog, help, section_title, select};
+use super::{Event, Row, SettingsDialog, help, list, section_title, select};
 use crate::{
-    dialogs::muted,
+    dialogs::{Pick, muted, pick_path},
     format::thousands,
-    theme::palette,
     ui::{self, Usable},
 };
 
@@ -46,15 +41,12 @@ impl SettingsDialog {
                     .child(muted(indexed, cx)),
             )
             .child(section_title("Scanning").mt(px(12.0)))
-            .child(
-                Checkbox::new("scan-on-start")
-                    .label("Scan when lib·rand starts")
-                    .checked(self.scan_on_start)
-                    .on_change(cx.listener(|this, on: &bool, _, cx| {
-                        this.scan_on_start = *on;
-                        cx.notify();
-                    })),
-            )
+            .child(self.checkbox(
+                "scan-on-start",
+                "Scan when lib·rand starts",
+                "rescan_on_start",
+                cx,
+            ))
             .child(
                 div()
                     .flex()
@@ -73,31 +65,21 @@ impl SettingsDialog {
     }
 
     fn folder_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = palette(cx);
         let rows: Vec<_> = self
             .folders
             .iter()
             .enumerate()
             .map(|(index, folder)| {
-                let marked = self.marked_folders.contains(&index);
                 let folder = SharedString::from(folder.clone());
-                div()
-                    .id(("folder", index))
-                    .test_support()
-                    .role(Role::ListBoxOption)
-                    .aria_label(folder.clone())
-                    .aria_selected(marked)
-                    .px(px(8.0))
+                let row = Row {
+                    id: ("folder", index).into(),
+                    role: Role::ListBoxOption,
+                    name: folder.clone(),
+                    selected: self.marked_folders.contains(&index),
+                };
+                row.show(cx)
                     .py(px(6.0))
-                    .rounded(px(6.0))
                     .truncate()
-                    .map(|row| {
-                        if marked {
-                            row.bg(p.accent_soft)
-                        } else {
-                            row.hover(|row| row.bg(p.hover))
-                        }
-                    })
                     .child(folder)
                     .on_click(
                         cx.listener(move |this, event: &gpui_kit::ClickEvent, _, cx| {
@@ -117,20 +99,9 @@ impl SettingsDialog {
                     cx,
                 ))
         });
-        div()
-            .id("folders")
-            .test_support()
-            .role(Role::ListBox)
-            .aria_label("Folders")
+        list("folders", "Folders", cx)
             .tab_index(0)
-            .flex_1()
             .min_h(px(100.0))
-            .p(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .overflow_y_scroll()
             .on_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, cx| {
                 if event.keystroke.key == "delete" {
                     this.remove_folders(cx);
@@ -167,15 +138,9 @@ impl SettingsDialog {
     }
 
     fn add_folder(&self, window: &Window, cx: &mut Context<Self>) {
-        let answer = (cx as &App).prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Add media folder".into()),
-        });
+        let folder = pick_path(Pick::Folder, "Add media folder", cx);
         cx.spawn_in(window, async move |this, cx| {
-            let chosen = answer.await.ok()?.ok()??.into_iter().next()?;
-            let folder = norm_path(&chosen.to_string_lossy());
+            let folder = folder.await?;
             // Fails only when the dialog is gone.
             let _ = this.update(cx, |this, cx| {
                 if !this.folders.contains(&folder) {

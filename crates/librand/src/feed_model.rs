@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{Bounds, Pixels, point, px, size};
+use gpui_kit::{Bounds, Pixels, point, px};
 use librand_core::{
     FeedPage, Filters, Kind, MediaItem,
     compat::{JsonStyle, is_truthy, round4, to_float, to_int, to_json},
@@ -18,10 +18,11 @@ use librand_core::{
 };
 use serde_json::{Map, Value, json};
 
-use crate::card::Shown;
+use crate::{
+    actions::Direction,
+    deck::{Arrangement, PAD},
+};
 
-/// Around the cards.
-pub const PAD: f64 = 8.0;
 /// Items asked for at a time.
 pub const PAGE: usize = 24;
 /// Longest wait for a thumbnail before its card is placed.
@@ -57,7 +58,7 @@ pub fn fallback_ratio(kind: Kind) -> f64 {
 /// A card that has its place.
 #[derive(Debug, Clone)]
 pub struct Entry {
-    pub shown: Shown,
+    item: MediaItem,
     key: String,
     cycle: u64,
     ratio: f64,
@@ -66,8 +67,14 @@ pub struct Entry {
     h: f64,
 }
 
+impl Entry {
+    fn bottom(&self) -> f64 {
+        self.y + self.h
+    }
+}
+
 struct Pending {
-    shown: Shown,
+    item: MediaItem,
     key: String,
     cycle: u64,
 }
@@ -90,14 +97,6 @@ pub struct Placing {
     pub wait: Option<Duration>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Direction {
-    Left,
-    Right,
-    Up,
-    Down,
-}
-
 /// Which page of the shuffle comes next.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Cursor {
@@ -110,8 +109,8 @@ pub struct FeedModel {
     pool_len: usize,
     cursor: Cursor,
     entries: Vec<Entry>,
-    /// For each column its cards in feed order, and their tops.
-    columns: Vec<Column>,
+    /// For each column its cards, from top to bottom.
+    columns: Vec<Vec<usize>>,
     masonry: Masonry,
     view: (f64, f64),
     pending: Vec<Pending>,
@@ -120,12 +119,6 @@ pub struct FeedModel {
     ratios: HashMap<i64, f64>,
     waiting_since: Option<Instant>,
     selected: Option<usize>,
-}
-
-#[derive(Default)]
-struct Column {
-    cards: Vec<usize>,
-    tops: Vec<f64>,
 }
 
 impl FeedModel {
@@ -151,31 +144,12 @@ impl FeedModel {
     }
 
     #[must_use]
-    pub fn entries(&self) -> &[Entry] {
-        &self.entries
-    }
-
-    #[must_use]
     pub fn cursor(&self) -> &Cursor {
         &self.cursor
     }
 
-    #[must_use]
-    pub fn seed(&self) -> &str {
-        &self.seed
-    }
-
     pub fn set_pool_len(&mut self, len: usize) {
         self.pool_len = len;
-    }
-
-    /// Height of everything, padding included.
-    #[must_use]
-    pub fn height(&self) -> f64 {
-        if self.entries.is_empty() {
-            return 0.0;
-        }
-        PAD * 2.0 + self.masonry.tallest()
     }
 
     // ---- layout
@@ -191,15 +165,15 @@ impl FeedModel {
     fn reset_columns(&mut self) {
         let (cols, col_w, max_h) = self.shape();
         self.masonry = Masonry::new(cols, col_w, GAP, max_h);
-        self.columns = (0..cols).map(|_| Column::default()).collect();
+        self.columns = vec![Vec::new(); cols];
     }
 
     /// Fits the feed to a view of another size. Returns whether cards moved.
-    pub fn set_view(&mut self, width: f64, height: f64) -> bool {
-        if self.view == (width, height) {
+    pub fn set_view(&mut self, view: (f64, f64)) -> bool {
+        if self.view == view {
             return false;
         }
-        self.view = (width, height);
+        self.view = view;
         let (cols, col_w, max_h) = self.shape();
         let same = |a: f64, b: f64| (a - b).abs() < 0.01;
         if cols == self.columns.len()
@@ -226,24 +200,22 @@ impl FeedModel {
         let from = self.entries.len().saturating_sub(RECENT);
         self.recent = self.entries[from..]
             .iter()
-            .map(|entry| entry.shown.item.id)
+            .map(|entry| entry.item.id)
             .collect();
     }
 
     fn push(&mut self, entry: Entry) {
-        let column = &mut self.columns[entry.col];
-        column.cards.push(self.entries.len());
-        column.tops.push(entry.y);
+        self.columns[entry.col].push(self.entries.len());
         self.entries.push(entry);
     }
 
     fn place(&mut self, card: Pending, ratio: f64) {
-        self.recent.push(card.shown.item.id);
+        self.recent.push(card.item.id);
         let excess = self.recent.len().saturating_sub(RECENT);
         self.recent.drain(..excess);
         let placed = self.masonry.place(ratio);
         self.push(Entry {
-            shown: card.shown,
+            item: card.item,
             key: card.key,
             cycle: card.cycle,
             ratio,
@@ -253,47 +225,6 @@ impl FeedModel {
         });
     }
 
-    /// Where a card is in the content.
-    #[must_use]
-    pub fn bounds(&self, index: usize) -> Bounds<Pixels> {
-        let entry = &self.entries[index];
-        // Whole pixels, so that gaps between cards look the same everywhere.
-        let (left, top) = (PAD + self.masonry.x(entry.col), PAD + entry.y);
-        let edge = |value: f64| px(value.round() as f32);
-        let origin = point(edge(left), edge(top));
-        Bounds::new(
-            origin,
-            size(
-                edge(left + self.masonry.col_w) - origin.x,
-                edge(top + entry.h) - origin.y,
-            ),
-        )
-    }
-
-    /// The cards on or near the screen when it is scrolled to `top`, closest first.
-    #[must_use]
-    pub fn live(&self, top: f64) -> Vec<usize> {
-        let height = self.view.1;
-        let from = top - height * LIVE_BEFORE - PAD;
-        let to = top + height * (1.0 + LIVE_AFTER);
-        let mut live = Vec::new();
-        for column in &self.columns {
-            let first = column
-                .tops
-                .partition_point(|y| *y < from - self.masonry.max_h);
-            let near = column.cards[first..]
-                .iter()
-                .take_while(|index| self.entries[**index].y <= to)
-                .filter(|index| self.entries[**index].y + self.entries[**index].h >= from);
-            live.extend(near);
-        }
-        live.sort_by(|a, b| {
-            let distance = |index: &usize| (self.entries[*index].y - top).abs();
-            distance(a).total_cmp(&distance(b))
-        });
-        live
-    }
-
     /// The earliest card at the top of the view.
     #[must_use]
     pub fn anchor(&self, top: f64) -> Option<Anchor> {
@@ -301,18 +232,8 @@ impl FeedModel {
             .columns
             .iter()
             .filter_map(|column| {
-                let mut at = column
-                    .tops
-                    .partition_point(|y| *y <= top - PAD)
-                    .saturating_sub(1);
-                while let Some(index) = column.cards.get(at) {
-                    let entry = &self.entries[*index];
-                    if PAD + entry.y + entry.h > top {
-                        break;
-                    }
-                    at += 1;
-                }
-                column.cards.get(at).copied()
+                let above = |index: &usize| self.entries[*index].bottom() + PAD <= top;
+                column.get(column.partition_point(above)).copied()
             })
             .min()?;
         Some(Anchor {
@@ -342,12 +263,7 @@ impl FeedModel {
 
     /// Takes a page made for [`Self::cursor`], with the shapes that are known already
     /// (0: no thumbnail can be made). Returns false when there is nothing to show.
-    pub fn add_page(
-        &mut self,
-        page: FeedPage,
-        ratios: &HashMap<i64, f64>,
-        folder_of: impl Fn(&str) -> String,
-    ) -> bool {
+    pub fn add_page(&mut self, page: FeedPage, ratios: &HashMap<i64, f64>) -> bool {
         let cycle = self.cursor.cycle;
         let last = page.items.last().map(|(key, _)| key.clone());
         let empty = last.is_none();
@@ -369,19 +285,15 @@ impl FeedModel {
                 };
                 self.ratios.insert(item.id, ratio);
             }
-            let shown = Shown {
-                folder: folder_of(&item.path).into(),
-                item,
-            };
-            self.pending.push(Pending { shown, key, cycle });
+            self.pending.push(Pending { item, key, cycle });
         }
         !empty
     }
 
     /// The shape of a thumbnail is known now; `None` when there will be none.
     pub fn set_ratio(&mut self, id: i64, ratio: Option<f64>) {
-        let waiting = self.pending.iter().find(|card| card.shown.item.id == id);
-        let ratio = ratio.or_else(|| Some(fallback_ratio(waiting?.shown.item.kind)));
+        let waiting = self.pending.iter().find(|card| card.item.id == id);
+        let ratio = ratio.or_else(|| Some(fallback_ratio(waiting?.item.kind)));
         if let Some(ratio) = ratio.filter(|ratio| *ratio > 0.0) {
             self.ratios.insert(id, ratio);
         }
@@ -399,7 +311,7 @@ impl FeedModel {
         let cycle = self.pending.iter().map(|card| card.cycle).min()?;
         let mut head = None;
         for (index, card) in self.pending.iter().enumerate() {
-            let item = &card.shown.item;
+            let item = &card.item;
             if card.cycle != cycle || recent.contains(&item.id) {
                 continue;
             }
@@ -422,7 +334,7 @@ impl FeedModel {
             let Some(index) = self.next_card(&mut result.measure) else {
                 break;
             };
-            let item = &self.pending[index].shown.item;
+            let item = &self.pending[index].item;
             let ratio = match self.ratios.get(&item.id) {
                 Some(ratio) => *ratio,
                 None => {
@@ -465,14 +377,11 @@ impl FeedModel {
         tracing::debug!(cards = cut, offset, "Dropping old cards of the feed");
         let entries = self.entries.split_off(cut);
         self.entries.clear();
-        self.columns.iter_mut().for_each(|column| {
-            column.cards.clear();
-            column.tops.clear();
-        });
+        self.columns.iter_mut().for_each(Vec::clear);
         let known: HashSet<i64> = entries
             .iter()
-            .map(|entry| entry.shown.item.id)
-            .chain(self.pending.iter().map(|card| card.shown.item.id))
+            .map(|entry| entry.item.id)
+            .chain(self.pending.iter().map(|card| card.item.id))
             .collect();
         self.ratios.retain(|id, _| known.contains(id));
         for mut entry in entries {
@@ -490,8 +399,8 @@ impl FeedModel {
     /// the top stay; returns the new scroll position.
     pub fn remove(&mut self, id: i64, top: f64) -> f64 {
         self.pool_len = self.pool_len.saturating_sub(1);
-        self.pending.retain(|card| card.shown.item.id != id);
-        let gone = |entry: &Entry| entry.shown.item.id == id;
+        self.pending.retain(|card| card.item.id != id);
+        let gone = |entry: &Entry| entry.item.id == id;
         if !self.entries.iter().any(gone) {
             return top;
         }
@@ -508,61 +417,6 @@ impl FeedModel {
         let last = self.entries.len().checked_sub(1);
         self.selected = selected.zip(last).map(|(index, last)| index.min(last));
         anchor.map_or(top, |anchor| self.top_for(anchor))
-    }
-
-    // ---- selection
-
-    #[must_use]
-    pub fn selected(&self) -> Option<usize> {
-        self.selected
-    }
-
-    pub fn select(&mut self, index: Option<usize>) {
-        self.selected = index.filter(|index| *index < self.entries.len());
-    }
-
-    /// The scroll position that brings the whole card into a view at `top`.
-    #[must_use]
-    pub fn reveal(&self, index: usize, top: f64) -> f64 {
-        let entry = &self.entries[index];
-        let height = self.view.1;
-        let (start, end) = (entry.y, entry.y + entry.h + 2.0 * PAD);
-        if start < top {
-            start
-        } else if end > top + height {
-            start.min(end - height)
-        } else {
-            top
-        }
-    }
-
-    /// The card next to `index`: in the same column, or the one of the neighbouring
-    /// column whose middle is closest.
-    #[must_use]
-    pub fn neighbour(&self, index: usize, direction: Direction) -> usize {
-        let entry = &self.entries[index];
-        let own = &self.columns[entry.col].cards;
-        let at = own.partition_point(|card| *card < index);
-        let col = match direction {
-            Direction::Up => return if at > 0 { own[at - 1] } else { index },
-            Direction::Down => return own.get(at + 1).copied().unwrap_or(index),
-            Direction::Left => entry.col.checked_sub(1),
-            Direction::Right => Some(entry.col + 1),
-        };
-        let Some(column) = col.and_then(|col| self.columns.get(col)) else {
-            return index;
-        };
-        let middle = entry.y + entry.h / 2.0;
-        let near = column.tops.partition_point(|y| *y < middle);
-        let distance = |card: &usize| {
-            let card = &self.entries[*card];
-            (card.y + card.h / 2.0 - middle).abs()
-        };
-        column.cards[near.saturating_sub(1)..column.cards.len().min(near + 1)]
-            .iter()
-            .copied()
-            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
-            .unwrap_or(index)
     }
 
     // ---- memory
@@ -586,7 +440,7 @@ impl FeedModel {
             .iter()
             .map(|entry| {
                 json!({
-                    "id": entry.shown.item.id,
+                    "id": entry.item.id,
                     "ar": round4(entry.ratio),
                     "k": entry.key,
                     "c": entry.cycle,
@@ -617,12 +471,7 @@ impl FeedModel {
 
     /// Continues a remembered feed. `items` are its cards that are still in the library.
     /// Returns the anchor to scroll to.
-    pub fn restore(
-        &mut self,
-        saved: &SavedFeed,
-        items: Vec<MediaItem>,
-        folder_of: impl Fn(&str) -> String,
-    ) -> Option<Anchor> {
+    pub fn restore(&mut self, saved: &SavedFeed, items: Vec<MediaItem>) -> Option<Anchor> {
         self.cursor = saved.cursor.clone();
         let mut items = items.into_iter().peekable();
         let mut anchor = None;
@@ -632,12 +481,8 @@ impl FeedModel {
             };
             let ratio = card.ratio.unwrap_or_else(|| fallback_ratio(item.kind));
             self.ratios.insert(item.id, ratio);
-            let shown = Shown {
-                folder: folder_of(&item.path).into(),
-                item,
-            };
             let pending = Pending {
-                shown,
+                item,
                 key: card.key.clone(),
                 cycle: card.cycle,
             };
@@ -651,6 +496,82 @@ impl FeedModel {
             index: anchor?,
             delta,
         })
+    }
+}
+
+impl Arrangement for FeedModel {
+    fn count(&self) -> usize {
+        self.entries.len()
+    }
+
+    fn item(&self, index: usize) -> &MediaItem {
+        &self.entries[index].item
+    }
+
+    fn bounds(&self, index: usize) -> Bounds<Pixels> {
+        let entry = &self.entries[index];
+        let left = PAD + self.masonry.x(entry.col);
+        // Whole pixels, so that gaps between cards look the same everywhere.
+        let corner = |x: f64, y: f64| point(px(x.round() as f32), px(y.round() as f32));
+        Bounds::from_corners(
+            corner(left, PAD + entry.y),
+            corner(left + self.masonry.col_w, PAD + entry.bottom()),
+        )
+    }
+
+    fn height(&self) -> f64 {
+        if self.entries.is_empty() {
+            return 0.0;
+        }
+        PAD * 2.0 + self.masonry.tallest()
+    }
+
+    /// The cards on or near the screen, closest first.
+    fn live(&self, top: f64) -> Vec<usize> {
+        let height = self.view.1;
+        let from = top - height * LIVE_BEFORE - PAD;
+        let to = top + height * (1.0 + LIVE_AFTER);
+        let mut live = Vec::new();
+        for column in &self.columns {
+            let first = column.partition_point(|index| self.entries[*index].bottom() < from);
+            let last = column.partition_point(|index| self.entries[*index].y <= to);
+            live.extend(&column[first..last]);
+        }
+        let distance = |index: &usize| (self.entries[*index].y - top).abs();
+        live.sort_by(|a, b| distance(a).total_cmp(&distance(b)));
+        live
+    }
+
+    /// In the same column, or the card of the neighbouring column whose middle is closest.
+    fn neighbour(&self, index: usize, direction: Direction) -> usize {
+        let entry = &self.entries[index];
+        let own = &self.columns[entry.col];
+        let at = own.partition_point(|card| *card < index);
+        let col = match direction {
+            Direction::Up => return if at > 0 { own[at - 1] } else { index },
+            Direction::Down => return own.get(at + 1).copied().unwrap_or(index),
+            Direction::Left => entry.col.checked_sub(1),
+            Direction::Right => Some(entry.col + 1),
+        };
+        let Some(column) = col.and_then(|col| self.columns.get(col)) else {
+            return index;
+        };
+        let middle = |index: usize| self.entries[index].y + self.entries[index].h / 2.0;
+        let distance = |card: usize| (middle(card) - middle(index)).abs();
+        let near = column.partition_point(|card| self.entries[*card].y < middle(index));
+        column[near.saturating_sub(1)..column.len().min(near + 1)]
+            .iter()
+            .copied()
+            .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
+            .unwrap_or(index)
+    }
+
+    fn selected(&self) -> Option<usize> {
+        self.selected
+    }
+
+    fn select(&mut self, index: Option<usize>) {
+        self.selected = index.filter(|index| *index < self.entries.len());
     }
 }
 
@@ -780,7 +701,7 @@ mod tests {
             let cursor = feed.cursor().clone();
             let page = order.page(cursor.cycle, cursor.after.as_deref(), PAGE);
             let ratios = known(order.pool());
-            assert!(feed.add_page(page, &ratios, |_| String::new()));
+            assert!(feed.add_page(page, &ratios));
             feed.place_ready(Instant::now());
         }
     }
@@ -793,8 +714,8 @@ mod tests {
     }
 
     fn ids(feed: &FeedModel) -> Vec<i64> {
-        let entries = feed.entries().iter();
-        entries.map(|entry| entry.shown.item.id).collect()
+        let entries = feed.entries.iter();
+        entries.map(|entry| entry.item.id).collect()
     }
 
     #[test]
@@ -814,9 +735,7 @@ mod tests {
     #[test]
     fn cards_do_not_overlap_and_stay_below_the_height_limit() {
         let (feed, _) = filled(200, 0.0);
-        let bounds: Vec<_> = (0..feed.entries().len())
-            .map(|at| feed.bounds(at))
-            .collect();
+        let bounds: Vec<_> = (0..feed.entries.len()).map(|at| feed.bounds(at)).collect();
         for (at, one) in bounds.iter().enumerate() {
             assert!(f64::from(one.size.height) <= VIEW.1 * FEED_MAX_SHARE + 1.0);
             for other in &bounds[at + 1..] {
@@ -832,7 +751,7 @@ mod tests {
         let page = order.page(0, None, PAGE);
         let first = page.items[0].1.id;
         let second = page.items[1].1.id;
-        assert!(feed.add_page(page, &HashMap::new(), |_| String::new()));
+        assert!(feed.add_page(page, &HashMap::new()));
         let start = Instant::now();
         let placing = feed.place_ready(start);
         assert_eq!(placing.placed, 0);
@@ -847,7 +766,7 @@ mod tests {
         assert_eq!(feed.place_ready(later).placed, 1);
         assert_eq!(ids(&feed), [second, first]);
         // No thumbnail at all: placed at once.
-        let third = feed.pending[0].shown.item.id;
+        let third = feed.pending[0].item.id;
         feed.set_ratio(third, None);
         assert_eq!(feed.place_ready(later).placed, 1);
     }
@@ -856,11 +775,11 @@ mod tests {
     fn the_top_card_stays_when_the_window_changes() {
         let (mut feed, _) = filled(300, 3000.0);
         let anchor = feed.anchor(3000.0).unwrap();
-        assert!(feed.set_view(700.0, 800.0));
+        assert!(feed.set_view((700.0, 800.0)));
         let top = feed.top_for(anchor);
         let bounds = feed.bounds(anchor.index);
         assert!((f64::from(bounds.top()) - top - anchor.delta).abs() < 1.0);
-        assert!(!feed.set_view(700.0, 800.0));
+        assert!(!feed.set_view((700.0, 800.0)));
     }
 
     #[test]
@@ -868,7 +787,7 @@ mod tests {
         let (feed, _) = filled(400, 9000.0);
         let top = 5000.0;
         let live: HashSet<_> = feed.live(top).into_iter().collect();
-        for index in 0..feed.entries().len() {
+        for index in 0..feed.entries.len() {
             let bounds = feed.bounds(index);
             let (from, to) = (f64::from(bounds.top()), f64::from(bounds.bottom()));
             if to > top - 600.0 && from < top + 2000.0 {
@@ -885,14 +804,14 @@ mod tests {
         let top = TRIM_HEIGHT;
         let (mut feed, _) = filled(500, top);
         let anchor = feed.anchor(top).unwrap();
-        let at_top = feed.entries()[anchor.index].shown.item.id;
-        let count = feed.entries().len();
+        let at_top = feed.entries[anchor.index].item.id;
+        let count = feed.entries.len();
         feed.select(Some(anchor.index));
         let new_top = feed.trim(top).unwrap();
-        assert!(feed.entries().len() < count);
+        assert!(feed.entries.len() < count);
         let after = feed.anchor(new_top).unwrap();
         assert_eq!(after.index, KEEP_ABOVE);
-        assert_eq!(feed.entries()[after.index].shown.item.id, at_top);
+        assert_eq!(feed.entries[after.index].item.id, at_top);
         assert!((after.delta - anchor.delta).abs() < 1e-6);
         assert_eq!(feed.selected(), Some(KEEP_ABOVE));
         assert!(feed.trim(new_top).is_none());
@@ -902,16 +821,16 @@ mod tests {
     fn a_removed_item_leaves_the_feed() {
         let (mut feed, _) = filled(60, 3000.0);
         let anchor = feed.anchor(1500.0).unwrap();
-        let top_item = feed.entries()[anchor.index].shown.item.id;
-        let gone = feed.entries()[0].shown.item.id;
+        let top_item = feed.entries[anchor.index].item.id;
+        let gone = feed.entries[0].item.id;
         feed.select(Some(0));
-        let next = feed.entries()[1].shown.item.id;
+        let next = feed.entries[1].item.id;
         let top = feed.remove(gone, 1500.0);
         assert!(!ids(&feed).contains(&gone));
         let selected = feed.selected().unwrap();
-        assert_eq!(feed.entries()[selected].shown.item.id, next);
+        assert_eq!(feed.entries[selected].item.id, next);
         let anchor = feed.anchor(top).unwrap();
-        assert_eq!(feed.entries()[anchor.index].shown.item.id, top_item);
+        assert_eq!(feed.entries[anchor.index].item.id, top_item);
     }
 
     #[test]
@@ -935,7 +854,7 @@ mod tests {
         };
         let (feed, _) = filled(300, 16000.0);
         let anchor = feed.anchor(16000.0).unwrap();
-        let top_item = feed.entries()[anchor.index].shown.item.id;
+        let top_item = feed.entries[anchor.index].item.id;
         let saved = feed.snapshot(16000.0, &filters, 1000.0).unwrap();
         assert_eq!(saved["key"], r#"["\u00e4", true, true, true]"#);
         assert_eq!(saved["recent"].as_array().unwrap().len(), KEEP);
@@ -947,10 +866,10 @@ mod tests {
         let missing = saved.cards[3].id;
         let items = saved.ids().into_iter().filter(|id| *id != missing);
         let mut again = FeedModel::new(saved.seed.clone(), 300, VIEW);
-        let anchor = again.restore(&saved, items.map(item).collect(), |_| String::new());
+        let anchor = again.restore(&saved, items.map(item).collect());
         let anchor = anchor.unwrap();
-        assert_eq!(again.entries()[anchor.index].shown.item.id, top_item);
-        assert_eq!(again.entries().len(), KEEP - 1);
+        assert_eq!(again.entries[anchor.index].item.id, top_item);
+        assert_eq!(again.entries.len(), KEEP - 1);
         let mut order = FeedOrder::new(pool(300), saved.seed.clone());
         let top = again.top_for(anchor);
         let before = ids(&again);

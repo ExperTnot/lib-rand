@@ -1,19 +1,14 @@
 //! Rolls: rolling, going through the history, pages and layouts.
 
-use std::sync::Arc;
-
 use gpui_kit::{Context, Window};
 use librand_core::{Batch, MediaItem, constants::MAX_HISTORY_BATCHES, roll::valid_preset};
 use serde_json::Value;
 
-use super::{MainWindow, View, feed_memory::Start};
+use super::{MainWindow, View, feed_memory::Start, logged};
 use crate::{
-    backend::RollOutcome,
-    card::Shown,
+    actions::Direction,
+    backend::{Backend, RollOutcome},
     dialogs::{Question, confirm, details},
-    feed_model::Direction,
-    icons::Icon,
-    ui::EmptyNote,
 };
 
 const PICK_A_KIND: &str = "At least one media type must stay selected.";
@@ -48,29 +43,31 @@ impl MainWindow {
     }
 
     /// The layout the toolbar shows.
-    pub(super) fn shown_preset(&self, cx: &gpui_kit::App) -> (u32, u32) {
+    pub(super) fn shown_preset(&self) -> (u32, u32) {
         if self.layouts_are_fixed() {
             return self.stored_preset();
         }
-        let (rows, cols) = self.grid.read(cx).preset();
+        let (rows, cols) = self.preset;
         let shown = valid_preset(&rows.into(), &cols.into());
-        if shown == (rows, cols) {
+        if shown == self.preset {
             shown
         } else {
             self.stored_preset()
         }
     }
 
-    pub(super) fn pages(&self, cx: &gpui_kit::App) -> usize {
-        let (rows, cols) = self.grid.read(cx).preset();
-        self.items
-            .len()
-            .div_ceil((rows * cols).max(1) as usize)
-            .max(1)
+    /// Cards on a full page.
+    fn page_size(&self) -> usize {
+        let (rows, cols) = self.preset;
+        (rows * cols).max(1) as usize
+    }
+
+    pub(super) fn pages(&self) -> usize {
+        self.items.len().div_ceil(self.page_size()).max(1)
     }
 
     pub(super) fn can_roll(&self) -> bool {
-        self.counts.total > 0
+        self.total() > 0
     }
 
     // ---- rolling
@@ -89,25 +86,22 @@ impl MainWindow {
             self.show_toast(PICK_A_KIND, 4000, cx);
             return;
         }
-        let backend = Arc::clone(&self.backend);
         let preset = self.stored_preset();
-        let rolled = self.jobs.run(move || backend.roll(&filters, preset));
-        self.tasks.roll = Some(cx.spawn(async move |this, cx| {
-            let outcome = rolled.await;
-            // Fails only when the window is gone.
-            let _ = this.update(cx, |this, cx| {
+        self.tasks.roll = Some(self.ask(
+            move |backend| Some(logged("roll", backend.roll(&filters, preset))),
+            |this, outcome, cx| {
                 this.tasks.roll = None;
                 match outcome {
-                    Some(Ok(RollOutcome::Rolled(batch, items))) => {
+                    Some(RollOutcome::Rolled(batch, items)) => {
                         this.show_new_roll(*batch, items, cx);
                     }
-                    Some(Ok(RollOutcome::NoMatch(0))) => this.show_toast(EMPTY_LIBRARY, 5000, cx),
-                    Some(Ok(RollOutcome::NoMatch(_))) => this.show_toast(NO_MATCH, 5000, cx),
-                    Some(Err(error)) => tracing::error!(%error, "Could not roll"),
+                    Some(RollOutcome::NoMatch(0)) => this.show_toast(EMPTY_LIBRARY, 5000, cx),
+                    Some(RollOutcome::NoMatch(_)) => this.show_toast(NO_MATCH, 5000, cx),
                     None => {}
                 }
-            });
-        }));
+            },
+            cx,
+        ));
     }
 
     fn show_new_roll(&mut self, batch: Batch, items: Vec<MediaItem>, cx: &mut Context<Self>) {
@@ -117,7 +111,7 @@ impl MainWindow {
         self.batch = self.batches.len() - 1;
         self.page = 0;
         self.tasks.show = None;
-        self.apply_batch_layout(cx);
+        self.apply_batch_layout();
         self.items = items;
         self.show_page(cx);
     }
@@ -133,28 +127,21 @@ impl MainWindow {
         if self.batches.is_empty() {
             self.items.clear();
             self.tasks.show = None;
-            self.show_empty_state(cx);
+            self.deck.update(cx, |deck, cx| deck.clear(cx));
             return;
         }
         self.batch = self.batch.min(self.batches.len() - 1);
-        self.apply_batch_layout(cx);
+        self.apply_batch_layout();
         let paths = self.batches[self.batch].paths.clone();
-        let library = Arc::clone(&self.backend.library);
-        let items = self.jobs.run(move || library.items_for_paths(&paths));
-        self.tasks.show = Some(cx.spawn(async move |this, cx| {
-            let items = match items.await {
-                Some(Ok(items)) => items,
-                Some(Err(error)) => {
-                    tracing::error!(%error, "Could not read the items of a roll");
-                    return;
-                }
-                None => return,
-            };
-            let _ = this.update(cx, |this, cx| {
+        self.tasks.show = Some(self.ask(
+            move |backend| logged("read a roll", backend.library.items_for_paths(&paths)),
+            |this, items, cx| {
+                this.tasks.show = None;
                 this.items = items;
                 this.show_page(cx);
-            });
-        }));
+            },
+            cx,
+        ));
     }
 
     fn show_page(&mut self, cx: &mut Context<Self>) {
@@ -162,47 +149,32 @@ impl MainWindow {
         if self.view != View::Grid {
             return;
         }
-        self.page = self.page.min(self.pages(cx) - 1);
-        let (rows, cols) = self.grid.read(cx).preset();
-        let capacity = (rows * cols) as usize;
-        let slots = capacity.min(self.items.len());
-        let cards: Vec<Shown> = self
-            .items
-            .iter()
-            .skip(self.page * capacity)
-            .take(capacity)
-            .map(|item| Shown {
-                item: item.clone(),
-                folder: self.roots.folder_of(&item.path).into(),
-            })
-            .collect();
+        self.page = self.page.min(self.pages() - 1);
+        let size = self.page_size();
+        let cards = self.items.iter().skip(self.page * size).take(size);
+        let cards: Vec<_> = cards.cloned().collect();
         tracing::debug!(
             roll = self.batch + 1,
             page = self.page + 1,
             cards = cards.len(),
             "Showing a roll"
         );
-        self.empty_kind = None;
-        self.grid.update(cx, |grid, cx| {
-            if cards.is_empty() {
-                let note = EmptyNote {
-                    icon: Icon::History,
-                    title: "This roll is empty".into(),
-                    text: "None of its items are in your library any more.".into(),
-                    button: None,
-                };
-                grid.show_empty(note, cx);
-            } else {
-                grid.show_items(cards, slots, cx);
-            }
-        });
+        let slots = size.min(self.items.len());
+        self.deck
+            .update(cx, |deck, cx| deck.show_page(cards, slots, cx));
     }
 
-    fn apply_batch_layout(&mut self, cx: &mut Context<Self>) {
-        let Some(batch) = self.batches.get(self.batch) else {
-            return;
-        };
-        self.set_grid_preset((batch.rows, batch.cols), cx);
+    fn apply_batch_layout(&mut self) {
+        if let Some(batch) = self.batches.get(self.batch) {
+            self.set_preset((batch.rows, batch.cols));
+        }
+    }
+
+    fn set_preset(&mut self, preset: (u32, u32)) {
+        if self.preset != preset {
+            self.preset = preset;
+            self.store_preset(preset);
+        }
     }
 
     fn store_preset(&mut self, (rows, cols): (u32, u32)) {
@@ -210,14 +182,6 @@ impl MainWindow {
             ("grid_rows".to_owned(), rows.into()),
             ("grid_cols".to_owned(), cols.into()),
         ]);
-    }
-
-    fn set_grid_preset(&mut self, preset: (u32, u32), cx: &mut Context<Self>) {
-        if self.grid.read(cx).preset() == preset {
-            return;
-        }
-        self.store_preset(preset);
-        self.grid.update(cx, |grid, cx| grid.set_preset(preset, cx));
     }
 
     // ---- going through
@@ -240,11 +204,11 @@ impl MainWindow {
                 Step::Back => Direction::Up,
                 Step::On => Direction::Down,
             };
-            self.feed
-                .update(cx, |feed, cx| feed.scroll_page(direction, cx));
+            self.deck
+                .update(cx, |deck, cx| deck.scroll_page(direction, cx));
             return;
         }
-        if let Some(next) = step.from(self.page, self.pages(cx)) {
+        if let Some(next) = step.from(self.page, self.pages()) {
             self.page = next;
             self.show_page(cx);
         }
@@ -267,17 +231,15 @@ impl MainWindow {
             self.store_preset(preset);
             return;
         }
-        let (rows, cols) = self.grid.read(cx).preset();
         // The first card of the page stays on the page.
-        let first = self.page * (rows * cols) as usize;
+        let first = self.page * self.page_size();
         if let Some(batch) = self.batches.get_mut(self.batch) {
             (batch.rows, batch.cols) = preset;
-            let (backend, index) = (Arc::clone(&self.backend), self.batch);
-            self.jobs
-                .post(move || backend.set_batch_layout(index, preset));
+            let index = self.batch;
+            self.post(move |backend| backend.set_batch_layout(index, preset));
         }
-        self.set_grid_preset(preset, cx);
-        self.page = first / (preset.0 * preset.1).max(1) as usize;
+        self.set_preset(preset);
+        self.page = first / self.page_size();
         if self.batches.is_empty() || self.tasks.show.is_some() {
             self.render_roll(cx);
         } else {
@@ -293,16 +255,12 @@ impl MainWindow {
         if self.view == View::Feed {
             self.save_feed(cx);
             self.tasks.feed = None;
-            self.feed.update(cx, |feed, cx| feed.stop(cx));
         }
         self.view = view;
         self.prefs.set("view", view.key());
+        self.deck.update(cx, |deck, cx| deck.clear(cx));
         match view {
-            View::Feed => {
-                self.grid
-                    .update(cx, |grid, cx| grid.show_items(Vec::new(), 0, cx));
-                self.start_feed(Start::Remembered, window, cx);
-            }
+            View::Feed => self.start_feed(Start::Remembered, window, cx),
             View::Grid => {
                 self.feed_key = None;
                 self.render_roll(cx);
@@ -359,8 +317,7 @@ impl MainWindow {
             question,
             move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    let backend = Arc::clone(&this.backend);
-                    this.jobs.post(move || backend.clear_history());
+                    this.post(Backend::clear_history);
                     this.batches.clear();
                     (this.batch, this.page) = (0, 0);
                     this.render_roll(cx);
@@ -383,11 +340,8 @@ impl MainWindow {
             question,
             move |_, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    let backend = Arc::clone(&this.backend);
-                    this.jobs.post(move || {
-                        if let Err(error) = backend.reset_karma() {
-                            tracing::error!(%error, "Could not reset the dice");
-                        }
+                    this.post(|backend| {
+                        logged("reset the dice", backend.reset_karma());
                     });
                     let done = "Karmic dice reset. Every item has full weight again.";
                     this.show_toast(done, 4000, cx);

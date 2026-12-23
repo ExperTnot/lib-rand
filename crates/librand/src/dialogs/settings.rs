@@ -9,8 +9,8 @@ mod thumbnails;
 use std::{collections::BTreeSet, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, FocusHandle, FontWeight,
-    IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Task,
+    AnyElement, App, AppContext as _, Context, Div, ElementId, Entity, EventEmitter, FocusHandle,
+    FontWeight, IntoElement, KeyDownEvent, Pixels, Render, Role, ScrollHandle, SharedString, Task,
     TestSupportExt as _, Window,
     base::{
         input::InputState,
@@ -18,7 +18,9 @@ use gpui_kit::{
     },
     component::{
         IndexPath, WindowExt as _,
+        checkbox::Checkbox,
         radio::Radio,
+        searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
     },
     div,
@@ -105,27 +107,42 @@ pub struct Known {
 #[derive(Debug, Clone)]
 pub enum Event {
     /// The settings to store.
-    Saved(Vec<(String, Value)>),
+    Saved(Values),
     Rescan,
     ThumbnailsCleared,
     /// The players were searched for again.
     PlayersFound(Vec<Player>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Karma {
-    Pool,
-    Time,
+/// An entry of a drop-down list, and what is stored for it.
+#[derive(Debug, Clone)]
+struct Choice {
+    name: SharedString,
+    value: Value,
 }
 
-/// What a layout change does to the roll that is shown.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LayoutMemory {
-    Sticky,
-    Fixed,
+impl Choice {
+    fn new(name: impl Into<SharedString>, value: impl Into<Value>) -> Self {
+        Self {
+            name: name.into(),
+            value: value.into(),
+        }
+    }
 }
 
-type Choices = Entity<SelectState<Vec<SharedString>>>;
+impl SearchableListItem for Choice {
+    type Value = Value;
+
+    fn title(&self) -> SharedString {
+        self.name.clone()
+    }
+
+    fn value(&self) -> &Value {
+        &self.value
+    }
+}
+
+type Choices = Entity<SelectState<Vec<Choice>>>;
 
 pub struct SettingsDialog {
     page: Page,
@@ -133,36 +150,30 @@ pub struct SettingsDialog {
     focus: FocusHandle,
     scroll: ScrollHandle,
     thumbs: Arc<Thumbnails>,
+    /// What Save stores. The lists and text fields below are added then.
+    draft: Values,
 
     folders: Vec<String>,
     marked_folders: BTreeSet<usize>,
     indexed: Option<u64>,
-    scan_on_start: bool,
     interval: Choices,
 
     detected: Vec<Player>,
     custom: Vec<CustomPlayer>,
     /// Row in the list of detected and custom players.
     marked_player: Option<usize>,
-    default_player: String,
-    default_choice: Choices,
+    default_player: Choices,
 
-    karma: Karma,
-    window_value: Entity<InputState>,
-    window_unit: Choices,
+    pool_window: Entity<InputState>,
+    pool_unit: Choices,
     half_life: Entity<SliderState>,
 
-    theme: ThemeChoice,
-    layout_memory: LayoutMemory,
     details: Choices,
 
     quality: Choices,
-    /// The widths of the choices in `quality`.
-    widths: Vec<u32>,
     ffmpeg: Entity<InputState>,
     ffprobe: Entity<InputState>,
     tools: thumbnails::Tools,
-    use_system_thumbs: bool,
     cache: thumbnails::Cache,
 
     looking: Option<Task<()>>,
@@ -170,19 +181,80 @@ pub struct SettingsDialog {
 
 impl EventEmitter<Event> for SettingsDialog {}
 
-/// A choice among texts.
+/// The settings that are picked from a few values, with usable values in place of others.
+fn draft(stored: &Values) -> Values {
+    let one_of = |key: &str, known: &[&'static str]| {
+        let text = prefs::text(stored, key);
+        let at = known.iter().position(|known| *known == text);
+        Value::from(known[at.unwrap_or(0)])
+    };
+    let interval = prefs::int(stored, "rescan_interval_sec");
+    let interval = RESCAN_INTERVALS
+        .into_iter()
+        .map(|(_, seconds)| seconds)
+        .find(|seconds| i64::from(*seconds) == interval);
+    let width = u32::try_from(prefs::int(stored, "thumb_width")).unwrap_or(0);
+    [
+        (
+            "rescan_on_start",
+            prefs::flag(stored, "rescan_on_start").into(),
+        ),
+        ("rescan_interval_sec", interval.unwrap_or(0).into()),
+        ("karma_mode", one_of("karma_mode", &["pool", "time"])),
+        (
+            "pool_window_unit",
+            one_of("pool_window_unit", &["percent", "count"]),
+        ),
+        (
+            "theme",
+            ThemeChoice::from_key(prefs::text(stored, "theme"))
+                .key()
+                .into(),
+        ),
+        (
+            "card_details",
+            one_of("card_details", &["hover", "always", "never"]),
+        ),
+        (
+            "layout_memory",
+            one_of("layout_memory", &["sticky", "creation"]),
+        ),
+        ("thumb_width", if width > 0 { width } else { 512 }.into()),
+        (
+            "native_video_thumbs",
+            prefs::flag(stored, "native_video_thumbs").into(),
+        ),
+        (
+            "default_player",
+            prefs::text(stored, "default_player").into(),
+        ),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), value))
+    .collect()
+}
+
+/// A drop-down list for a setting.
 fn choices(
-    texts: impl IntoIterator<Item = impl Into<SharedString>>,
-    chosen: usize,
+    key: &'static str,
+    items: Vec<Choice>,
+    draft: &Values,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
 ) -> Choices {
-    let texts: Vec<SharedString> = texts.into_iter().map(Into::into).collect();
-    cx.new(|cx| SelectState::new(texts, Some(IndexPath::new(chosen)), window, cx))
-}
-
-fn chosen(choice: &Choices, cx: &App) -> usize {
-    choice.read(cx).selected_index(cx).map_or(0, |at| at.row)
+    let chosen = items
+        .iter()
+        .position(|item| Some(&item.value) == draft.get(key));
+    let chosen = IndexPath::new(chosen.unwrap_or(0));
+    let choices = cx.new(|cx| SelectState::new(items, Some(chosen), window, cx));
+    cx.subscribe(&choices, move |this, _, event, cx| {
+        let SelectEvent::Confirm(chosen) = event;
+        if let Some(value) = chosen {
+            this.set(key, value.clone(), cx);
+        }
+    })
+    .detach();
+    choices
 }
 
 fn select(id: &'static str, label: &'static str, state: &Choices, width: f32) -> Div {
@@ -204,18 +276,55 @@ fn option(radio: Radio, explanation: &'static str, cx: &App) -> Div {
         .child(help(explanation, cx).pl(px(24.0)))
 }
 
-fn radio(
+/// A row of a list that can be selected.
+struct Row {
+    id: ElementId,
+    role: Role,
+    name: SharedString,
+    selected: bool,
+}
+
+impl Row {
+    fn show(
+        self,
+        cx: &App,
+    ) -> impl IntoElement + Styled + ParentElement + StatefulInteractiveElement + use<> {
+        let p = palette(cx);
+        let row = div()
+            .id(self.id)
+            .test_support()
+            .role(self.role)
+            .aria_label(self.name)
+            .aria_selected(self.selected)
+            .px(px(8.0))
+            .rounded(px(6.0));
+        if self.selected {
+            row.bg(p.accent_soft)
+        } else {
+            row.hover(|row| row.bg(p.hover))
+        }
+    }
+}
+
+/// The box around the rows of a list.
+fn list(
     id: &'static str,
     name: &'static str,
-    act: impl Fn(&mut SettingsDialog) + 'static,
-    cx: &Context<SettingsDialog>,
-) -> Radio {
-    Radio::new(id)
-        .label(name)
-        .on_change(cx.listener(move |this, _: &bool, _, cx| {
-            act(this);
-            cx.notify();
-        }))
+    cx: &App,
+) -> impl IntoElement + Styled + ParentElement + StatefulInteractiveElement + use<> {
+    let p = palette(cx);
+    div()
+        .id(id)
+        .test_support()
+        .role(Role::ListBox)
+        .aria_label(name)
+        .flex_1()
+        .p(px(4.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(p.border)
+        .bg(p.surface)
+        .overflow_y_scroll()
 }
 
 impl SettingsDialog {
@@ -226,62 +335,38 @@ impl SettingsDialog {
             indexed,
             thumbs,
         } = known;
-        let interval = prefs::int(&values, "rescan_interval_sec");
-        let interval = RESCAN_INTERVALS
-            .iter()
-            .position(|(_, seconds)| i64::from(*seconds) == interval)
-            .unwrap_or(0);
-        let (widths, quality) = thumbnails::qualities(prefs::int(&values, "thumb_width"));
-        let labels = widths.iter().map(|width| thumbnails::quality_label(*width));
-        let labels: Vec<_> = labels.collect();
-        let default_choice = choices(["System default"], 0, window, cx);
-        cx.subscribe(&default_choice, |this, _, SelectEvent::Confirm(_), cx| {
-            this.on_default_player(cx);
-        })
-        .detach();
+        let draft = draft(&values);
         let half_life = cx.new(|_| randomness::half_life_slider(&values));
         cx.subscribe(&half_life, |_, _, _: &SliderEvent, cx| cx.notify())
             .detach();
+        let mut choices = |key, items| choices(key, items, &draft, window, cx);
+        let intervals = RESCAN_INTERVALS.map(|(name, seconds)| Choice::new(name, seconds));
+        let interval = choices("rescan_interval_sec", intervals.into());
+        let default_player = choices("default_player", Vec::new());
+        let pool_unit = choices("pool_window_unit", randomness::units());
+        let details = choices("card_details", appearance::details());
+        let quality = choices("thumb_width", thumbnails::qualities(&draft));
         let mut this = Self {
             page,
             focus: cx.focus_handle().tab_stop(true),
             scroll: ScrollHandle::new(),
+            draft,
             folders: prefs::texts(&values, "paths"),
             marked_folders: BTreeSet::new(),
             indexed,
-            scan_on_start: prefs::flag(&values, "rescan_on_start"),
-            interval: choices(RESCAN_INTERVALS.map(|(name, _)| name), interval, window, cx),
+            interval,
             detected,
             custom: prefs::custom_players(&values),
             marked_player: None,
-            default_player: prefs::text(&values, "default_player").to_owned(),
-            default_choice,
-            karma: if prefs::text(&values, "karma_mode") == "time" {
-                Karma::Time
-            } else {
-                Karma::Pool
-            },
-            window_value: randomness::window_value(&values, window, cx),
-            window_unit: choices(
-                ["% of library", "rolls"],
-                usize::from(prefs::text(&values, "pool_window_unit") == "count"),
-                window,
-                cx,
-            ),
+            default_player,
+            pool_window: randomness::window_field(&values, window, cx),
+            pool_unit,
             half_life,
-            theme: ThemeChoice::from_key(prefs::text(&values, "theme")),
-            layout_memory: if prefs::text(&values, "layout_memory") == "creation" {
-                LayoutMemory::Fixed
-            } else {
-                LayoutMemory::Sticky
-            },
-            details: appearance::details_choice(&values, window, cx),
-            quality: choices(labels, quality, window, cx),
-            widths,
+            details,
+            quality,
             ffmpeg: thumbnails::tool_field(&values, "ffmpeg_path", window, cx),
             ffprobe: thumbnails::tool_field(&values, "ffprobe_path", window, cx),
             tools: thumbnails::Tools::default(),
-            use_system_thumbs: prefs::flag(&values, "native_video_thumbs"),
             cache: thumbnails::Cache::default(),
             thumbs,
             looking: None,
@@ -292,52 +377,57 @@ impl SettingsDialog {
         this
     }
 
-    /// Everything on the pages, as it is stored.
-    fn values(&self, cx: &App) -> Vec<(String, Value)> {
-        let (window_value, window_unit) = self.pool_window(cx);
-        let custom: Vec<Value> = self
-            .custom
-            .iter()
-            .map(|player| serde_json::json!({ "name": player.name, "cmd": player.cmd }))
-            .collect();
-        let karma = match self.karma {
-            Karma::Pool => "pool",
-            Karma::Time => "time",
-        };
-        let layouts = match self.layout_memory {
-            LayoutMemory::Sticky => "sticky",
-            LayoutMemory::Fixed => "creation",
-        };
-        let program = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
-        [
-            ("paths", self.folders.clone().into()),
-            ("rescan_on_start", self.scan_on_start.into()),
-            (
-                "rescan_interval_sec",
-                RESCAN_INTERVALS[chosen(&self.interval, cx)].1.into(),
-            ),
-            ("karma_mode", karma.into()),
-            ("pool_window_value", window_value.into()),
-            ("pool_window_unit", window_unit.into()),
-            ("half_life_hours", self.half_life_hours(cx).into()),
-            ("theme", self.theme.key().into()),
-            ("card_details", self.chosen_details(cx).into()),
-            ("layout_memory", layouts.into()),
-            ("thumb_width", self.widths[chosen(&self.quality, cx)].into()),
-            ("native_video_thumbs", self.use_system_thumbs.into()),
-            ("ffmpeg_path", program(&self.ffmpeg).into()),
-            ("ffprobe_path", program(&self.ffprobe).into()),
-            ("custom_players", custom.into()),
-            ("default_player", self.default_player.clone().into()),
-        ]
-        .into_iter()
-        .map(|(name, value): (&str, Value)| (name.to_owned(), value))
-        .collect()
+    fn set(&mut self, key: &str, value: impl Into<Value>, cx: &mut Context<Self>) {
+        self.draft.insert(key.to_owned(), value.into());
+        cx.notify();
+    }
+
+    /// One of the values a setting can have.
+    fn radio(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        (key, value): (&'static str, &'static str),
+        cx: &Context<Self>,
+    ) -> Radio {
+        Radio::new(id)
+            .label(name)
+            .checked(prefs::text(&self.draft, key) == value)
+            .on_change(cx.listener(move |this, _: &bool, _, cx| this.set(key, value, cx)))
+    }
+
+    /// A setting that is on or off.
+    fn checkbox(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        key: &'static str,
+        cx: &Context<Self>,
+    ) -> Checkbox {
+        Checkbox::new(id)
+            .label(name)
+            .checked(prefs::flag(&self.draft, key))
+            .on_change(cx.listener(move |this, on: &bool, _, cx| this.set(key, *on, cx)))
     }
 
     fn save(&self, cx: &mut Context<Self>) {
         tracing::info!("Settings saved");
-        let values = self.values(cx);
+        let program = |field: &Entity<InputState>| field.read(cx).value().trim().to_owned();
+        let players = self.custom.iter();
+        let custom: Vec<Value> = players
+            .map(|player| serde_json::json!({ "name": player.name, "cmd": player.cmd }))
+            .collect();
+        let mut values = self.draft.clone();
+        for (key, value) in [
+            ("paths", self.folders.clone().into()),
+            ("custom_players", custom.into()),
+            ("pool_window_value", self.pool_window(cx).into()),
+            ("half_life_hours", self.half_life_hours(cx).into()),
+            ("ffmpeg_path", program(&self.ffmpeg).into()),
+            ("ffprobe_path", program(&self.ffprobe).into()),
+        ] {
+            values.insert(key.to_owned(), value);
+        }
         cx.emit(Event::Saved(values));
     }
 
@@ -353,25 +443,19 @@ impl SettingsDialog {
             let (name, picture, _) = page.about();
             let shown = page == self.page;
             let color = if shown { p.accent } else { p.muted };
-            div()
-                .id(name)
-                .test_support()
-                .role(Role::Tab)
-                .aria_label(name)
-                .aria_selected(shown)
+            let row = Row {
+                id: name.into(),
+                role: Role::Tab,
+                name: name.into(),
+                selected: shown,
+            };
+            row.show(cx)
                 .h(px(36.0))
                 .px(px(10.0))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
-                .rounded(px(6.0))
-                .map(|row| {
-                    if shown {
-                        row.bg(p.accent_soft).text_color(p.accent)
-                    } else {
-                        row.hover(|row| row.bg(p.hover))
-                    }
-                })
+                .when(shown, |row| row.text_color(p.accent))
                 .child(icon(picture, 18.0, color))
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_page(page, cx)))

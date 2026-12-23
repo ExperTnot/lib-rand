@@ -17,8 +17,9 @@ use gpui_kit::{
 };
 use librand_core::Kind;
 
-use super::{MainWindow, View, rolls::Step};
+use super::{MainWindow, View, menus::Place, rolls::Step};
 use crate::{
+    backend::Counts,
     dialogs::settings::Page,
     format::{items, thousands},
     icons::Icon,
@@ -78,6 +79,32 @@ impl Bars {
     }
 }
 
+/// "21 items", or "3 of 21" when some do not match.
+fn count_label(counts: Counts, cx: &App) -> impl IntoElement + use<> {
+    let text = if counts.matched == counts.total {
+        items(counts.total)
+    } else {
+        format!(
+            "{} of {}",
+            thousands(counts.matched),
+            thousands(counts.total)
+        )
+    };
+    let text = SharedString::from(text);
+    div()
+        .id("count")
+        .test_support()
+        .aria_label(text.clone())
+        .flex_shrink_0()
+        .px(px(2.0))
+        .text_size(px(12.0))
+        .text_color(palette(cx).faint)
+        .child(text)
+        .tooltip(ui::tooltip_text(
+            "Library items matching the search and type filters".into(),
+        ))
+}
+
 impl MainWindow {
     pub(super) fn top_bar(
         &self,
@@ -87,8 +114,7 @@ impl MainWindow {
     ) -> impl IntoElement + use<> {
         let p = palette(cx);
         let roomy = bars.room >= Room::Wide;
-        let count =
-            (roomy && self.counts.total > 0).then(|| self.count_label(cx).into_any_element());
+        let count = self.counts.filter(|counts| roomy && counts.total > 0);
         let scan = self
             .scan
             .clone()
@@ -141,7 +167,7 @@ impl MainWindow {
             })
             .child(self.search_field(window, cx))
             .child(self.kind_filters(bars, cx))
-            .children(count)
+            .children(count.map(|counts| count_label(counts, cx)))
             .children(scan)
             .child(div().flex_1().min_w_0())
             .children(navigation)
@@ -291,36 +317,6 @@ impl MainWindow {
             .child(button(Kind::Audio, cx))
     }
 
-    /// "21 items", or "3 of 21" when some do not match.
-    pub(super) fn count_text(&self) -> String {
-        let counts = self.counts;
-        if counts.matched == counts.total {
-            items(counts.total)
-        } else {
-            format!(
-                "{} of {}",
-                thousands(counts.matched),
-                thousands(counts.total)
-            )
-        }
-    }
-
-    fn count_label(&self, cx: &App) -> impl IntoElement + use<> {
-        let text = SharedString::from(self.count_text());
-        div()
-            .id("count")
-            .test_support()
-            .aria_label(text.clone())
-            .flex_shrink_0()
-            .px(px(2.0))
-            .text_size(px(12.0))
-            .text_color(palette(cx).faint)
-            .child(text)
-            .tooltip(ui::tooltip_text(
-                "Library items matching the search and type filters".into(),
-            ))
-    }
-
     fn roll_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let (roll, rolls) = (self.batch, self.batches.len());
         let mut tip = "Roll details (Ctrl+I)".to_owned();
@@ -363,7 +359,7 @@ impl MainWindow {
     }
 
     fn page_navigation(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (page, pages) = (self.page, self.pages(cx));
+        let (page, pages) = (self.page, self.pages());
         if pages < 2 {
             return None;
         }
@@ -412,7 +408,7 @@ impl MainWindow {
         let (picture, label) = match self.view {
             View::Feed => (Icon::Feed, "Feed".to_owned()),
             View::Grid => {
-                let (rows, cols) = self.shown_preset(cx);
+                let (rows, cols) = self.shown_preset();
                 (Icon::Grid, (rows * cols).to_string())
             }
         };
@@ -436,11 +432,11 @@ impl MainWindow {
                         cx.stop_propagation();
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
-                        this.toggle_layout_menu(window, cx);
+                        this.toggle_menu(Place::Layout, window, cx);
                     })),
             )
             .children(
-                self.layout_popup()
+                self.popup(Place::Layout)
                     .map(|menu| div().absolute().left_0().top_full().child(menu)),
             )
     }

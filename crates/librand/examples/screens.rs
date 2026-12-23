@@ -15,7 +15,7 @@ use librand::{
     actions,
     app::MainWindow,
     args::{Args, Paths},
-    data::Data,
+    backend::Backend,
     icons::AppAssets,
 };
 use librand_core::run_scan;
@@ -185,7 +185,7 @@ fn main() -> anyhow::Result<()> {
     })
     .context("no folder for the data")?;
     let media = std::path::absolute(&options.media)?;
-    let data = Data::open(paths)?;
+    let data = Backend::open(paths)?;
     for (name, value) in [
         ("paths", json!([media])),
         ("theme", json!(options.theme)),
@@ -193,10 +193,10 @@ fn main() -> anyhow::Result<()> {
         ("grid_rows", json!(3)),
         ("grid_cols", json!(3)),
     ] {
-        data.backend.settings.set(name, value);
+        data.settings.set(name, value);
     }
     let folders = [media.to_string_lossy().into_owned()];
-    run_scan(&data.backend.library, &folders, &|_| {}, &|| false)?;
+    run_scan(&data.library, &folders, &|_| {}, &|| false)?;
     let (out, theme) = (options.out, options.theme);
     gpui_kit::application()
         .with_assets(AppAssets)

@@ -22,8 +22,8 @@ use librand::{
     actions,
     app::MainWindow,
     args::{Args, Paths},
+    backend::Backend,
     bounds::USUAL,
-    data::Data,
     icons::AppAssets,
 };
 use librand_core::{Kind, Priority, ThumbOutcome, library::FoundFile, run_scan};
@@ -62,22 +62,22 @@ enum What {
 
 type Step = anyhow::Result<()>;
 
-fn open(places: &Args) -> anyhow::Result<Data> {
+fn open(places: &Args) -> anyhow::Result<Backend> {
     anyhow::ensure!(
         places.data_dir.is_some() && places.cache_dir.is_some(),
         "both --data-dir and --cache-dir are needed"
     );
-    Data::open(Paths::resolve(places).context("no folder for the data")?)
+    Backend::open(Paths::resolve(places).context("no folder for the data")?)
 }
 
-fn configure(data: &Data, paths: &[String], view: &str) {
+fn configure(data: &Backend, paths: &[String], view: &str) {
     for (name, value) in [
         ("paths", json!(paths)),
         ("rescan_on_start", json!(false)),
         ("view", json!(view)),
         ("theme", json!("dark")),
     ] {
-        data.backend.settings.set(name, value);
+        data.settings.set(name, value);
     }
 }
 
@@ -85,7 +85,7 @@ fn fill(media: &Path, copies: usize, places: &Args) -> Step {
     let data = open(places)?;
     let media = std::path::absolute(media)?;
     let folder = media.to_string_lossy().into_owned();
-    let library = &data.backend.library;
+    let library = &data.library;
     run_scan(library, std::slice::from_ref(&folder), &|_| {}, &|| false)?;
     let items = library.items()?;
     let mut folders = vec![folder.clone()];
@@ -121,7 +121,7 @@ fn fill(media: &Path, copies: usize, places: &Args) -> Step {
 }
 
 /// Opens the main window without showing it and runs `act` on it.
-fn drive<F>(data: Data, act: impl FnOnce(AsyncApp, AnyWindowHandle) -> F + 'static)
+fn drive<F>(data: Backend, act: impl FnOnce(AsyncApp, AnyWindowHandle) -> F + 'static)
 where
     F: Future<Output = Step> + 'static,
 {
@@ -265,7 +265,7 @@ fn main() -> Step {
         } => fill(&media, copies, &places),
         What::Feed { seconds, places } => {
             let data = open(&places)?;
-            data.backend.forget_feed();
+            data.forget_feed();
             drive(data, move |cx, window| scroll_feed(cx, window, seconds));
             Ok(())
         }
@@ -290,7 +290,7 @@ fn main() -> Step {
                     }
                 })
                 .collect();
-            data.backend.library.upsert_many(&files)?;
+            data.library.upsert_many(&files)?;
             configure(&data, &[folder.to_string_lossy().into_owned()], "grid");
             drive(data, type_queries);
             Ok(())

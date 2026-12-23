@@ -6,7 +6,7 @@ use gpui_kit::{Context, Window};
 use librand_core::{Filters, MediaItem, unix_now};
 use rand::RngExt as _;
 
-use super::{MainWindow, View};
+use super::{MainWindow, View, logged};
 use crate::{
     backend::Backend,
     feed_model::{SavedFeed, filters_key},
@@ -52,19 +52,14 @@ fn prepare(backend: &Backend, start: Start, mut filters: Filters) -> Prepared {
         .filter(|saved| saved.filters_key == key)
         .and_then(|saved| {
             let items = backend.library.items_by_ids(&saved.ids());
-            let items = items
-                .inspect_err(|error| tracing::error!(%error, "Could not read the feed's items"))
-                .ok()?;
+            let items = logged("read the items of the feed", items)?;
             tracing::info!(cards = items.len(), "Restoring the feed");
             Some((saved, items))
         });
     if restore.is_none() {
         backend.forget_feed();
     }
-    let pool = backend.pool(&filters).unwrap_or_else(|error| {
-        tracing::error!(%error, "Could not read the library");
-        Vec::new()
-    });
+    let pool = logged("read the library", backend.pool(&filters)).unwrap_or_default();
     Prepared {
         filters,
         pool,
@@ -95,33 +90,24 @@ impl MainWindow {
                 if start == Start::Boot {
                     this.bring_back_query(&filters.query, window, cx);
                 }
-                this.empty_kind = None;
                 let seed = match &restore {
                     Some((saved, _)) => saved.seed.clone(),
                     None => format!("{:010x}", rand::rng().random_range(0..1_u64 << 40)),
                 };
-                this.feed
-                    .update(cx, |feed, cx| feed.start(pool, seed, restore, cx));
+                this.deck
+                    .update(cx, |deck, cx| deck.show_feed(pool, seed, restore, cx));
             });
         }));
     }
 
     /// The library changed: the feed goes on with what matches now.
     pub(super) fn refresh_feed_pool(&self, cx: &mut Context<Self>) {
-        if !self.feed.read(cx).active() {
-            return;
-        }
-        let backend = Arc::clone(&self.backend);
         let filters = self.filters(cx);
-        let pool = self.jobs.run(move || backend.pool(&filters));
-        let feed = self.feed.downgrade();
-        cx.spawn(async move |_, cx| match pool.await {
-            Some(Ok(pool)) => {
-                let _ = feed.update(cx, |feed, cx| feed.set_pool(pool, cx));
-            }
-            Some(Err(error)) => tracing::error!(%error, "Could not read the library"),
-            None => {}
-        })
+        self.ask(
+            move |backend| logged("read the library", backend.pool(&filters)),
+            |this, pool, cx| this.deck.update(cx, |deck, cx| deck.set_pool(pool, cx)),
+            cx,
+        )
         .detach();
     }
 
@@ -140,10 +126,9 @@ impl MainWindow {
         if self.view != View::Feed || self.feed_key != Some(filters_key(&filters)) {
             return;
         }
-        let snapshot = self.feed.read(cx).snapshot(&filters, self.last_active);
+        let snapshot = self.deck.read(cx).snapshot(&filters, self.last_active);
         if let Some(snapshot) = snapshot {
-            let backend = Arc::clone(&self.backend);
-            self.jobs.post(move || backend.save_feed(&snapshot));
+            self.post(move |backend| backend.save_feed(&snapshot));
         }
     }
 }

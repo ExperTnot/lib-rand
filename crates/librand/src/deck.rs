@@ -1,26 +1,69 @@
-//! What the grid and the feed have in common: scrolling, the pointer, and the empty note.
+//! The view of the cards: it scrolls, selects, draws and passes on what the user does with
+//! them. Where the cards are is up to an [`Arrangement`]: the page of a roll or the feed.
 
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::collections::HashSet;
 
 use gpui_kit::{
-    AnyElement, App, Bounds, Context, Entity, EventEmitter, FocusHandle, MouseButton,
-    MouseMoveEvent, Pixels, Point, RenderImage, ScrollHandle, TestSupportExt as _, Window, div,
-    point, prelude::*, px,
+    AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, Pixels, Point, Render, ScrollHandle, TestSupportExt as _,
+    Window, div, point, prelude::*, px,
 };
 use librand_core::MediaItem;
 
 use crate::{
-    actions::CARDS,
-    card::{CardHost, Details},
+    actions::{CARDS, CopyPath, Direction, Play, Select, SelectFirst, SelectLast, ShowMenu},
+    card::{Card, Details},
+    feed::Feed,
+    format::Roots,
+    grid::Page,
     images::{Fit, Images, Target},
     theme::palette,
-    ui::{self, EmptyNote, empty_state},
+    ui,
 };
 
+/// Around the cards.
+pub const PAD: f64 = 8.0;
 /// The pointer has to move this far with the button down before a drag starts.
 const DRAG_DISTANCE: f32 = 10.0;
 
-/// What a view tells the main window.
+/// Cards that have their places. A card is named by its index.
+pub trait Arrangement {
+    fn count(&self) -> usize;
+    fn item(&self, index: usize) -> &MediaItem;
+    /// Where a card is in the content.
+    fn bounds(&self, index: usize) -> Bounds<Pixels>;
+    /// Height of the content, padding included.
+    fn height(&self) -> f64;
+    /// The cards to draw when the content is scrolled to `top`, the most urgent first.
+    fn live(&self, top: f64) -> Vec<usize>;
+    /// The card next to another one, or that card itself at the edge.
+    fn neighbour(&self, index: usize, direction: Direction) -> usize;
+    fn selected(&self) -> Option<usize>;
+    fn select(&mut self, index: Option<usize>);
+}
+
+pub enum Content {
+    Page(Page),
+    Feed(Box<Feed>),
+}
+
+impl Content {
+    fn cards(&self) -> &dyn Arrangement {
+        match self {
+            Self::Page(page) => page,
+            Self::Feed(feed) => &feed.model,
+        }
+    }
+
+    fn cards_mut(&mut self) -> &mut dyn Arrangement {
+        match self {
+            Self::Page(page) => page,
+            Self::Feed(feed) => &mut feed.model,
+        }
+    }
+}
+
+/// What the main window has to do.
 #[derive(Debug, Clone)]
 pub enum DeckEvent {
     Play(MediaItem),
@@ -29,33 +72,84 @@ pub enum DeckEvent {
     CopyPath(MediaItem),
     /// The pointer drags the card.
     Drag(MediaItem),
-    /// The button under the empty note was clicked.
-    EmptyAction,
+    /// The feed was scrolled or got more cards: remember it soon.
+    FeedMoved,
 }
 
 pub struct Deck {
     pub focus: FocusHandle,
-    pub images: Entity<Images>,
-    pub details: Details,
-    pub empty: Option<EmptyNote>,
-    pub scroll: ScrollHandle,
+    pub(crate) images: Entity<Images>,
+    pub(crate) content: Content,
+    scroll: ScrollHandle,
+    roots: Roots,
+    details: Details,
     /// Where the view was drawn last.
-    area: Rc<Cell<Bounds<Pixels>>>,
-    press: Option<(usize, Point<Pixels>)>,
+    pub(crate) area: Bounds<Pixels>,
+    /// Items whose thumbnails were wanted by the last frame.
+    live: HashSet<i64>,
+    /// The card under the pressed button of the mouse, and where that was pressed.
+    pressed: Option<(MediaItem, Point<Pixels>)>,
 }
 
+impl EventEmitter<DeckEvent> for Deck {}
+
 impl Deck {
-    pub fn new<V: 'static>(images: &Entity<Images>, details: Details, cx: &mut Context<V>) -> Self {
+    pub fn new(
+        images: &Entity<Images>,
+        roots: Roots,
+        details: Details,
+        cx: &mut Context<Self>,
+    ) -> Self {
         cx.observe(images, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(images, |this, _, measured, cx| {
+            this.on_measured(*measured, cx)
+        })
+        .detach();
         Self {
             focus: cx.focus_handle(),
             images: images.clone(),
-            details,
-            empty: None,
+            content: Content::Page(Page::default()),
             scroll: ScrollHandle::new(),
-            area: Rc::default(),
-            press: None,
+            roots,
+            details,
+            area: Bounds::default(),
+            live: HashSet::new(),
+            pressed: None,
         }
+    }
+
+    pub fn set_roots(&mut self, roots: Roots, cx: &mut Context<Self>) {
+        self.roots = roots;
+        cx.notify();
+    }
+
+    pub fn set_details(&mut self, details: Details, cx: &mut Context<Self>) {
+        self.details = details;
+        cx.notify();
+    }
+
+    /// Shows a page of a roll; `slots` is how many cards a full page has.
+    pub fn show_page(&mut self, items: Vec<MediaItem>, slots: usize, cx: &mut Context<Self>) {
+        let page = Page::new(items, slots, self.area.size);
+        self.show(Content::Page(page), cx);
+    }
+
+    /// Shows nothing until something else is shown.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.show(Content::Page(Page::default()), cx);
+    }
+
+    pub(crate) fn show(&mut self, content: Content, cx: &mut Context<Self>) {
+        self.content = content;
+        self.set_top(0.0);
+        self.images.update(cx, |images, cx| {
+            images.stop_measuring();
+            if self.content.cards().count() == 0 {
+                self.live.clear();
+                images.keep(&self.live, cx);
+            }
+        });
+        cx.notify();
     }
 
     /// Distance of the visible part from the top of the content.
@@ -64,89 +158,182 @@ impl Deck {
         f64::from(-self.scroll.offset().y).max(0.0)
     }
 
-    pub fn set_top(&self, top: f64) {
+    pub(crate) fn set_top(&self, top: f64) {
         self.scroll
             .set_offset(point(px(0.0), px(-(top.max(0.0).round() as f32))));
     }
 
-    /// Where a place of the content is in the window.
+    /// Scrolls by a screen.
+    pub fn scroll_page(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let screen = f64::from(self.area.size.height);
+        let by = if direction == Direction::Up {
+            -screen
+        } else {
+            screen
+        };
+        let end = f64::from(self.scroll.max_offset().y);
+        self.set_top((self.top() + by).min(end));
+        cx.notify();
+    }
+
+    // ---- selection
+
     #[must_use]
-    pub fn in_window(&self, place: Point<Pixels>) -> Point<Pixels> {
-        self.area.get().origin + place + point(px(0.0), self.scroll.offset().y)
+    pub fn has_selection(&self) -> bool {
+        self.content.cards().selected().is_some()
     }
 
-    pub fn press(&mut self, index: usize, at: Point<Pixels>) {
-        self.press = Some((index, at));
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.content.cards_mut().select(None);
+        cx.notify();
     }
 
-    /// The card that a drag starts with, once the pointer has moved far enough.
-    pub fn dragged(&mut self, event: &MouseMoveEvent) -> Option<usize> {
-        let (index, from) = self.press?;
-        if event.pressed_button != Some(MouseButton::Left) {
-            self.press = None;
+    /// Selects a card and scrolls until all of it is in sight.
+    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
+        let (top, height) = (self.top(), f64::from(self.area.size.height));
+        let cards = self.content.cards_mut();
+        if index >= cards.count() {
+            return;
+        }
+        cards.select(Some(index));
+        let place = cards.bounds(index);
+        let start = f64::from(place.top()) - PAD;
+        let end = f64::from(place.bottom()) + PAD;
+        if start < top {
+            self.set_top(start);
+        } else if end > top + height {
+            self.set_top(start.min(end - height));
+        }
+        cx.notify();
+    }
+
+    fn step(&mut self, direction: Direction, cx: &mut Context<Self>) {
+        let cards = self.content.cards();
+        let next = cards
+            .selected()
+            .map_or(0, |index| cards.neighbour(index, direction));
+        self.select(next, cx);
+    }
+
+    fn emit_selected(&self, event: impl FnOnce(MediaItem) -> DeckEvent, cx: &mut Context<Self>) {
+        let cards = self.content.cards();
+        if let Some(index) = cards.selected() {
+            cx.emit(event(cards.item(index).clone()));
+        }
+    }
+
+    fn menu_of_selected(&mut self, cx: &mut Context<Self>) {
+        if let Some(index) = self.content.cards().selected() {
+            self.select(index, cx);
+            let middle = self.content.cards().bounds(index).center();
+            let at = self.area.origin + middle + self.scroll.offset();
+            self.emit_selected(|item| DeckEvent::Menu(item, at), cx);
+        }
+    }
+
+    // ---- pointer
+
+    /// Selects a card that the pointer is on. `None` when it is gone since the last frame.
+    fn pick(&mut self, index: usize, cx: &mut Context<Self>) -> Option<MediaItem> {
+        let cards = self.content.cards_mut();
+        if index >= cards.count() {
             return None;
         }
+        cards.select(Some(index));
+        cx.notify();
+        Some(cards.item(index).clone())
+    }
+
+    pub fn press(
+        &mut self,
+        index: usize,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(item) = self.pick(index, cx) else {
+            return;
+        };
+        if event.click_count == 2 {
+            cx.emit(DeckEvent::Play(item));
+        } else {
+            self.pressed = Some((item, event.position));
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    pub fn open_menu(&mut self, index: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
+        if let Some(item) = self.pick(index, cx) {
+            cx.emit(DeckEvent::Menu(item, at));
+        }
+    }
+
+    /// Starts a drag once the pointer has moved far enough with the button down.
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((item, from)) = self.pressed.take() else {
+            return;
+        };
         let moved = event.position - from;
+        if event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
         if moved.x.abs() + moved.y.abs() < px(DRAG_DISTANCE) {
-            return None;
+            self.pressed = Some((item, from));
+        } else {
+            cx.emit(DeckEvent::Drag(item));
         }
-        self.press = None;
-        Some(index)
     }
 
-    /// The thumbnail for a card, as far as it is there.
-    pub fn picture(
-        &self,
-        item: &MediaItem,
-        bounds: Bounds<Pixels>,
-        fit: Fit,
-        window: &Window,
-        cx: &mut App,
-    ) -> Option<Arc<RenderImage>> {
-        let size = bounds.size.to_device_pixels(window.scale_factor());
-        let target = Target::new(size, fit);
-        self.images
-            .update(cx, |images, cx| images.show(item, target, cx))
-    }
+    // ---- drawing
 
-    /// The frame of a view: focus, the empty note or the cards made by `cards` once the
-    /// size of the view is known.
-    pub fn frame<V: CardHost + EventEmitter<DeckEvent>>(
-        &self,
-        id: &'static str,
-        cards: impl FnOnce(&mut V, Bounds<Pixels>, &mut Window, &mut Context<V>) -> AnyElement + 'static,
-        cx: &mut Context<V>,
-    ) -> gpui_kit::Div {
-        let frame = div()
-            .size_full()
-            .key_context(CARDS)
-            .track_focus(&self.focus)
-            .bg(palette(cx).bg);
-        if let Some(note) = &self.empty {
-            let clicked = cx.listener(|_, _, _, cx| cx.emit(DeckEvent::EmptyAction));
-            return frame.child(empty_state(note, clicked, cx));
+    /// The cards near the screen, now that the size of the view is known.
+    fn draw(
+        &mut self,
+        area: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.area = area;
+        let fit = match &mut self.content {
+            Content::Page(page) => {
+                page.set_view(area.size);
+                Fit::Cover
+            }
+            Content::Feed(_) => {
+                self.fit_feed(window, cx);
+                Fit::Contain
+            }
+        };
+        let cards = self.content.cards();
+        let shown = cards.live(self.top());
+        let live = shown.iter().map(|index| cards.item(*index).id).collect();
+        if live != self.live {
+            self.images.update(cx, |images, cx| images.keep(&live, cx));
+            self.live = live;
         }
-        let view = cx.entity();
-        let area = Rc::clone(&self.area);
-        frame.child(
-            div().id(id).test_support().size_full().child(
-                gpui_kit::canvas(
-                    move |bounds, window, cx| {
-                        area.set(bounds);
-                        let mut content =
-                            view.update(cx, |view, cx| cards(view, bounds, window, cx));
-                        content.prepaint_as_root(bounds.origin, bounds.size.into(), window, cx);
-                        content
-                    },
-                    |_, mut content, window, cx| content.paint(window, cx),
-                )
-                .size_full(),
-            ),
-        )
-    }
-
-    /// A scrolling area with content of the given height.
-    pub fn scroller(&self, height: f64, cards: Vec<AnyElement>, cx: &App) -> AnyElement {
+        let drawn = shown.into_iter().map(|index| {
+            let (item, bounds) = (cards.item(index), cards.bounds(index));
+            let size = bounds.size.to_device_pixels(window.scale_factor());
+            let target = Target::new(size, fit);
+            Card {
+                index,
+                item,
+                roots: &self.roots,
+                bounds,
+                image: self
+                    .images
+                    .update(cx, |images, cx| images.show(item, target, cx)),
+                fit,
+                details: self.details,
+                selected: cards.selected() == Some(index),
+            }
+            .render(cx)
+        });
+        let content = div()
+            .relative()
+            .w_full()
+            .h(px(cards.height() as f32))
+            .children(drawn.collect::<Vec<_>>());
         div()
             .size_full()
             .relative()
@@ -156,15 +343,50 @@ impl Deck {
                     .size_full()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(
-                        div()
-                            .relative()
-                            .w_full()
-                            .h(px(height as f32))
-                            .children(cards),
-                    ),
+                    .child(content),
             )
             .child(ui::scrollbar(&self.scroll, cx))
             .into_any_element()
+    }
+}
+
+impl Render for Deck {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let id = match self.content {
+            Content::Page(_) => "grid",
+            Content::Feed(_) => "feed",
+        };
+        let deck = cx.entity();
+        let cards = gpui_kit::canvas(
+            move |area, window, cx| {
+                let mut cards = deck.update(cx, |deck, cx| deck.draw(area, window, cx));
+                cards.prepaint_as_root(area.origin, area.size.into(), window, cx);
+                cards
+            },
+            |_, mut cards, window, cx| cards.paint(window, cx),
+        );
+        div()
+            .size_full()
+            .key_context(CARDS)
+            .track_focus(&self.focus)
+            .bg(palette(cx).bg)
+            .on_action(cx.listener(|this, Select(direction), _, cx| this.step(*direction, cx)))
+            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.select(0, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
+                this.select(this.content.cards().count().saturating_sub(1), cx);
+            }))
+            .on_action(cx.listener(|this, _: &Play, _, cx| this.emit_selected(DeckEvent::Play, cx)))
+            .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
+                this.emit_selected(DeckEvent::CopyPath, cx);
+            }))
+            .on_action(cx.listener(|this, _: &ShowMenu, _, cx| this.menu_of_selected(cx)))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .child(
+                div()
+                    .id(id)
+                    .test_support()
+                    .size_full()
+                    .child(cards.size_full()),
+            )
     }
 }

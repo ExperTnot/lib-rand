@@ -1,6 +1,6 @@
 //! What the menus and shortcuts can ask for, and the keys that do so.
 
-use gpui_kit::{App, KeyBinding, actions};
+use gpui_kit::{Action, App, KeyBinding, actions};
 
 actions!(
     librand,
@@ -23,28 +23,38 @@ actions!(
         ShowShortcuts,
         ShowAbout,
         Escape,
-        FileMenu,
-        LibraryMenu,
-        RollMenu,
-        ViewMenu,
-        HelpMenu,
     ]
 );
 
-actions!(
-    cards,
-    [
-        SelectLeft,
-        SelectRight,
-        SelectUp,
-        SelectDown,
-        SelectFirst,
-        SelectLast,
-        Play,
-        CopyPath,
-        ShowMenu,
-    ]
-);
+actions!(cards, [SelectFirst, SelectLast, Play, CopyPath, ShowMenu]);
+
+/// A menu of the menu bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BarMenu {
+    File,
+    Library,
+    Roll,
+    View,
+    Help,
+}
+
+/// Opens a menu of the menu bar, or closes it.
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = librand, no_json)]
+pub struct ShowBarMenu(pub BarMenu);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+/// Selects the card next to the selected one.
+#[derive(Debug, Clone, PartialEq, Eq, Action)]
+#[action(namespace = cards, no_json)]
+pub struct Select(pub Direction);
 
 /// Key context of the main window.
 pub const WINDOW: &str = "Librand";
@@ -68,16 +78,16 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-f", FocusSearch, window),
         KeyBinding::new("f1", ShowShortcuts, window),
         KeyBinding::new("escape", Escape, window),
-        KeyBinding::new("alt-f", FileMenu, window),
-        KeyBinding::new("f10", FileMenu, window),
-        KeyBinding::new("alt-l", LibraryMenu, window),
-        KeyBinding::new("alt-r", RollMenu, window),
-        KeyBinding::new("alt-v", ViewMenu, window),
-        KeyBinding::new("alt-h", HelpMenu, window),
-        KeyBinding::new("left", SelectLeft, cards),
-        KeyBinding::new("right", SelectRight, cards),
-        KeyBinding::new("up", SelectUp, cards),
-        KeyBinding::new("down", SelectDown, cards),
+        KeyBinding::new("alt-f", ShowBarMenu(BarMenu::File), window),
+        KeyBinding::new("f10", ShowBarMenu(BarMenu::File), window),
+        KeyBinding::new("alt-l", ShowBarMenu(BarMenu::Library), window),
+        KeyBinding::new("alt-r", ShowBarMenu(BarMenu::Roll), window),
+        KeyBinding::new("alt-v", ShowBarMenu(BarMenu::View), window),
+        KeyBinding::new("alt-h", ShowBarMenu(BarMenu::Help), window),
+        KeyBinding::new("left", Select(Direction::Left), cards),
+        KeyBinding::new("right", Select(Direction::Right), cards),
+        KeyBinding::new("up", Select(Direction::Up), cards),
+        KeyBinding::new("down", Select(Direction::Down), cards),
         KeyBinding::new("home", SelectFirst, cards),
         KeyBinding::new("end", SelectLast, cards),
         KeyBinding::new("enter", Play, cards),

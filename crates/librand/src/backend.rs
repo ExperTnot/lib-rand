@@ -1,11 +1,15 @@
 //! Everything that touches the database and the files of the data folder. All of it
 //! blocks; the interface calls it through [`crate::jobs::Jobs`].
 
-use std::{fs, io, path::PathBuf, sync::Arc};
+use std::{fs, io, path::Path, sync::Arc};
 
+use anyhow::Context as _;
+use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
 use librand_core::{
     Batch, Filters, History, Library, LibraryError, MediaItem, Roll, SettingsStore, StoreError,
+    ThumbOptions, Thumbnails,
     compat::{JsonStyle, to_json},
+    media::resolve_tool,
     roll,
     store::atomic_write,
     unix_now,
@@ -13,11 +17,18 @@ use librand_core::{
 use parking_lot::Mutex;
 use serde_json::Value;
 
+use crate::args::Paths;
+
+/// Quality of thumbnails taken from the file manager.
+const JPEG_QUALITY: u8 = 85;
+
+/// Everything on the disk that belongs to the app.
 pub struct Backend {
+    pub paths: Paths,
     pub library: Arc<Library>,
     pub settings: Arc<SettingsStore>,
+    pub thumbs: Arc<Thumbnails>,
     history: Mutex<History>,
-    feed_file: PathBuf,
 }
 
 /// How many items the library has, and how many of them the filters let through.
@@ -36,19 +47,32 @@ pub enum RollOutcome {
 }
 
 impl Backend {
-    #[must_use]
-    pub fn new(
-        library: Arc<Library>,
+    /// Opens the data folder, creating what is missing.
+    pub fn open(paths: Paths) -> anyhow::Result<Self> {
+        let settings = Arc::new(SettingsStore::open(paths.settings()));
+        let options = ThumbOptions {
+            last_resort: Some(shell_thumbnails(Arc::clone(&settings))),
+            ..ThumbOptions::default()
+        };
+        Self::open_with(paths, settings, options)
+    }
+
+    pub fn open_with(
+        paths: Paths,
         settings: Arc<SettingsStore>,
-        history: History,
-        feed_file: PathBuf,
-    ) -> Self {
-        Self {
-            library,
+        options: ThumbOptions,
+    ) -> anyhow::Result<Self> {
+        let library = Library::open(paths.library())
+            .with_context(|| format!("could not open {}", paths.library().display()))?;
+        let thumbs = Thumbnails::new(&paths.cache, Arc::clone(&settings), options)
+            .with_context(|| format!("could not open {}", paths.cache.display()))?;
+        Ok(Self {
+            library: Arc::new(library),
             settings,
-            history: Mutex::new(history),
-            feed_file,
-        }
+            thumbs: Arc::new(thumbs),
+            history: Mutex::new(History::open(paths.history())),
+            paths,
+        })
     }
 
     /// The items the filters let through.
@@ -100,18 +124,18 @@ impl Backend {
     /// The remembered feed, if there is a readable one.
     #[must_use]
     pub fn load_feed(&self) -> Option<Value> {
-        serde_json::from_slice(&fs::read(&self.feed_file).ok()?).ok()
+        serde_json::from_slice(&fs::read(self.paths.feed()).ok()?).ok()
     }
 
     pub fn save_feed(&self, feed: &Value) {
         let text = to_json(feed, JsonStyle::Pretty);
-        if let Err(error) = atomic_write(&self.feed_file, text.as_bytes()) {
+        if let Err(error) = atomic_write(&self.paths.feed(), text.as_bytes()) {
             tracing::warn!(%error, "Could not save the feed position");
         }
     }
 
     pub fn forget_feed(&self) {
-        match fs::remove_file(&self.feed_file) {
+        match fs::remove_file(self.paths.feed()) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 tracing::warn!(%error, "Could not remove the remembered feed");
             }
@@ -126,6 +150,33 @@ fn log_failure<T>(result: Result<T, StoreError>) {
     }
 }
 
+/// Takes the thumbnail Explorer has for a file. Only without ffmpeg, whose pictures are
+/// better, and unless the user turned it off.
+fn shell_thumbnails(settings: Arc<SettingsStore>) -> Arc<librand_core::thumbs::ThumbMaker> {
+    Arc::new(move |item: &MediaItem, target: &Path, width: u32| {
+        let ffmpeg = resolve_tool(&settings.text_or("ffmpeg_path", ""), "ffmpeg");
+        if ffmpeg.is_some() || !settings.flag("native_video_thumbs") {
+            return false;
+        }
+        let made = librand_shell::explorer_thumbnail(Path::new(&*item.path), width)
+            .map_err(anyhow::Error::from)
+            .and_then(|picture| {
+                let mut file = std::io::BufWriter::new(std::fs::File::create(target)?);
+                JpegEncoder::new_with_quality(&mut file, JPEG_QUALITY).encode(
+                    &picture.rgb,
+                    picture.width,
+                    picture.height,
+                    ExtendedColorType::Rgb8,
+                )?;
+                Ok(())
+            });
+        if let Err(error) = &made {
+            tracing::debug!(path = %item.path, %error, "No thumbnail from the system");
+        }
+        made.is_ok()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,7 +184,11 @@ mod tests {
 
     fn backend(count: u32) -> (tempfile::TempDir, Backend) {
         let dir = tempfile::tempdir().unwrap();
-        let library = Library::open(dir.path().join("library.db")).unwrap();
+        let paths = Paths {
+            data: dir.path().join("data"),
+            cache: dir.path().join("cache"),
+        };
+        let backend = Backend::open(paths).unwrap();
         let files: Vec<_> = (0..count)
             .map(|number| FoundFile {
                 path: format!("/media/Clip {number}.mp4"),
@@ -147,13 +202,7 @@ mod tests {
                 mtime: 1.0,
             })
             .collect();
-        library.upsert_many(&files).unwrap();
-        let backend = Backend::new(
-            Arc::new(library),
-            Arc::new(SettingsStore::open(dir.path().join("settings.json"))),
-            History::open(dir.path().join("history.json")),
-            dir.path().join("feed.json"),
-        );
+        backend.library.upsert_many(&files).unwrap();
         (dir, backend)
     }
 

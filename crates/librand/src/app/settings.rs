@@ -1,11 +1,11 @@
 //! Changing settings, and what follows from each change.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{path::Path, sync::Arc};
 
 use gpui_kit::{AppContext as _, Context, Window};
 use serde_json::Value;
 
-use super::MainWindow;
+use super::{MainWindow, logged};
 use crate::{
     card::Details,
     dialogs::settings::{self, Known, Page},
@@ -35,31 +35,22 @@ impl MainWindow {
                 "theme" => theme::apply(self.theme_choice(), cx),
                 "card_details" => {
                     let details = Details::from_key(self.prefs.text("card_details"));
-                    self.grid
-                        .update(cx, |grid, cx| grid.set_details(details, cx));
-                    self.feed
-                        .update(cx, |feed, cx| feed.set_details(details, cx));
+                    self.deck
+                        .update(cx, |deck, cx| deck.set_details(details, cx));
                 }
                 "rescan_interval_sec" => self.schedule_rescans(cx),
                 "ffmpeg_path" | "ffprobe_path" | "native_video_thumbs" => {
                     // Files that failed before may work now.
-                    let thumbs = Arc::clone(&self.thumbs);
-                    self.jobs.post(move || {
-                        if let Err(error) = thumbs.clear_failures() {
-                            tracing::warn!(%error, "Could not forget failed thumbnails");
-                        }
+                    self.post(|backend| {
+                        logged("forget failed thumbnails", backend.thumbs.clear_failures());
                     });
                     self.images.update(cx, |images, cx| images.clear(cx));
                     self.find_tools(cx);
                 }
                 "thumb_width" => self.images.update(cx, |images, cx| images.clear(cx)),
                 "paths" => {
-                    self.roots = Arc::new(Roots::new(&self.prefs.texts("paths")));
-                    let roots = Arc::clone(&self.roots);
-                    self.feed.update(cx, |feed, _| feed.set_roots(roots));
-                    if self.empty_kind.is_some() {
-                        self.show_empty_state(cx);
-                    }
+                    let roots = Roots::new(&self.prefs.texts("paths"));
+                    self.deck.update(cx, |deck, cx| deck.set_roots(roots, cx));
                 }
                 _ => {}
             }
@@ -77,8 +68,8 @@ impl MainWindow {
         let known = Known {
             values: self.prefs.values().clone(),
             detected: self.detected.clone(),
-            indexed: self.counted.then_some(self.counts.total),
-            thumbs: Arc::clone(&self.thumbs),
+            indexed: self.counts.map(|counts| counts.total),
+            thumbs: Arc::clone(&self.backend.thumbs),
         };
         let dialog = settings::open(page, known, window, cx);
         cx.subscribe(&dialog, |this, _, event, cx| this.on_settings(event, cx))
@@ -102,8 +93,8 @@ impl MainWindow {
         }
     }
 
-    pub(super) fn open_folder(&self, folder: PathBuf, cx: &mut Context<Self>) {
-        let shown = folder.display().to_string();
+    pub(super) fn open_folder(&self, folder: &Path, cx: &mut Context<Self>) {
+        let (shown, folder) = (folder.display().to_string(), folder.to_owned());
         let opened = cx.background_spawn(async move {
             std::fs::create_dir_all(&folder)
                 .map_err(|error| error.to_string())

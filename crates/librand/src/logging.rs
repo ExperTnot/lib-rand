@@ -9,18 +9,18 @@ use std::{
     io::{self, Write},
     panic,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::Mutex,
 };
 
 use jiff::Zoned;
-use parking_lot::Mutex;
 use tracing::{Event, Level, Subscriber, level_filters::LevelFilter};
 use tracing_subscriber::{
     Layer,
     filter::Targets,
     fmt::{
-        self, FmtContext, FormatEvent, FormatFields, MakeWriter,
+        self, FmtContext, FormatEvent, FormatFields,
         format::{DefaultFields, Writer},
+        writer::MakeWriterExt as _,
     },
     layer::SubscriberExt,
     registry::LookupSpan,
@@ -96,27 +96,6 @@ impl Write for RotatingFile {
     }
 }
 
-#[derive(Clone)]
-struct SharedFile(Arc<Mutex<RotatingFile>>);
-
-impl Write for SharedFile {
-    fn write(&mut self, line: &[u8]) -> io::Result<usize> {
-        self.0.lock().write(line)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.0.lock().flush()
-    }
-}
-
-impl MakeWriter<'_> for SharedFile {
-    type Writer = Self;
-
-    fn make_writer(&self) -> Self {
-        self.clone()
-    }
-}
-
 /// `2026-01-31 12:00:00.123 INFO    [main] librand::app: message`
 struct LineFormat;
 
@@ -171,25 +150,15 @@ fn targets(own: LevelFilter) -> Targets {
 pub fn init(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let path = dir.join("librand.log");
-    let file = SharedFile(Arc::new(Mutex::new(RotatingFile::open(
-        path.clone(),
-        MAX_BYTES,
-    )?)));
+    let file = RotatingFile::open(path.clone(), MAX_BYTES)?;
     let level = level_from(&env::var("LIBRAND_LOG_LEVEL").unwrap_or_default());
-    let layer = fmt::layer()
+    let lines = fmt::layer()
         .event_format(LineFormat)
         .fmt_fields(DefaultFields::new())
-        .with_ansi(false);
+        .with_ansi(false)
+        .with_writer(Mutex::new(file).and(io::stderr));
     let started = tracing_subscriber::registry()
-        .with(layer.with_writer(file).with_filter(targets(level)))
-        .with(
-            fmt::layer()
-                .event_format(LineFormat)
-                .fmt_fields(DefaultFields::new())
-                .with_ansi(false)
-                .with_writer(io::stderr)
-                .with_filter(targets(level)),
-        )
+        .with(lines.with_filter(targets(level)))
         .try_init();
     if started.is_err() {
         return Ok(()); // logging already runs in this process

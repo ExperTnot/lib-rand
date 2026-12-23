@@ -3,8 +3,8 @@
 use std::{path::Path, sync::Arc};
 
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FontWeight, IntoElement,
-    Pixels, Point, SharedString, Window, anchored,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, FontWeight, IntoElement, Pixels,
+    Point, SharedString, Window, anchored,
     component::menu::{PopupMenu, PopupMenuItem},
     deferred, div,
     prelude::*,
@@ -13,23 +13,14 @@ use gpui_kit::{
 use librand_core::MediaItem;
 use librand_shell::Player;
 
-use super::{MainWindow, menus::OpenMenu};
+use super::{
+    MainWindow, logged,
+    menus::{OpenMenu, Place, entry},
+};
 use crate::{actions::CopyPath, deck::DeckEvent, icons::Icon, theme::palette, ui};
 
 /// Above other content, below dialogs.
 const MENU_LAYER: usize = 1;
-
-/// A menu entry that calls the main window.
-fn entry(
-    label: impl Into<SharedString>,
-    this: &Entity<MainWindow>,
-    act: impl Fn(&mut MainWindow, &mut Window, &mut Context<MainWindow>) + 'static,
-) -> PopupMenuItem {
-    let this = this.clone();
-    PopupMenuItem::new(label).on_click(move |_, window, cx| {
-        this.update(cx, |this, cx| act(this, window, cx));
-    })
-}
 
 impl MainWindow {
     pub(super) fn on_deck(
@@ -43,7 +34,7 @@ impl MainWindow {
             DeckEvent::Menu(item, at) => self.open_card_menu(item.clone(), *at, window, cx),
             DeckEvent::CopyPath(item) => self.copy_text(&item.path, "Path copied.", cx),
             DeckEvent::Drag(item) => drag(item, window, cx),
-            DeckEvent::EmptyAction => self.on_empty_action(window, cx),
+            DeckEvent::FeedMoved => self.save_feed_soon(cx),
         }
     }
 
@@ -136,15 +127,22 @@ impl MainWindow {
                     .icon(ui::kit_icon(Icon::Trash, 16.0, palette(cx).danger)),
                 )
         });
-        self.show_menu(OpenMenu::card(menu, at), window, cx);
+        self.show_menu(menu, Place::Pointer(at), window, cx);
     }
 
     /// The open card menu, at the pointer.
     pub(super) fn card_menu(&self) -> Option<AnyElement> {
-        let (menu, at) = self.open_menu.as_ref()?.at_pointer()?;
+        let Some(OpenMenu {
+            menu,
+            place: Place::Pointer(at),
+            ..
+        }) = &self.open_menu
+        else {
+            return None;
+        };
         let menu = deferred(
             anchored()
-                .position(at)
+                .position(*at)
                 .snap_to_window_with_margin(px(8.0))
                 .child(menu.clone()),
         )
@@ -260,13 +258,11 @@ impl MainWindow {
 
     fn remove_from_library(&mut self, item: &MediaItem, cx: &mut Context<Self>) {
         tracing::info!(path = %item.path, "Removing from the library");
-        let (library, path) = (Arc::clone(&self.backend.library), Arc::clone(&item.path));
-        self.jobs.post(move || {
-            if let Err(error) = library.remove_paths(&[path]) {
-                tracing::error!(%error, "Could not remove an item");
-            }
+        let path = Arc::clone(&item.path);
+        self.post(move |backend| {
+            logged("remove an item", backend.library.remove_paths(&[path]));
         });
-        self.feed.update(cx, |feed, cx| feed.remove(item.id, cx));
+        self.deck.update(cx, |deck, cx| deck.remove(item.id, cx));
         self.render_roll(cx);
         self.recount(cx);
         let done = "Removed from the library index. Rescan (F5) to bring it back.";

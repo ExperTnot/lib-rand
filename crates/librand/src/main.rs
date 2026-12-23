@@ -10,8 +10,8 @@ use librand::{
     actions,
     app::{MainWindow, TITLE},
     args::{Args, Paths},
+    backend::Backend,
     bounds,
-    data::Data,
     icons::AppAssets,
     logging,
 };
@@ -38,19 +38,19 @@ fn run(args: &Args) -> anyhow::Result<()> {
         cache = %paths.cache.display(),
         "lib-rand starting"
     );
-    let data = Data::open(paths)?;
+    let backend = Backend::open(paths)?;
     gpui_kit::application()
         .with_assets(AppAssets)
-        .run(|cx| start(data, cx));
+        .run(|cx| start(backend, cx));
     Ok(())
 }
 
-fn start(data: Data, cx: &mut App) {
+fn start(backend: Backend, cx: &mut App) {
     gpui_kit::init(cx);
     actions::bind_keys(cx);
     // The app ends itself once its files are written.
     cx.set_quit_mode(QuitMode::Explicit);
-    let stored = data.backend.settings.get("win_bounds");
+    let stored = backend.settings.get("win_bounds");
     let options = WindowOptions {
         window_bounds: Some(bounds::restore(stored.as_ref(), cx)),
         window_min_size: Some(bounds::SMALLEST),
@@ -62,7 +62,7 @@ fn start(data: Data, cx: &mut App) {
         ..WindowOptions::default()
     };
     let opened = gpui_kit::open_window(options, cx, |window, cx| {
-        let view = cx.new(|cx| MainWindow::new(data, window, cx));
+        let view = cx.new(|cx| MainWindow::new(backend, window, cx));
         let closing = view.clone();
         window.on_window_should_close(cx, move |window, cx| {
             closing.update(cx, |view, cx| view.shut_down(window, cx));

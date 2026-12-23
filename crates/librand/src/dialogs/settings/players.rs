@@ -1,15 +1,15 @@
 //! Installed players, players the user added, and the one a double click starts.
 
 use gpui_kit::{
-    Context, IntoElement, Role, SharedString, TestSupportExt as _, Window, component::IndexPath,
-    div, prelude::*, px,
+    AppContext as _, Context, IntoElement, Role, SharedString, Window, component::IndexPath, div,
+    prelude::*, px,
 };
 use librand_shell::{CustomPlayer, detect_players, merge_custom_players};
 
-use super::{Event, SettingsDialog, chosen, section_title, select};
+use super::{Choice, Event, Row, SettingsDialog, list, section_title, select};
 use crate::{
     dialogs::{badge, command, muted},
-    theme::palette,
+    prefs,
     ui::{self, Usable},
 };
 
@@ -33,7 +33,7 @@ impl SettingsDialog {
             .child(select(
                 "default-player",
                 "Double-click opens with",
-                &self.default_choice,
+                &self.default_player,
                 240.0,
             ))
             .child(section_title("Players").mt(px(12.0)))
@@ -51,7 +51,6 @@ impl SettingsDialog {
     }
 
     fn player_list(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let p = palette(cx);
         let detected = self.detected.iter().map(|player| {
             let exe = player.cmd.first();
             let path = exe.map(|exe| exe.to_string_lossy().into_owned());
@@ -65,27 +64,18 @@ impl SettingsDialog {
             .chain(custom)
             .enumerate()
             .map(|(index, (name, path, detected))| {
-                let marked = self.marked_player == Some(index);
                 let (name, path) = (SharedString::from(name), SharedString::from(path));
-                div()
-                    .id(("player", index))
-                    .test_support()
-                    .role(Role::ListBoxOption)
-                    .aria_label(name.clone())
-                    .aria_selected(marked)
+                let row = Row {
+                    id: ("player", index).into(),
+                    role: Role::ListBoxOption,
+                    name: name.clone(),
+                    selected: self.marked_player == Some(index),
+                };
+                row.show(cx)
                     .h(px(36.0))
-                    .px(px(8.0))
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .rounded(px(6.0))
-                    .map(|row| {
-                        if marked {
-                            row.bg(p.accent_soft)
-                        } else {
-                            row.hover(|row| row.bg(p.hover))
-                        }
-                    })
                     .child(div().min_w(px(96.0)).flex_shrink_0().child(name))
                     .child(
                         muted(path.clone(), cx)
@@ -108,19 +98,8 @@ impl SettingsDialog {
                     )
             })
             .collect();
-        div()
-            .id("players")
-            .test_support()
-            .role(Role::ListBox)
-            .aria_label("Players")
-            .flex_1()
+        list("players", "Players", cx)
             .min_h(px(120.0))
-            .p(px(4.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border)
-            .bg(p.surface)
-            .overflow_y_scroll()
             .children(rows)
     }
 
@@ -131,32 +110,19 @@ impl SettingsDialog {
             .filter(|index| *index < self.custom.len())
     }
 
-    /// The names in the choice of the default player, after "System default".
-    fn player_names(&self) -> Vec<String> {
-        merge_custom_players(self.detected.clone(), &self.custom)
-            .into_iter()
-            .map(|player| player.name)
-            .collect()
-    }
-
+    /// Offers the system's choice and every player as the default one.
     pub(super) fn list_default_players(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let names = self.player_names();
-        let chosen = names
-            .iter()
-            .position(|name| *name == self.default_player)
-            .map_or(0, |at| at + 1);
-        let mut texts = vec![SharedString::from("System default")];
-        texts.extend(names.into_iter().map(SharedString::from));
-        self.default_choice.update(cx, |choice, cx| {
-            choice.set_items(texts, window, cx);
-            choice.set_selected_index(Some(IndexPath::new(chosen)), window, cx);
+        let players = merge_custom_players(self.detected.clone(), &self.custom);
+        let players = players.into_iter().map(|player| player.name);
+        let mut choices = vec![Choice::new("System default", "")];
+        choices.extend(players.map(|name| Choice::new(name.clone(), name)));
+        let chosen = prefs::text(&self.draft, "default_player");
+        let chosen = choices.iter().position(|choice| choice.value == chosen);
+        let chosen = IndexPath::new(chosen.unwrap_or(0));
+        self.default_player.update(cx, |list, cx| {
+            list.set_items(choices, window, cx);
+            list.set_selected_index(Some(chosen), window, cx);
         });
-    }
-
-    pub(super) fn on_default_player(&mut self, cx: &mut Context<Self>) {
-        let at = chosen(&self.default_choice, cx).checked_sub(1);
-        let name = at.and_then(|at| self.player_names().into_iter().nth(at));
-        self.default_player = name.unwrap_or_default();
     }
 
     fn players_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -201,8 +167,9 @@ impl SettingsDialog {
         cx: &mut Context<Self>,
     ) {
         if let Some(old) = self.custom.get_mut(index) {
-            if self.default_player == old.name {
-                self.default_player.clone_from(&player.name);
+            if prefs::text(&self.draft, "default_player") == old.name {
+                let name = player.name.clone().into();
+                self.draft.insert("default_player".to_owned(), name);
             }
             old.clone_from(player);
         }

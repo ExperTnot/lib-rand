@@ -9,7 +9,7 @@ use gpui_kit::{
     px,
 };
 
-use super::{Karma, SettingsDialog, chosen, option, radio, select};
+use super::{Choice, SettingsDialog, option, select};
 use crate::{
     prefs::{self, Values},
     theme::{TEXT, palette},
@@ -45,7 +45,14 @@ pub(super) fn half_life_slider(values: &Values) -> SliderState {
         .default_value(nearest as f32)
 }
 
-pub(super) fn window_value(
+pub(super) fn units() -> Vec<Choice> {
+    vec![
+        Choice::new("% of library", "percent"),
+        Choice::new("rolls", "count"),
+    ]
+}
+
+pub(super) fn window_field(
     values: &Values,
     window: &mut Window,
     cx: &mut Context<SettingsDialog>,
@@ -64,13 +71,11 @@ pub(super) fn window_value(
 }
 
 impl SettingsDialog {
-    /// Value and unit of the pool window.
-    pub(super) fn pool_window(&self, cx: &App) -> (i64, &'static str) {
-        let value = self.window_value.read(cx).value();
+    pub(super) fn pool_window(&self, cx: &App) -> i64 {
+        let value = self.pool_window.read(cx).value();
         let digits: String = value.chars().filter(char::is_ascii_digit).collect();
         let value = digits.parse().unwrap_or(WINDOW_DEFAULT);
-        let unit = ["percent", "count"][chosen(&self.window_unit, cx)];
-        (value.clamp(1, WINDOW_MAX), unit)
+        value.clamp(1, WINDOW_MAX)
     }
 
     pub(super) fn half_life_hours(&self, cx: &App) -> f64 {
@@ -80,7 +85,7 @@ impl SettingsDialog {
 
     pub(super) fn randomness_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let faint = palette(cx).faint;
-        let pool = self.karma == Karma::Pool;
+        let pool = prefs::text(&self.draft, "karma_mode") == "pool";
         let recovery = format!(
             "Items regain half their chance after ≈ {}",
             hours(self.half_life_hours(cx))
@@ -90,13 +95,12 @@ impl SettingsDialog {
             .flex_col()
             .gap(px(8.0))
             .child(option(
-                radio(
+                self.radio(
                     "karma-pool",
                     "Pool window (recommended)",
-                    |this| this.karma = Karma::Pool,
+                    ("karma_mode", "pool"),
                     cx,
-                )
-                .checked(pool),
+                ),
                 "The most recently rolled items get almost no chance. Their chance ramps back up \
                  to 100% at the edge of the window; items outside it are fully back in the pool.",
                 cx,
@@ -112,7 +116,7 @@ impl SettingsDialog {
                     .child("Remember the last")
                     .child(
                         div().w(px(100.0)).child(
-                            NumberInput::new(&self.window_value)
+                            NumberInput::new(&self.pool_window)
                                 .accessibility_label("Size of the pool window")
                                 .h(px(CONTROL))
                                 .text_size(px(TEXT))
@@ -122,19 +126,18 @@ impl SettingsDialog {
                     .child(select(
                         "window-unit",
                         "Unit of the pool window",
-                        &self.window_unit,
+                        &self.pool_unit,
                         120.0,
                     )),
             )
             .child(
                 option(
-                    radio(
+                    self.radio(
                         "karma-time",
                         "Time-based cooldown",
-                        |this| this.karma = Karma::Time,
+                        ("karma_mode", "time"),
                         cx,
-                    )
-                    .checked(!pool),
+                    ),
                     "Each item's chance recovers smoothly over time after it is rolled.",
                     cx,
                 )

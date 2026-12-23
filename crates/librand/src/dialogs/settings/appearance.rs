@@ -1,21 +1,9 @@
 //! Theme, layouts and cards.
 
-use gpui_kit::{App, Context, IntoElement, Window, div, prelude::*, px};
+use gpui_kit::{Context, IntoElement, div, prelude::*, px};
 
-use super::{
-    Choices, LayoutMemory, SettingsDialog, choices, chosen, help, option, radio, section_title,
-    select,
-};
-use crate::{
-    prefs::{self, Values},
-    theme::ThemeChoice,
-};
-
-const DETAILS: [(&str, &str); 3] = [
-    ("hover", "Show on hover"),
-    ("always", "Always show"),
-    ("never", "Hide"),
-];
+use super::{Choice, SettingsDialog, help, option, section_title, select};
+use crate::theme::ThemeChoice;
 
 const SYSTEM_THEME: &str = if cfg!(windows) {
     "System follows the Windows light or dark setting."
@@ -23,33 +11,20 @@ const SYSTEM_THEME: &str = if cfg!(windows) {
     "System follows the light or dark setting of your desktop."
 };
 
-pub(super) fn details_choice(
-    values: &Values,
-    window: &mut Window,
-    cx: &mut Context<SettingsDialog>,
-) -> Choices {
-    let stored = prefs::text(values, "card_details");
-    let at = DETAILS.iter().position(|(key, _)| *key == stored);
-    choices(DETAILS.map(|(_, name)| name), at.unwrap_or(0), window, cx)
+pub(super) fn details() -> Vec<Choice> {
+    vec![
+        Choice::new("Show on hover", "hover"),
+        Choice::new("Always show", "always"),
+        Choice::new("Hide", "never"),
+    ]
 }
 
 impl SettingsDialog {
-    pub(super) fn chosen_details(&self, cx: &App) -> &'static str {
-        DETAILS[chosen(&self.details, cx)].0
-    }
-
     pub(super) fn appearance_page(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let themes = ThemeChoice::ALL.map(|choice| {
-            let checked = self.theme == choice;
-            radio(
-                choice.key(),
-                choice.label(),
-                move |this| this.theme = choice,
-                cx,
-            )
-            .checked(checked)
-        });
-        let fixed = self.layout_memory == LayoutMemory::Fixed;
+        let themes = ThemeChoice::ALL
+            .map(|theme| self.radio(theme.key(), theme.label(), ("theme", theme.key()), cx));
+        let sticky = ("layout_memory", "sticky");
+        let fixed = ("layout_memory", "creation");
         div()
             .flex()
             .flex_col()
@@ -59,25 +34,13 @@ impl SettingsDialog {
             .child(help(SYSTEM_THEME, cx))
             .child(section_title("Layout per roll").mt(px(16.0)))
             .child(option(
-                radio(
-                    "layout-sticky",
-                    "Sticky",
-                    |this| this.layout_memory = LayoutMemory::Sticky,
-                    cx,
-                )
-                .checked(!fixed),
+                self.radio("layout-sticky", "Sticky", sticky, cx),
                 "Changing the layout also updates the roll you're viewing.",
                 cx,
             ))
             .child(
                 option(
-                    radio(
-                        "layout-fixed",
-                        "Fixed",
-                        |this| this.layout_memory = LayoutMemory::Fixed,
-                        cx,
-                    )
-                    .checked(fixed),
+                    self.radio("layout-fixed", "Fixed", fixed, cx),
                     "Each roll keeps the layout it was created with; changes apply to new rolls.",
                     cx,
                 )

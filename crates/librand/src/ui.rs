@@ -1,8 +1,7 @@
 //! Small building blocks shared by the toolbar, the views and the dialogs.
 
 use gpui_kit::{
-    App, ClickEvent, ElementId, FontWeight, Hsla, IntoElement, Pixels, ScrollHandle, SharedString,
-    Svg, TestSupportExt as _, Window,
+    App, ElementId, FontWeight, Hsla, IntoElement, Pixels, ScrollHandle, SharedString, Svg, Window,
     base::Scrollbar,
     component::{
         Disableable as _, Icon as KitIcon, Sizable as _,
@@ -153,63 +152,6 @@ pub fn text_tool(id: impl Into<ElementId>, usable: Usable, cx: &App) -> Button {
     } else {
         button.text_color(p.faint)
     }
-}
-
-/// What an empty view shows instead of cards.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct EmptyNote {
-    pub icon: Icon,
-    pub title: SharedString,
-    pub text: SharedString,
-    pub button: Option<SharedString>,
-}
-
-/// Centred icon, title and text, with a button for the next step.
-pub fn empty_state(
-    note: &EmptyNote,
-    on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-    cx: &App,
-) -> impl IntoElement {
-    let p = palette(cx);
-    let spring = |grow: f32| {
-        let mut spring = div().min_h_0();
-        spring.style().flex_grow = Some(grow);
-        spring
-    };
-    div()
-        .id("empty-state")
-        .test_support()
-        .size_full()
-        .p(px(24.0))
-        .flex()
-        .flex_col()
-        .items_center()
-        .child(spring(1.0))
-        .child(icon(note.icon, 48.0, p.faint))
-        .child(
-            div()
-                .mt(px(13.0))
-                .text_size(px(18.0))
-                .line_height(px(24.0))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_center()
-                .child(note.title.clone()),
-        )
-        .child(
-            div()
-                .mt(px(8.0))
-                .max_w(px(380.0))
-                .text_center()
-                .text_color(p.muted)
-                .child(note.text.clone()),
-        )
-        .children(note.button.clone().map(|label| {
-            primary("empty-action", label, Usable::Yes, cx)
-                .mt(px(16.0))
-                .min_w(px(140.0))
-                .on_click(on_click)
-        }))
-        .child(spring(2.0))
 }
 
 /// Lines of text in a tooltip that keeps to a readable width.
