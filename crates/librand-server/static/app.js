@@ -47,12 +47,6 @@ function fmtSize(bytes) {
 const fmtNum = (n) => (n || 0).toLocaleString();
 const plural = (n, word) => `${fmtNum(n)} ${n === 1 ? word : word + "s"}`;
 
-function placeholderStyle(item) {
-  let h = 0;
-  for (const c of item.folder + "/" + item.name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return `background:hsl(${h % 360} 45% 30%)`;
-}
-
 function debounce(fn, ms) {
   let t = 0;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
@@ -487,7 +481,7 @@ function cardHTML(item, index) {
   return `
     <div class="card" role="listitem" data-index="${index}">
       <button class="open" type="button" tabindex="-1" aria-label="${title}, ${item.kind}">
-        <span class="ph" style="${placeholderStyle(item)}">${icon(item.kind)}</span>
+        <span class="ph">${icon(item.kind)}</span>
         <img alt="" decoding="async">
         <span class="badge">${esc(item.ext.toUpperCase())} <span>${fmtSize(item.size)}</span></span>
         <span class="shade"><span class="title">${title}</span><span class="sub">${esc(item.folder)}</span></span>
@@ -938,7 +932,7 @@ function openPlayer(index) {
       media.poster = thumbUrl(item);
       stage.append(media);
     } else {
-      const wrap = el(`<div class="player-audio"><div class="cover"><span class="ph" style="${placeholderStyle(item)}">${icon("audio")}</span><img alt="" src="${thumbUrl(item)}"></div></div>`);
+      const wrap = el(`<div class="player-audio"><div class="cover"><span class="ph">${icon("audio")}</span><img alt="" src="${thumbUrl(item)}"></div></div>`);
       $("img", wrap).addEventListener("error", (e) => e.target.remove());
       wrap.append(media);
       stage.append(wrap);
