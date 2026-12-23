@@ -11,7 +11,7 @@ use gpui_kit::{
     px,
 };
 use jiff::{
-    Zoned,
+    ZonedDateTime,
     civil::{Date, DateTime},
 };
 use librand_core::{Batch, Filters, compat::is_truthy};
@@ -74,7 +74,7 @@ impl MainWindow {
         window: &Window,
         cx: &App,
     ) -> PopupMenu {
-        let today = Zoned::now().date();
+        let today = ZonedDateTime::now().date();
         let current = self.filters(cx);
         let view = window.viewport_size();
         let mut menu = menu

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::io::{self, IsTerminal};
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::fmt::format::Writer;
 use tracing_subscriber::fmt::time::FormatTime;
@@ -14,7 +14,11 @@ struct LocalTime;
 
 impl FormatTime for LocalTime {
     fn format_time(&self, writer: &mut Writer<'_>) -> fmt::Result {
-        write!(writer, "{}", Zoned::now().strftime("%Y-%m-%d %H:%M:%S.%3f"))
+        write!(
+            writer,
+            "{}",
+            ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S.%3f")
+        )
     }
 }
 

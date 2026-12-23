@@ -60,7 +60,7 @@ pub fn play_time(seconds: f64) -> String {
 pub fn day(mtime: f64) -> Option<String> {
     let time = Timestamp::from_second(mtime as i64).ok()?;
     (mtime > 0.0).then(|| {
-        let time = time.to_zoned(TimeZone::system());
+        let time = time.to_zoned_datetime(TimeZone::system());
         time.strftime("%-d %b %Y").to_string()
     })
 }

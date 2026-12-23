@@ -12,7 +12,7 @@ use std::{
     sync::Mutex,
 };
 
-use jiff::Zoned;
+use jiff::ZonedDateTime;
 use tracing::{Event, Level, Subscriber, level_filters::LevelFilter};
 use tracing_subscriber::{
     Layer,
@@ -122,7 +122,7 @@ where
         write!(
             writer,
             "{} {level:<7} [{}] {}: ",
-            Zoned::now().strftime("%Y-%m-%d %H:%M:%S.%3f"),
+            ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S.%3f"),
             thread.name().unwrap_or("?"),
             meta.target(),
         )?;
