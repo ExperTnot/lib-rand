@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 use gpui_kit::{
-    AppContext as _, Context, Div, Entity, IntoElement, Task, Window,
+    AppContext as _, Context, Div, Entity, IntoElement, Role, Task, TestSupportExt as _, Window,
     base::input::{InputEvent, InputState},
     component::{h_flex, input::Input, v_flex},
     div,
     prelude::*,
     px,
 };
-use librand_core::{constants::THUMB_QUALITY, media::resolve_tool};
+use librand_core::{ThumbError, constants::THUMB_QUALITY, media::resolve_tool};
 
 use super::{Choice, Event, SettingsDialog, Status, help, section_title, select};
 use crate::{
@@ -149,15 +149,15 @@ impl SettingsDialog {
         self.cache.filled = false;
         let thumbs = Arc::clone(&self.thumbs);
         let cleared = cx.background_spawn(async move {
-            let count = thumbs.stats().map(|stats| stats.count).unwrap_or_default();
-            thumbs.clear().map(|freed| (freed, count))
+            let before = thumbs.stats()?.bytes;
+            let count = thumbs.clear()?;
+            Ok::<_, ThumbError>((before.saturating_sub(thumbs.stats()?.bytes), count))
         });
         cx.spawn(async move |this, cx| {
             let cleared = cleared.await;
             let _ = this.update(cx, |this, cx| {
                 match cleared {
                     Ok((freed, count)) => {
-                        tracing::info!(count, freed, "Thumbnail cache cleared");
                         let count = thousands(count);
                         this.cache.text =
                             format!("Freed {} ({count} thumbnails)", cache_size(freed));
@@ -257,10 +257,13 @@ impl SettingsDialog {
             .children(system.map(|system| div().mt(px(4.0)).child(system)))
             .child(section_title("Cache").mt(px(12.0)))
             .child(
-                h_flex()
-                    .gap(px(12.0))
-                    .child(clear)
-                    .child(muted(self.cache.text.clone(), cx)),
+                h_flex().gap(px(12.0)).child(clear).child(
+                    muted(self.cache.text.clone(), cx)
+                        .id("cache-state")
+                        .test_support()
+                        .role(Role::Status)
+                        .aria_label(self.cache.text.clone()),
+                ),
             )
     }
 }

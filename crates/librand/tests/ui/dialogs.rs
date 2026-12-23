@@ -1,5 +1,7 @@
 //! The settings and the details of a roll.
 
+use std::fs;
+
 use gpui_kit::TestAppContext;
 use serde_json::json;
 
@@ -107,4 +109,22 @@ fn the_settings_work_with_the_keyboard(cx: &mut TestAppContext) {
     ui.wait(std::time::Duration::from_millis(500));
     ui.press("ctrl-r");
     assert_eq!(ui.cards().len(), 9);
+}
+
+#[gpui_kit::test]
+fn clearing_the_thumbnails_tells_how_much_was_freed(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let thumbs = home.paths().cache.join("thumbs");
+    fs::create_dir_all(&thumbs).unwrap();
+    for name in ["a.jpg", "b.jpg"] {
+        fs::write(thumbs.join(name), [0; 1536]).unwrap();
+    }
+    let mut ui = home.open(cx);
+    ui.press("ctrl-,");
+    ui.click("Thumbnails");
+    assert_eq!(ui.label("cache-state"), "2 thumbnails, 3.0 KB");
+    ui.click("clear-cache");
+    ui.click("confirm");
+    assert_eq!(ui.label("cache-state"), "Freed 3.0 KB (2 thumbnails)");
+    assert_eq!(fs::read_dir(thumbs).unwrap().count(), 0);
 }
