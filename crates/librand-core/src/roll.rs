@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use blake2::digest::consts::U8;
-use blake2::{Blake2b, Digest};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rand::Rng;
 use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
 
 use crate::compat::{float_general, hex, to_int};
 use crate::constants::{DEFAULT_PRESET, GRID_PRESETS};
@@ -191,7 +190,8 @@ pub struct FeedOrder {
 type FeedKey = [u8; 8];
 
 fn feed_key(seed: &str, cycle: u64, id: i64) -> FeedKey {
-    Blake2b::<U8>::digest(format!("{seed}:{cycle}:{id}")).into()
+    let digest = Sha1::digest(format!("{seed}:{cycle}:{id}"));
+    std::array::from_fn(|at| digest[at])
 }
 
 impl FeedOrder {

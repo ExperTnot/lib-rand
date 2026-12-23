@@ -3,7 +3,7 @@
 //! The signing key mixes the install secret with the password, so changing the password
 //! logs everyone out and invalidates old player links.
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use librand_core::compat::hex;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
