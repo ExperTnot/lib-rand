@@ -11,12 +11,13 @@ use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::app::App;
 use crate::auth::{SESSION_COOKIE, SESSION_TTL_S, now};
 use crate::body::Body;
-use crate::error::{ApiError, Reply};
+use crate::error::{ApiError, done};
 use crate::item::link_purpose;
 use crate::{assets, library, media, rolls};
 
@@ -136,24 +137,8 @@ pub fn path_number(text: &str) -> Result<i64, ApiError> {
         .map_err(|_| ApiError::Invalid(format!("not a whole number: {text:?}")))
 }
 
-#[derive(Serialize)]
-pub struct Done {
-    ok: bool,
-}
-
-pub const DONE: Json<Done> = Json(Done { ok: true });
-
-#[derive(Serialize)]
-struct AuthState {
-    required: bool,
-    ok: bool,
-}
-
-async fn auth(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<AuthState> {
-    Json(AuthState {
-        required: app.auth_required,
-        ok: has_session(&app, &headers),
-    })
+async fn auth(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> {
+    Json(json!({ "required": app.auth_required, "ok": has_session(&app, &headers) }))
 }
 
 #[derive(Deserialize)]
@@ -167,7 +152,7 @@ async fn login(
     Body(body): Body<LoginBody>,
 ) -> Result<Response, ApiError> {
     if !app.auth_required {
-        return Ok(DONE.into_response());
+        return Ok(Json(done()).into_response());
     }
     let client = extensions
         .get::<ConnectInfo<SocketAddr>>()
@@ -196,10 +181,5 @@ async fn logout() -> Response {
 fn with_session(token: &str, max_age: i64) -> Response {
     let cookie =
         format!("{SESSION_COOKIE}={token}; HttpOnly; Max-Age={max_age}; Path=/; SameSite=lax");
-    ([(SET_COOKIE, cookie)], DONE).into_response()
-}
-
-/// For handlers without a body of their own.
-pub fn done<T>(result: Result<T, ApiError>) -> Reply<Done> {
-    result.map(|_| DONE)
+    ([(SET_COOKIE, cookie)], Json(done())).into_response()
 }

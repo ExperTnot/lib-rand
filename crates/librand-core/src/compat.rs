@@ -52,6 +52,12 @@ pub fn round4(value: f64) -> f64 {
     format!("{value:.4}").parse().unwrap_or(value)
 }
 
+/// Lower-case hex digits, as keys and tokens are written.
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 /// Splits a file name into stem and extension (with its dot). Leading dots belong to the
 /// stem, so `.mp4` has no extension.
 #[must_use]

@@ -4,6 +4,7 @@
 //! logs everyone out and invalidates old player links.
 
 use hmac::{Hmac, Mac};
+use librand_core::compat::hex;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -11,8 +12,8 @@ pub const SESSION_COOKIE: &str = "librand_session";
 pub const SESSION_TTL_S: i64 = 30 * 24 * 3600;
 pub const LINK_TTL_S: i64 = 24 * 3600;
 
-/// Hex digits of the MAC that a token carries.
-const MAC_DIGITS: usize = 40;
+/// How much of the MAC a token carries.
+const MAC_BYTES: usize = 20;
 
 pub struct Signer {
     mac: Hmac<Sha256>,
@@ -36,11 +37,7 @@ impl Signer {
     fn digits(&self, purpose: &str, expires: i64) -> String {
         let mut mac = self.mac.clone();
         mac.update(format!("{purpose}|{expires}").as_bytes());
-        let bytes = mac.finalize().into_bytes();
-        bytes[..MAC_DIGITS / 2]
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect()
+        hex(&mac.finalize().into_bytes()[..MAC_BYTES])
     }
 
     /// A token for `purpose` that works for `ttl_s` seconds from `now`.

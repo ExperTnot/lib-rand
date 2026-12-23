@@ -6,6 +6,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
+use librand_core::compat::hex;
 use rand::RngExt;
 
 const MIN_SECRET_LEN: usize = 32;
@@ -134,11 +135,7 @@ fn load_secret(path: &Path) -> String {
             tracing::warn!(path = %path.display(), %error, "could not read the key, making a new one");
         }
     }
-    let secret: String = rand::rng()
-        .random::<[u8; 32]>()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let secret = hex(&rand::rng().random::<[u8; 32]>());
     if let Err(error) = store_secret(path, &secret) {
         tracing::warn!(path = %path.display(), %error, "could not store the key; sessions end on restart");
     }

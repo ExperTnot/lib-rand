@@ -2,18 +2,17 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use librand_core::{Batch, Filters, MediaItem, roll as rolling, unix_now};
-use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::api::{Done, done, path_number};
+use crate::api::path_number;
 use crate::app::App;
 use crate::body::{self, Body};
-use crate::error::{ApiError, Reply, blocking};
-use crate::item::ItemJson;
+use crate::error::{ApiError, Reply, done, reply};
+use crate::item::item_json;
 use crate::library::FiltersBody;
 use crate::settings;
 
@@ -31,73 +30,52 @@ fn some_kind(filters: &Filters) -> Result<(), ApiError> {
     Ok(())
 }
 
-#[derive(Serialize)]
-pub struct Rolled {
-    index: usize,
-    count: usize,
-}
-
-pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply<Rolled> {
+pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply {
     let filters = Filters::from(filters);
     some_kind(&filters)?;
-    blocking(move || make_roll(&app, &filters)).await.map(Json)
-}
-
-fn make_roll(app: &App, filters: &Filters) -> Result<Rolled, ApiError> {
-    let conflict = |detail| Err(ApiError::refused(StatusCode::CONFLICT, detail));
-    // Rolls and karma resets happen one after the other, each knowing the last one's picks.
-    let mut history = app.history.lock();
-    let pool = app.pools.filtered(filters)?;
-    if pool.is_empty() {
-        return conflict(if app.library.total_count()? > 0 {
-            "No library items match the current search and filters."
-        } else {
-            "The library is empty. Add a folder first."
-        });
-    }
-    let side = |key| settings::current(&app.settings, key);
-    let (rows, cols) = rolling::valid_preset(&side("grid_rows"), &side("grid_cols"));
-    let now = unix_now();
-    let rolled = rolling::roll(
-        &app.library,
-        &app.settings,
-        &pool,
-        (rows, cols),
-        filters,
-        now,
-        &mut rand::rng(),
-    )?;
-    let Some(rolled) = rolled else {
-        return conflict("Nothing to roll");
-    };
-    app.pools.picked(&rolled.picks, now);
-    let count = rolled.picks.len();
-    let index = history.append(Batch {
-        paths: rolled.picks.iter().map(|i| i.path.to_string()).collect(),
-        rows,
-        cols,
-        info: rolled.info,
-    })?;
-    tracing::info!(roll = index + 1, pool = pool.len(), picks = count, "rolled");
-    Ok(Rolled { index, count })
-}
-
-#[derive(Serialize)]
-pub struct RollJson {
-    index: usize,
-    count: usize,
-    rows: u32,
-    cols: u32,
-    info: Map<String, Value>,
-    items: Vec<ItemJson>,
-    /// How many of its files left the library.
-    missing: usize,
+    reply(move || {
+        // Rolls and karma resets happen one after the other, each knowing the last one's
+        // picks.
+        let mut history = app.history.lock();
+        let pool = app.pools.filtered(&filters)?;
+        let side = |key| settings::current(&app.settings, key);
+        let (rows, cols) = rolling::valid_preset(&side("grid_rows"), &side("grid_cols"));
+        let now = unix_now();
+        let rolled = rolling::roll(
+            &app.library,
+            &app.settings,
+            &pool,
+            (rows, cols),
+            &filters,
+            now,
+            &mut rand::rng(),
+        )?;
+        let Some(rolled) = rolled else {
+            let detail = if app.library.total_count()? > 0 {
+                "No library items match the current search and filters."
+            } else {
+                "The library is empty. Add a folder first."
+            };
+            return Err(ApiError::refused(StatusCode::CONFLICT, detail));
+        };
+        app.pools.picked(&rolled.picks, now);
+        let count = rolled.picks.len();
+        let index = history.append(Batch {
+            paths: rolled.picks.iter().map(|i| i.path.to_string()).collect(),
+            rows,
+            cols,
+            info: rolled.info,
+        })?;
+        tracing::info!(roll = index + 1, pool = pool.len(), picks = count, "rolled");
+        Ok(json!({ "index": index, "count": count }))
+    })
+    .await
 }
 
 /// `index` counts from the end when it is negative.
-pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) -> Reply<RollJson> {
+pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) -> Reply {
     let index = path_number(&index)?;
-    let roll = blocking(move || {
+    reply(move || {
         let (index, count, batch) = {
             let history = app.history.lock();
             let count = history.count();
@@ -111,31 +89,37 @@ pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) ->
                 .ok_or_else(|| ApiError::missing("No such roll"))?
         };
         let items = app.library.items_for_paths(&batch.paths)?;
-        Ok(RollJson {
-            index,
-            count,
-            rows: batch.rows,
-            cols: batch.cols,
-            info: batch.info,
-            missing: batch.paths.len() - items.len(),
-            items: items.iter().map(|item| ItemJson::new(&app, item)).collect(),
-        })
-    });
-    roll.await.map(Json)
+        let shown = items.iter().map(|item| item_json(&app, item));
+        Ok(json!({
+            "index": index,
+            "count": count,
+            "rows": batch.rows,
+            "cols": batch.cols,
+            "info": batch.info,
+            "items": shown.collect::<Vec<_>>(),
+            // How many of its files left the library.
+            "missing": batch.paths.len() - items.len(),
+        }))
+    })
+    .await
 }
 
-pub async fn clear_history(State(app): State<Arc<App>>) -> Reply<Done> {
-    done(blocking(move || Ok(app.history.lock().clear()?)).await)
+pub async fn clear_history(State(app): State<Arc<App>>) -> Reply {
+    reply(move || {
+        app.history.lock().clear()?;
+        Ok(done())
+    })
+    .await
 }
 
-pub async fn reset_karma(State(app): State<Arc<App>>) -> Reply<Done> {
-    let reset = blocking(move || {
+pub async fn reset_karma(State(app): State<Arc<App>>) -> Reply {
+    reply(move || {
         let _rolls = app.history.lock();
         app.library.reset_karma()?;
         app.pools.forget();
-        Ok(())
-    });
-    done(reset.await)
+        Ok(done())
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -153,19 +137,10 @@ fn no_batch() -> i64 {
     -1
 }
 
-#[derive(Serialize)]
-pub struct LayoutSet {
-    ok: bool,
-    memory: Value,
-}
-
-pub async fn set_layout(
-    State(app): State<Arc<App>>,
-    Body(body): Body<LayoutBody>,
-) -> Reply<LayoutSet> {
+pub async fn set_layout(State(app): State<Arc<App>>, Body(body): Body<LayoutBody>) -> Reply {
     let (rows, cols) =
         settings::preset(body.rows, body.cols).ok_or_else(settings::unknown_layout)?;
-    let memory = blocking(move || {
+    reply(move || {
         let memory = settings::current(&app.settings, "layout_memory");
         let mut history = app.history.lock();
         if let Ok(batch) = usize::try_from(body.batch)
@@ -177,12 +152,9 @@ pub async fn set_layout(
             ("grid_rows".to_owned(), rows.into()),
             ("grid_cols".to_owned(), cols.into()),
         ]);
-        Ok(memory)
-    });
-    Ok(Json(LayoutSet {
-        ok: true,
-        memory: memory.await?,
-    }))
+        Ok(json!({ "ok": true, "memory": memory }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -202,29 +174,21 @@ fn feed_page() -> i64 {
     24
 }
 
-/// An item as the feed shows it.
-#[derive(Serialize)]
-pub struct Card {
-    #[serde(flatten)]
-    item: ItemJson,
-    /// The cursor behind this item.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    key: Option<String>,
-    /// Its thumbnail's shape (width / height): 0 = there is none, null = not made yet.
-    ar: Option<f64>,
-}
-
-#[derive(Serialize)]
-pub struct FeedJson {
-    items: Vec<Card>,
-    more: bool,
-    pool: usize,
+/// An item as the feed shows it. `key` is the cursor behind it, `shape` that of its
+/// thumbnail (width / height): 0 = there is none, null = not made yet.
+fn card(app: &App, item: &MediaItem, key: Option<&str>, shape: Option<&f64>) -> Value {
+    let mut card = item_json(app, item);
+    if let Some(key) = key {
+        card["key"] = json!(key);
+    }
+    card["ar"] = json!(shape);
+    card
 }
 
 /// Endless shuffle of the matching items; read-only (no history, no karma).
 ///
 /// Thumbnails of this page and the next cards that do not exist yet are queued right away.
-pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Reply<FeedJson> {
+pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Reply {
     let invalid = |what: &str| ApiError::Invalid(format!("{what} is out of range"));
     let characters = |text: &String| text.chars().count();
     let limit = usize::try_from(body.limit)
@@ -241,7 +205,7 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
     let filters = Filters::from(body.filters);
     some_kind(&filters)?;
 
-    let feed = blocking(move || {
+    reply(move || {
         let (page, ahead, pool) = app.pools.with_feed(body.seed, filters, |order| {
             let page = order.page(cycle, body.after.as_deref(), limit);
             let ahead = match page.items.last() {
@@ -259,18 +223,11 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
         let shapes = app.thumbs.ratios_for(&upcoming)?;
         upcoming.retain(|item| !shapes.contains_key(&item.id));
         app.thumbs.prefetch(&upcoming);
-        let card = |(key, item): (String, MediaItem)| Card {
-            ar: shapes.get(&item.id).copied(),
-            item: ItemJson::new(&app, &item),
-            key: Some(key),
-        };
-        Ok(FeedJson {
-            items: page.items.into_iter().map(card).collect(),
-            more: page.more,
-            pool,
-        })
-    });
-    feed.await.map(Json)
+        let cards = page.items.iter();
+        let cards = cards.map(|(key, item)| card(&app, item, Some(key), shapes.get(&item.id)));
+        Ok(json!({ "items": cards.collect::<Vec<_>>(), "more": page.more, "pool": pool }))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -279,27 +236,17 @@ pub struct IdsBody {
     ids: Vec<i64>,
 }
 
-#[derive(Serialize)]
-pub struct ItemsJson {
-    items: Vec<Card>,
-}
-
 /// Current data (with fresh player links) for known ids, in the given order.
-pub async fn items(State(app): State<Arc<App>>, Body(body): Body<IdsBody>) -> Reply<ItemsJson> {
+pub async fn items(State(app): State<Arc<App>>, Body(body): Body<IdsBody>) -> Reply {
     if body.ids.len() > MAX_IDS {
         return Err(ApiError::Invalid(format!("more than {MAX_IDS} ids")));
     }
-    let cards = blocking(move || {
+    reply(move || {
         let items = app.library.items_by_ids(&body.ids)?;
         let shapes = app.thumbs.ratios_for(&items)?;
-        let card = |item: &MediaItem| Card {
-            item: ItemJson::new(&app, item),
-            key: None,
-            ar: shapes.get(&item.id).copied(),
-        };
-        Ok(items.iter().map(card).collect())
-    });
-    Ok(Json(ItemsJson {
-        items: cards.await?,
-    }))
+        let cards = items.iter();
+        let cards = cards.map(|item| card(&app, item, None, shapes.get(&item.id)));
+        Ok(json!({ "items": cards.collect::<Vec<_>>() }))
+    })
+    .await
 }

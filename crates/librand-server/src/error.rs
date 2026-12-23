@@ -6,7 +6,7 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use librand_core::{LibraryError, StoreError, ThumbError};
-use serde_json::json;
+use serde_json::{Value, json};
 
 #[derive(Debug)]
 pub enum ApiError {
@@ -18,7 +18,7 @@ pub enum ApiError {
     Internal(anyhow::Error),
 }
 
-pub type Reply<T> = Result<Json<T>, ApiError>;
+pub type Reply = Result<Json<Value>, ApiError>;
 
 impl ApiError {
     pub fn refused(status: StatusCode, detail: impl Into<Cow<'static, str>>) -> Self {
@@ -65,6 +65,16 @@ macro_rules! internal {
     };
 }
 internal!(LibraryError, StoreError, ThumbError, std::io::Error);
+
+/// The answer of requests that have nothing to tell.
+pub fn done() -> Value {
+    json!({ "ok": true })
+}
+
+/// Answers with JSON that is made as in [`blocking`].
+pub async fn reply(work: impl FnOnce() -> Result<Value, ApiError> + Send + 'static) -> Reply {
+    blocking(work).await.map(Json)
+}
 
 /// Runs work that touches the disk or the database without holding up other requests. It
 /// is finished even when the client is gone.

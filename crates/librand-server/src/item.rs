@@ -1,9 +1,9 @@
 //! How a library item looks to the page and to players.
 
+use librand_core::MediaItem;
 use librand_core::compat::{split_ext, to_int};
 use librand_core::media::THUMB_VERSION;
-use librand_core::{Kind, MediaItem};
-use serde::Serialize;
+use serde_json::{Value, json};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::app::App;
@@ -31,51 +31,29 @@ const OTHER_TYPES: [(&str, &str); 7] = [
     (".ts", "video/mp2t"),
 ];
 
-#[derive(Serialize)]
-pub struct ItemJson {
-    id: i64,
-    title: String,
-    kind: Kind,
-    size: i64,
-    ext: String,
-    name: String,
-    folder: String,
-    playable: bool,
-    /// Changes whenever the thumbnail does.
-    v: String,
-    /// Relative stream URL with a signed token, so players can open it without a login.
-    file: String,
-}
-
-impl ItemJson {
-    pub fn new(app: &App, item: &MediaItem) -> Self {
-        let place = app.root.relative(&item.path);
-        let (folder, name) = place.rsplit_once('/').unwrap_or(("", &place));
-        let ext = extension(&item.path);
-        let token = app
-            .signer
-            .sign(&link_purpose(&item.id.to_string()), LINK_TTL_S, now());
-        Self {
-            id: item.id,
-            title: item.title.to_string(),
-            kind: item.kind,
-            size: item.size,
-            ext: ext.trim_start_matches('.').to_owned(),
-            name: name.to_owned(),
-            folder: folder.to_owned(),
-            playable: find(&BROWSER_TYPES, &ext).is_some(),
-            v: format!(
-                "{}-{}-{THUMB_VERSION}",
-                to_int(&item.mtime.into()).unwrap_or(0),
-                item.size
-            ),
-            file: format!(
-                "/api/media/{}/file/{}?t={token}",
-                item.id,
-                link_name(file_name(&item.path))
-            ),
-        }
-    }
+pub fn item_json(app: &App, item: &MediaItem) -> Value {
+    let (id, size) = (item.id, item.size);
+    let place = app.root.relative(&item.path);
+    let (folder, name) = place.rsplit_once('/').unwrap_or(("", &place));
+    let ext = extension(&item.path);
+    let mtime = to_int(&item.mtime.into()).unwrap_or(0);
+    let link = link_name(file_name(&item.path));
+    let purpose = link_purpose(&id.to_string());
+    let token = app.signer.sign(&purpose, LINK_TTL_S, now());
+    json!({
+        "id": id,
+        "title": &*item.title,
+        "kind": item.kind,
+        "size": size,
+        "ext": ext.trim_start_matches('.'),
+        "name": name,
+        "folder": folder,
+        "playable": find(&BROWSER_TYPES, &ext).is_some(),
+        // Changes whenever the thumbnail does.
+        "v": format!("{mtime}-{size}-{THUMB_VERSION}"),
+        // A signed token, so that players can open it without a login.
+        "file": format!("/api/media/{id}/file/{link}?t={token}"),
+    })
 }
 
 /// What a player link is signed for.

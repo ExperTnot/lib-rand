@@ -3,20 +3,18 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::State;
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use librand_core::thumbs::ThumbStats;
-use librand_core::{MediaItem, PrepareState, Priority, ThumbOutcome};
-use serde::Serialize;
+use librand_core::{MediaItem, Priority, ThumbOutcome};
+use serde_json::json;
 use tokio::sync::oneshot;
 
-use crate::api::{Done, done, media_id_text, path_number, query_value};
+use crate::api::{media_id_text, path_number, query_value};
 use crate::app::App;
 use crate::body::parse_flag;
-use crate::error::{ApiError, Reply, blocking};
+use crate::error::{ApiError, Reply, blocking, done, reply};
 use crate::files::{self, Wanted};
 use crate::item::{content_type, file_name};
 
@@ -41,15 +39,13 @@ fn find(app: &App, id: i64) -> Result<MediaItem, ApiError> {
     }
 }
 
-pub async fn remove(State(app): State<Arc<App>>, uri: Uri) -> Reply<Done> {
+pub async fn remove(State(app): State<Arc<App>>, uri: Uri) -> Reply {
     let id = media_id(&uri)?;
-    done(
-        blocking(move || {
-            let item = find(&app, id)?;
-            Ok(app.library.remove_paths(&[item.path])?)
-        })
-        .await,
-    )
+    reply(move || {
+        app.library.remove_paths(&[find(&app, id)?.path])?;
+        Ok(done())
+    })
+    .await
 }
 
 pub async fn file(
@@ -110,35 +106,24 @@ pub async fn thumb(
     Ok(response)
 }
 
-#[derive(Serialize)]
-pub struct Removed {
-    removed: u64,
-}
-
-pub async fn clear_thumbs(State(app): State<Arc<App>>) -> Reply<Removed> {
-    let removed = blocking(move || {
+pub async fn clear_thumbs(State(app): State<Arc<App>>) -> Reply {
+    reply(move || {
         let removed = app.thumbs.clear()?;
         app.preparer.poke();
-        Ok(removed)
-    });
-    Ok(Json(Removed {
-        removed: removed.await?,
-    }))
+        Ok(json!({ "removed": removed }))
+    })
+    .await
 }
 
-#[derive(Serialize)]
-pub struct CacheState {
-    #[serde(flatten)]
-    stats: ThumbStats,
-    prepare: PrepareState,
-}
-
-pub async fn thumb_stats(State(app): State<Arc<App>>) -> Reply<CacheState> {
-    let state = blocking(move || {
-        Ok(CacheState {
-            stats: app.thumbs.stats()?,
-            prepare: app.preparer.state(),
-        })
-    });
-    state.await.map(Json)
+pub async fn thumb_stats(State(app): State<Arc<App>>) -> Reply {
+    reply(move || {
+        let stats = app.thumbs.stats()?;
+        Ok(json!({
+            "count": stats.count,
+            "bytes": stats.bytes,
+            "queued": stats.queued,
+            "prepare": app.preparer.state(),
+        }))
+    })
+    .await
 }

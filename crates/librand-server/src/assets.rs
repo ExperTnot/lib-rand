@@ -3,7 +3,8 @@
 use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
-use rust_embed::{Embed, EmbeddedFile};
+use librand_core::compat::hex;
+use rust_embed::Embed;
 
 use crate::error::ApiError;
 
@@ -28,7 +29,7 @@ fn serve(name: &str, headers: &HeaderMap) -> Response {
     let Some(file) = known.then(|| Assets::get(name)).flatten() else {
         return ApiError::missing("Not Found").into_response();
     };
-    let etag = etag(&file);
+    let etag = format!("\"{}\"", hex(&file.metadata.sha256_hash()[..16]));
     if is_current(headers, &etag) {
         return (StatusCode::NOT_MODIFIED, [(ETAG, etag)]).into_response();
     }
@@ -37,12 +38,6 @@ fn serve(name: &str, headers: &HeaderMap) -> Response {
         file.data,
     )
         .into_response()
-}
-
-fn etag(file: &EmbeddedFile) -> String {
-    let hash = file.metadata.sha256_hash();
-    let digits: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
-    format!("\"{digits}\"")
 }
 
 fn is_current(headers: &HeaderMap, etag: &str) -> bool {
