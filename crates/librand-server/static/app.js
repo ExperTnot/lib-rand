@@ -44,6 +44,14 @@ function fmtSize(bytes) {
   return `${v >= 100 || i === 0 ? fmtNum(Math.round(v)) : v.toFixed(1)} ${units[i]}`;
 }
 
+/* "12:34" or "1:02:03" for seconds; empty when they are not known. */
+function fmtLength(seconds) {
+  if (!seconds) return "";
+  const s = Math.round(seconds), two = (n) => String(n).padStart(2, "0");
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
+}
+
 const fmtNum = (n) => (n || 0).toLocaleString();
 const plural = (n, word) => `${fmtNum(n)} ${n === 1 ? word : word + "s"}`;
 
@@ -69,7 +77,11 @@ const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
 const phoneQuery = matchMedia("(max-width: 859.98px)");
 const isPhone = () => phoneQuery.matches;
 const itemPath = (it) => (it.folder ? `${it.folder}/${it.name}` : it.name);
-const itemFacts = (it) => `${it.ext.toUpperCase()}, ${fmtSize(it.size)}${it.folder ? ` in ${it.folder}` : ""}`;
+const itemFacts = (it) => [
+  [it.ext.toUpperCase(), fmtSize(it.size), fmtLength(it.length)].filter(Boolean).join(", "),
+  it.mtime > 0 && `Changed ${new Date(it.mtime * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })}`,
+  it.folder && `In ${it.folder}`,
+].filter(Boolean).join("\n");
 const thumbUrl = (it) => `/api/media/${it.id}/thumb?v=${encodeURIComponent(it.v)}-${S.settings.thumb_width}`;
 
 /* ==================================================================== api */
@@ -522,11 +534,43 @@ function cardHTML(item, index) {
         <span class="ph">${icon(item.kind)}</span>
         <img alt="" decoding="async">
         <span class="badge">${esc(item.ext.toUpperCase())} <span>${fmtSize(item.size)}</span></span>
-        <span class="shade"><span class="title">${title}</span><span class="sub">${esc(item.folder)}</span></span>
+        <span class="shade"><span class="title">${title}</span><span class="foot"><span class="sub">${esc(item.folder)}</span><span class="len">${fmtLength(item.length)}</span></span></span>
       </button>
       <button class="more" type="button" tabindex="-1" aria-label="More for ${title}">${icon("more")}</button>
       ${goneHTML(item)}
     </div>`;
+}
+
+/* How long the cards play. The server knows most files; the others are read a few at a time
+   while their cards are there. */
+const unread = new Set();
+let reading = false;
+
+function wantLength(item) {
+  if (!item || item.length !== null) return;
+  unread.add(item);
+  if (!reading) readLengths();
+}
+
+async function readLengths() {
+  reading = true;
+  await null; // until all cards of a roll have asked
+  try {
+    while (unread.size) {
+      const shown = new Set(shownItems());
+      for (const item of unread) if (!shown.has(item) || item.length !== null) unread.delete(item);
+      const ids = [...new Set([...unread].map((item) => item.id))].slice(0, 4);
+      if (!ids.length) break;
+      const { lengths } = await api("POST", "/api/lengths", { ids });
+      shownItems().forEach((item, i) => {
+        if (!ids.includes(item.id)) return;
+        item.length = lengths[item.id] || 0;
+        $(".len", cardAt(i)).textContent = fmtLength(item.length);
+      });
+      for (const item of unread) if (ids.includes(item.id)) unread.delete(item);
+    }
+  } catch { unread.clear(); } // they are asked for again with the next cards
+  reading = false;
 }
 
 function renderRoll() {
@@ -1673,6 +1717,7 @@ function onCardsSeen(entries) {
 }
 
 function showThumb(node, item) {
+  wantLength(item);
   const img = $("img", node);
   if (!item || !img || node._job || img.getAttribute("src")) return;
   const job = {

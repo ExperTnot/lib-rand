@@ -12,7 +12,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use lofty::config::ParseOptions;
-use lofty::file::TaggedFileExt;
+use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::TagType;
 use sha1::{Digest, Sha1};
@@ -65,6 +65,9 @@ pub fn cache_key(path: &str, size: i64, mtime: f64, width: u32) -> String {
 pub fn ratio_key(path: &str, size: i64, mtime: f64) -> String {
     thumb_key(path, size, mtime, "")
 }
+
+/// The ffmpeg and ffprobe programs, as far as there are any.
+pub type Tools = (Option<PathBuf>, Option<PathBuf>);
 
 /// Finds a command line tool: the configured file, else one next to this program, else
 /// one on `PATH`.
@@ -296,6 +299,18 @@ fn usable_duration(seconds: f64) -> Option<f64> {
     (seconds > 0.0).then_some(seconds)
 }
 
+/// Duration in seconds of an audio file, read without any tool.
+#[must_use]
+pub fn audio_duration(src: &Path) -> Option<f64> {
+    let options = ParseOptions::new().read_tags(false);
+    let probe = Probe::open(src).ok()?.options(options);
+    let file = probe.guess_file_type().ok()?.read();
+    let file = file
+        .inspect_err(|error| tracing::debug!(src = %src.display(), %error, "no audio length"))
+        .ok()?;
+    usable_duration(file.properties().duration().as_secs_f64())
+}
+
 /// Duration in seconds according to ffprobe.
 #[must_use]
 pub fn probe_duration(ffprobe: &Path, src: &str) -> Option<f64> {
@@ -428,19 +443,16 @@ pub fn scale_filter(width: u32) -> String {
     format!("scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,{width})':-2")
 }
 
-/// Writes a frame from early in the video as JPEG. Returns whether `dst` was made.
+/// Writes a frame from early in the video as JPEG; `duration` is its length in seconds.
+/// Returns whether `dst` was made.
 #[must_use]
 pub fn extract_video_frame(
     ffmpeg: &Path,
-    ffprobe: Option<&Path>,
+    duration: Option<f64>,
     src: &str,
     dst: &Path,
     width: u32,
 ) -> bool {
-    let duration = match ffprobe {
-        Some(ffprobe) => probe_duration(ffprobe, src),
-        None => probe_duration_ffmpeg(ffmpeg, src),
-    };
     let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
     early.into_iter().chain([5.0, 0.0]).any(|seek| {
         let seek = format!("{seek:.3}");

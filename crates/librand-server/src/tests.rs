@@ -525,3 +525,31 @@ async fn stops_in_time_with_open_streams() {
     server.await.unwrap().unwrap();
     assert!(started.elapsed() < Duration::from_secs(4));
 }
+
+#[tokio::test]
+async fn lengths_are_read_on_request() {
+    // 65 seconds of silence.
+    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+    for number in [1000_u32, 1000, 0x0008_0001] {
+        wav.extend(number.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(65_000_u32.to_le_bytes());
+    wav.resize(wav.len() + 65_000, 128);
+    let length = u32::try_from(wav.len() - 8).unwrap();
+    wav[4..8].copy_from_slice(&length.to_le_bytes());
+    let dir = folder();
+    write(&dir.path().join("media/songs/long.wav"), &wav);
+    let rig = open(dir, "", no_thumbs());
+    rig.add("songs").await;
+    let item = rig.feed(1).await.remove(0);
+    assert_eq!(item["length"], Value::Null);
+    assert!(item["mtime"].as_f64().unwrap() > 1e9);
+    let id = item["id"].to_string();
+    let read = rig.post("/api/lengths", json!({ "ids": [item["id"], 999] }));
+    assert_eq!(read.await.json()["lengths"], json!({ id: 65.0 }));
+    assert_eq!(rig.feed(1).await[0]["length"], 65.0);
+    let many: Vec<_> = (0..11).collect();
+    let refused = rig.post("/api/lengths", json!({ "ids": many })).await;
+    assert_eq!(refused.status, StatusCode::UNPROCESSABLE_ENTITY);
+}

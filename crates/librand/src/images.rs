@@ -2,7 +2,7 @@
 //! the size they are shown, and kept in a cache limited by its bytes.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fmt,
     path::{Path, PathBuf},
     sync::Arc,
@@ -89,9 +89,15 @@ impl Drop for Request {
     }
 }
 
+/// Size and time of the media file; a changed file gets a new thumbnail.
+type Version = (i64, u64);
+
+fn version(item: &MediaItem) -> Version {
+    (item.size, item.mtime.to_bits())
+}
+
 struct Slot {
-    /// Size and time of the media file; a changed file gets a new thumbnail.
-    version: (i64, u64),
+    version: Version,
     /// The box it was wanted for last.
     target: Target,
     /// The thumbnail on the disk, once the engine has made it.
@@ -111,6 +117,12 @@ pub struct Images {
     requests: Jobs,
     slots: HashMap<i64, Slot>,
     measuring: HashMap<i64, Task<()>>,
+    /// How long items play, with the version of the file. `None` while that is not known,
+    /// and when the file does not tell.
+    lengths: HashMap<i64, (Version, Option<f64>)>,
+    /// Items whose length was not looked up yet.
+    unread: Vec<MediaItem>,
+    reading: Option<Task<()>>,
     clock: u64,
 }
 
@@ -133,6 +145,9 @@ impl Images {
             requests: Jobs::new(cx.background_executor()),
             slots: HashMap::new(),
             measuring: HashMap::new(),
+            lengths: HashMap::new(),
+            unread: Vec::new(),
+            reading: None,
             clock: 0,
         }
     }
@@ -157,7 +172,7 @@ impl Images {
         cx: &mut Context<Self>,
     ) -> Option<Arc<RenderImage>> {
         self.clock += 1;
-        let version = (item.size, item.mtime.to_bits());
+        let version = version(item);
         if self.slots.get(&item.id).map(|slot| slot.version) != Some(version) {
             let slot = Slot {
                 version,
@@ -183,6 +198,95 @@ impl Images {
             self.decode(item.id, cx);
         }
         picture
+    }
+
+    /// How long an item on the screen plays, in seconds, as far as it is known; finds it
+    /// out otherwise.
+    pub fn length(&mut self, item: &MediaItem, cx: &Context<Self>) -> Option<f64> {
+        let version = version(item);
+        if let Some((known, length)) = self.lengths.get(&item.id)
+            && *known == version
+        {
+            return *length;
+        }
+        self.lengths.insert(item.id, (version, None));
+        self.unread.push(item.clone());
+        if self.reading.is_none() {
+            self.reading = Some(self.read_lengths(cx));
+        }
+        None
+    }
+
+    /// The length of an item, if it is known already.
+    #[must_use]
+    pub fn known_length(&self, item: &MediaItem) -> Option<f64> {
+        let (known, length) = self.lengths.get(&item.id)?;
+        (*known == version(item)).then_some(*length)?
+    }
+
+    /// Looks the lengths up, then reads the files that are left, one after the other: that
+    /// must not slow down the thumbnails.
+    fn read_lengths(&self, cx: &Context<Self>) -> Task<()> {
+        let thumbs = Arc::clone(&self.thumbs);
+        cx.spawn(async move |this, cx| {
+            let mut left = VecDeque::new();
+            // Updates fail only when the app has ended.
+            while let Ok(new) = this.update(cx, |this, _| std::mem::take(&mut this.unread)) {
+                if !new.is_empty() {
+                    let thumbs = Arc::clone(&thumbs);
+                    let known = cx.background_spawn(async move {
+                        let known = thumbs.known_lengths(&new).unwrap_or_else(|error| {
+                            tracing::warn!(%error, "Could not look up the lengths");
+                            HashMap::new()
+                        });
+                        (new, known)
+                    });
+                    let (new, known) = known.await;
+                    let _ = this.update(cx, |this, cx| {
+                        for item in new {
+                            match known.get(&item.id) {
+                                Some(length) => this.set_length(&item, *length, cx),
+                                None => left.push_back(item),
+                            }
+                        }
+                    });
+                    continue;
+                }
+                let Some(item) = left.pop_front() else {
+                    // Nothing can come in between: this runs where `length` does.
+                    let _ = this.update(cx, |this, _| this.reading = None);
+                    return;
+                };
+                let shown = this.update(cx, |this, _| {
+                    let shown = this.slots.get(&item.id).is_some_and(|slot| slot.shown);
+                    if !shown {
+                        // It is asked for again when it is back.
+                        this.lengths.remove(&item.id);
+                    }
+                    shown
+                });
+                if !shown.unwrap_or(false) {
+                    continue;
+                }
+                let thumbs = Arc::clone(&thumbs);
+                let (item, length) = cx
+                    .background_spawn(async move {
+                        let length = thumbs.length(&item);
+                        (item, length)
+                    })
+                    .await;
+                let _ = this.update(cx, |this, cx| {
+                    this.set_length(&item, length.unwrap_or(0.0), cx);
+                });
+            }
+        })
+    }
+
+    fn set_length(&mut self, item: &MediaItem, length: f64, cx: &mut Context<Self>) {
+        if length > 0.0 {
+            self.lengths.insert(item.id, (version(item), Some(length)));
+            cx.notify();
+        }
     }
 
     /// Asks for the shape of a thumbnail that will be shown soon; the answer comes as a
@@ -221,6 +325,10 @@ impl Images {
                 slot.shown = false;
                 slot.loading = None;
                 textures.extend(slot.picture());
+                // Its drive may be back when it is shown again.
+                if let Some((_, None)) = self.lengths.get(id) {
+                    self.lengths.remove(id);
+                }
             }
             slot.shown || slot.image.is_some()
         });
@@ -247,6 +355,8 @@ impl Images {
         let images = self.slots.drain().filter_map(|(_, slot)| slot.picture());
         drop_textures(images, cx);
         self.measuring.clear();
+        // Another program may be able to tell now.
+        self.lengths.retain(|_, (_, length)| length.is_some());
         cx.notify();
     }
 

@@ -1,5 +1,6 @@
 //! Small texts and numbers shown in the interface.
 
+use jiff::{Timestamp, tz::TimeZone};
 use librand_core::compat;
 
 /// `1234567` as `1,234,567`.
@@ -40,6 +41,28 @@ pub fn file_size(bytes: u64) -> String {
     }
     let digits = usize::from(unit > 0 && value < 99.95);
     format!("{value:.digits$} {}", UNITS[unit])
+}
+
+/// How long something plays: `0:07`, `12:34`, `1:02:03`.
+#[must_use]
+pub fn play_time(seconds: f64) -> String {
+    let seconds = seconds.round().max(0.0) as u64;
+    let (hours, minutes, seconds) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    if hours > 0 {
+        format!("{hours}:{minutes:02}:{seconds:02}")
+    } else {
+        format!("{minutes}:{seconds:02}")
+    }
+}
+
+/// The day of a file time, `3 Dec 2025`; `None` when the file has none.
+#[must_use]
+pub fn day(mtime: f64) -> Option<String> {
+    let time = Timestamp::from_second(mtime as i64).ok()?;
+    (mtime > 0.0).then(|| {
+        let time = time.to_zoned(TimeZone::system());
+        time.strftime("%-d %b %Y").to_string()
+    })
 }
 
 /// The file extension in capitals, without the dot; empty when there is none.
@@ -137,6 +160,26 @@ mod tests {
         ] {
             assert_eq!(file_size(bytes), text);
         }
+    }
+
+    #[test]
+    fn play_times_have_hours_only_when_needed() {
+        for (seconds, text) in [
+            (0.4, "0:00"),
+            (7.0, "0:07"),
+            (59.6, "1:00"),
+            (754.0, "12:34"),
+            (3723.0, "1:02:03"),
+        ] {
+            assert_eq!(play_time(seconds), text);
+        }
+    }
+
+    #[test]
+    fn days_are_those_of_the_file() {
+        // Noon in London, so that it is that day nearly everywhere.
+        assert_eq!(day(1_764_763_200.0).as_deref(), Some("3 Dec 2025"));
+        assert_eq!(day(0.0), None);
     }
 
     #[test]

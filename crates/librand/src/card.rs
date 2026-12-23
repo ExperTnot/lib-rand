@@ -15,7 +15,7 @@ use librand_core::{Kind, MediaItem};
 
 use crate::{
     deck::{Deck, DeckEvent},
-    format::{Roots, extension, file_size},
+    format::{Roots, extension, file_size, play_time},
     icons::Icon,
     images::Fit,
     theme::palette,
@@ -65,10 +65,22 @@ pub struct Card<'a> {
     /// Place of the thumbnail in the view; the selection ring is drawn around it.
     pub bounds: Bounds<Pixels>,
     pub image: Option<Arc<RenderImage>>,
+    /// How long it plays, in seconds.
+    pub length: Option<f64>,
     pub fit: Fit,
     pub details: Details,
     pub selected: bool,
     pub gone: Option<Gone>,
+}
+
+/// `MP4`, or the kind of file when its name does not tell.
+#[must_use]
+pub fn type_name(item: &MediaItem) -> String {
+    match extension(&item.path) {
+        extension if !extension.is_empty() => extension,
+        _ if item.kind == Kind::Video => "VIDEO".to_owned(),
+        _ => "AUDIO".to_owned(),
+    }
 }
 
 /// The id of a card, for tests.
@@ -215,7 +227,7 @@ impl Card<'_> {
             .child(ui::icon(glyph, height * 0.296, p.border_strong))
     }
 
-    /// Title and folder, on a dark shade that rises from the bottom of a picture.
+    /// Title, folder and length, on a dark shade that rises from the bottom of a picture.
     fn text(&self, cx: &Context<Deck>) -> impl IntoElement + use<> {
         let p = palette(cx);
         let on_picture = self.image.is_some();
@@ -236,6 +248,21 @@ impl Card<'_> {
                 linear_color_stop(black().opacity(from / 255.0), 0.0),
                 linear_color_stop(black().opacity(to / 255.0), 1.0),
             )
+        };
+        let length = self.length.filter(|_| self.width() >= TINY).map(|seconds| {
+            div()
+                .flex_shrink_0()
+                .text_size(px(11.0))
+                .line_height(px(15.0))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(title_color)
+                .child(play_time(seconds))
+        });
+        // Beside the folder, or beside the title where there is no folder.
+        let (beside_title, below) = if small {
+            (length, None)
+        } else {
+            (None, length)
         };
         let folder = (!small)
             .then(|| self.roots.folder_of(&self.item.path))
@@ -263,26 +290,42 @@ impl Card<'_> {
                     )
             })
             .child(
-                div()
+                h_flex()
                     .relative()
-                    .text_size(px(title_size))
-                    .line_height(px(line))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(title_color)
-                    .line_clamp(lines)
-                    .text_ellipsis()
-                    .child(SharedString::from(Arc::clone(&self.item.title))),
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(title_size))
+                            .line_height(px(line))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(title_color)
+                            .line_clamp(lines)
+                            .text_ellipsis()
+                            .child(SharedString::from(Arc::clone(&self.item.title))),
+                    )
+                    .children(beside_title),
             )
-            .children(folder.map(|folder| {
-                div()
-                    .relative()
-                    .mt(px(1.0))
-                    .text_size(px(11.0))
-                    .line_height(px(15.0))
-                    .text_color(folder_color)
-                    .truncate()
-                    .child(folder)
-            }))
+            .when(folder.is_some() || below.is_some(), |text| {
+                text.child(
+                    h_flex()
+                        .relative()
+                        .mt(px(1.0))
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.0))
+                                .line_height(px(15.0))
+                                .text_color(folder_color)
+                                .truncate()
+                                .children(folder),
+                        )
+                        .children(below),
+                )
+            })
     }
 
     fn badge(&self, group: &SharedString) -> Option<impl IntoElement + use<>> {
@@ -290,11 +333,7 @@ impl Card<'_> {
             return None;
         }
         let item = self.item;
-        let kind = match extension(&item.path) {
-            extension if !extension.is_empty() => extension,
-            _ if item.kind == Kind::Video => "VIDEO".to_owned(),
-            _ => "AUDIO".to_owned(),
-        };
+        let kind = type_name(item);
         let size = (self.width() >= SMALL).then(|| file_size(item.size.max(0).unsigned_abs()));
         let hidden = self.details == Details::Hover && !self.selected;
         let group = group.clone();

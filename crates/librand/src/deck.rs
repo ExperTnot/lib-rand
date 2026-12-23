@@ -377,6 +377,7 @@ impl Deck {
                 image: self
                     .images
                     .update(cx, |images, cx| images.show(item, target, cx)),
+                length: self.images.update(cx, |images, cx| images.length(item, cx)),
                 fit,
                 details: self.details,
                 selected: cards.selected() == Some(index),

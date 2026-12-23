@@ -14,10 +14,11 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 
 use crate::compat::round4;
+use crate::lengths::{LengthStore, read_length};
 use crate::library::{Kind, MediaItem, open_database};
 use crate::media::{
-    PartFile, cache_key, cover_art_bytes, extract_cover, extract_video_frame, jpeg_size, ratio_key,
-    resolve_tool,
+    PartFile, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame, jpeg_size,
+    ratio_key, resolve_tool,
 };
 use crate::store::{SettingsStore, atomic_write};
 use crate::unix_now;
@@ -260,6 +261,7 @@ struct Shared {
     dir: PathBuf,
     settings: Arc<SettingsStore>,
     ratios: RatioStore,
+    lengths: LengthStore,
     options: ThumbOptions,
     queue: Mutex<Queue>,
     wake: Condvar,
@@ -294,7 +296,8 @@ impl Ticket {
 }
 
 impl Thumbnails {
-    /// Opens the cache in `cache_dir` (`thumbs/` and `thumbs.db`) and starts the workers.
+    /// Opens the cache in `cache_dir` (`thumbs/`, `thumbs.db` and `lengths.db`) and starts
+    /// the workers.
     /// The settings `thumb_width`, `ffmpeg_path` and `ffprobe_path` are read per job.
     pub fn new(
         cache_dir: impl AsRef<Path>,
@@ -308,12 +311,14 @@ impl Thumbnails {
             source,
         })?;
         let ratios = RatioStore::open(&cache_dir.join("thumbs.db"))?;
+        let lengths = LengthStore::open(&cache_dir.join("lengths.db"))?;
         let workers = options.workers.max(1);
         let engine = Self {
             shared: Arc::new(Shared {
                 dir,
                 settings,
                 ratios,
+                lengths,
                 options,
                 queue: Mutex::default(),
                 wake: Condvar::new(),
@@ -337,7 +342,7 @@ impl Thumbnails {
 
     /// The ffmpeg and ffprobe programs in use.
     #[must_use]
-    pub fn tools(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+    pub fn tools(&self) -> Tools {
         self.shared.tools()
     }
 
@@ -456,6 +461,30 @@ impl Thumbnails {
         Ok(shapes)
     }
 
+    /// How long the items play, in seconds by item id: 0 when a file does not tell, absent
+    /// when it was not read yet.
+    pub fn known_lengths(&self, items: &[MediaItem]) -> Result<HashMap<i64, f64>> {
+        let keys: Vec<String> = items
+            .iter()
+            .map(|item| ratio_key(&item.path, item.size, item.mtime))
+            .collect();
+        let known = self.shared.lengths.get_many(&keys)?;
+        let known = items.iter().zip(known);
+        Ok(known
+            .filter_map(|(item, length)| Some((item.id, length?)))
+            .collect())
+    }
+
+    /// How long the item plays, in seconds. Reads the file when that is not known yet,
+    /// which can take a while.
+    #[must_use]
+    pub fn length(&self, item: &MediaItem) -> Option<f64> {
+        if self.shared.queue.lock().stopped {
+            return None;
+        }
+        self.shared.length(item)
+    }
+
     /// True while anything more urgent than [`Priority::Idle`] is waiting or being made.
     #[must_use]
     pub fn busy(&self) -> bool {
@@ -500,6 +529,7 @@ impl Thumbnails {
     /// Gives files without a thumbnail another chance, after the tools changed.
     pub fn clear_failures(&self) -> Result<()> {
         self.shared.queue.lock().failed.clear();
+        self.shared.lengths.forget_failures()?;
         self.shared.ratios.forget_failures()
     }
 
@@ -541,11 +571,35 @@ fn answer(waiters: Vec<Waiter>, outcome: &ThumbOutcome) {
 }
 
 impl Shared {
-    fn tools(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+    fn tools(&self) -> Tools {
         (
             resolve_tool(&self.settings.text_or("ffmpeg_path", ""), "ffmpeg"),
             resolve_tool(&self.settings.text_or("ffprobe_path", ""), "ffprobe"),
         )
+    }
+
+    /// See [`Thumbnails::length`].
+    fn length(&self, item: &MediaItem) -> Option<f64> {
+        let key = ratio_key(&item.path, item.size, item.mtime);
+        let known = self.lengths.get(&key).unwrap_or_else(|error| {
+            tracing::warn!(?error, "could not look up a length");
+            None
+        });
+        if let Some(seconds) = known {
+            return (seconds > 0.0).then_some(seconds);
+        }
+        let tools = self.tools();
+        // Without the drive or the tools the answer is not final.
+        if !Path::new(&*item.path).is_file() {
+            return None;
+        }
+        let length = read_length(item, &tools);
+        if (length.is_some() || tools != (None, None))
+            && let Err(error) = self.lengths.put(&key, length.unwrap_or(0.0))
+        {
+            tracing::warn!(?error, "could not record a length");
+        }
+        length
     }
 
     fn width(&self) -> u32 {
@@ -648,11 +702,12 @@ impl Shared {
     }
 
     fn make_with_ffmpeg(&self, task: &Task) -> bool {
-        let (ffmpeg, ffprobe) = self.tools();
-        let Some(ffmpeg) = ffmpeg else { return false };
+        let Some(ffmpeg) = self.tools().0 else {
+            return false;
+        };
         let (path, dst, width) = (&task.item.path, &task.dst, task.width);
         match task.item.kind {
-            Kind::Video => extract_video_frame(&ffmpeg, ffprobe.as_deref(), path, dst, width),
+            Kind::Video => extract_video_frame(&ffmpeg, self.length(&task.item), path, dst, width),
             Kind::Audio => extract_cover(&ffmpeg, path, dst, width),
         }
     }

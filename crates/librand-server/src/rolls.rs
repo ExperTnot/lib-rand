@@ -1,5 +1,6 @@
 //! Rolls with their history, and the feed.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::extract::{Path, State};
@@ -19,6 +20,8 @@ use crate::settings;
 /// Cards after a page whose thumbnails are made in advance.
 const FEED_LOOKAHEAD: usize = 60;
 const MAX_IDS: usize = 200;
+/// Most files read for one request.
+const MAX_LENGTHS: usize = 10;
 const MAX_FEED_PAGE: usize = 60;
 /// Longest seed and cursor of the feed, in characters.
 const MAX_FEED_TEXT: usize = 32;
@@ -79,7 +82,10 @@ pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) ->
                 .ok_or_else(|| ApiError::missing("No such roll"))?
         };
         let items = app.library.items_for_paths(&batch.paths)?;
-        let shown = items.iter().map(|item| item_json(&app, item));
+        let lengths = app.thumbs.known_lengths(&items)?;
+        let shown = items
+            .iter()
+            .map(|item| item_json(&app, item, lengths.get(&item.id)));
         Ok(json!({
             "index": index,
             "count": count,
@@ -187,8 +193,14 @@ fn feed_page() -> i64 {
 
 /// An item as the feed shows it. `key` is the cursor behind it, `shape` that of its
 /// thumbnail (width / height): 0 = there is none, null = not made yet.
-fn card(app: &App, item: &MediaItem, key: Option<&str>, shape: Option<&f64>) -> Value {
-    let mut card = item_json(app, item);
+fn card(
+    app: &App,
+    item: &MediaItem,
+    key: Option<&str>,
+    shape: Option<&f64>,
+    length: Option<&f64>,
+) -> Value {
+    let mut card = item_json(app, item, length);
     if let Some(key) = key {
         card["key"] = json!(key);
     }
@@ -232,10 +244,14 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
             .map(|(_, item)| item.clone())
             .collect();
         let shapes = app.thumbs.ratios_for(&upcoming)?;
+        let lengths = app.thumbs.known_lengths(&upcoming)?;
         upcoming.retain(|item| !shapes.contains_key(&item.id));
         app.thumbs.prefetch(&upcoming);
         let cards = page.items.iter();
-        let cards = cards.map(|(key, item)| card(&app, item, Some(key), shapes.get(&item.id)));
+        let cards = cards.map(|(key, item)| {
+            let (shape, length) = (shapes.get(&item.id), lengths.get(&item.id));
+            card(&app, item, Some(key), shape, length)
+        });
         Ok(json!({ "items": cards.collect::<Vec<_>>(), "more": page.more, "pool": pool }))
     })
     .await
@@ -255,9 +271,30 @@ pub async fn items(State(app): State<Arc<App>>, Body(body): Body<IdsBody>) -> Re
     reply(move || {
         let items = app.library.items_by_ids(&body.ids)?;
         let shapes = app.thumbs.ratios_for(&items)?;
+        let lengths = app.thumbs.known_lengths(&items)?;
         let cards = items.iter();
-        let cards = cards.map(|item| card(&app, item, None, shapes.get(&item.id)));
+        let cards = cards.map(|item| {
+            let (shape, length) = (shapes.get(&item.id), lengths.get(&item.id));
+            card(&app, item, None, shape, length)
+        });
         Ok(json!({ "items": cards.collect::<Vec<_>>() }))
+    })
+    .await
+}
+
+/// How long the items play, by id: 0 when a file does not tell. Reads the files.
+pub async fn lengths(State(app): State<Arc<App>>, Body(body): Body<IdsBody>) -> Reply {
+    if body.ids.len() > MAX_LENGTHS {
+        return Err(ApiError::Invalid(format!("more than {MAX_LENGTHS} ids")));
+    }
+    reply(move || {
+        let mut items = app.library.items_by_ids(&body.ids)?;
+        items.retain(|item| app.root.contains(&item.path));
+        let lengths: HashMap<i64, f64> = items
+            .iter()
+            .map(|item| (item.id, app.thumbs.length(item).unwrap_or(0.0)))
+            .collect();
+        Ok(json!({ "lengths": lengths }))
     })
     .await
 }

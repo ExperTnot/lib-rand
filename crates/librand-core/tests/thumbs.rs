@@ -586,3 +586,42 @@ fn the_last_resort_is_asked_when_nothing_else_works() {
     }
     assert_eq!(thumbs.stats().unwrap().count, 1);
 }
+
+/// A song of silence: 8 bits, 1000 samples a second.
+fn write_wav(path: &Path, seconds: u32) {
+    let samples = seconds * 1000;
+    let mut data = b"RIFF".to_vec();
+    data.extend((36 + samples).to_le_bytes());
+    data.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+    data.extend(1000_u32.to_le_bytes());
+    data.extend(1000_u32.to_le_bytes());
+    data.extend(b"\x01\0\x08\0data");
+    data.extend(samples.to_le_bytes());
+    data.resize(data.len() + samples as usize, 128);
+    fs::write(path, data).unwrap();
+}
+
+#[test]
+fn lengths_are_read_once_and_outlive_the_thumbnails() {
+    let Rig { thumbs, folder, .. } = rig(1);
+    let path = folder.path().join("song.wav");
+    let song = MediaItem {
+        path: path.to_str().unwrap().into(),
+        kind: Kind::Audio,
+        ..item(7, "song")
+    };
+    let songs = [song.clone()];
+    // It is not there yet, which is not remembered.
+    assert_eq!(thumbs.length(&song), None);
+    assert!(thumbs.known_lengths(&songs).unwrap().is_empty());
+    write_wav(&path, 65);
+    assert!(thumbs.known_lengths(&songs).unwrap().is_empty());
+    assert_eq!(thumbs.length(&song), Some(65.0));
+    fs::remove_file(&path).unwrap();
+    thumbs.clear().unwrap();
+    assert_eq!(thumbs.length(&song), Some(65.0));
+    assert_eq!(thumbs.known_lengths(&songs).unwrap(), [(7, 65.0)].into());
+    // Another version of the file.
+    let newer = MediaItem { mtime: 2.0, ..song };
+    assert!(thumbs.known_lengths(&[newer]).unwrap().is_empty());
+}

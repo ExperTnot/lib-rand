@@ -31,7 +31,8 @@ const OTHER_TYPES: [(&str, &str); 7] = [
     (".ts", "video/mp2t"),
 ];
 
-pub fn item_json(app: &App, item: &MediaItem) -> Value {
+/// `length` is in seconds: 0 = the file does not tell, null = not read yet.
+pub fn item_json(app: &App, item: &MediaItem, length: Option<&f64>) -> Value {
     let (id, size) = (item.id, item.size);
     let place = app.root.relative(&item.path);
     let (folder, name) = place.rsplit_once('/').unwrap_or(("", &place));
@@ -45,6 +46,8 @@ pub fn item_json(app: &App, item: &MediaItem) -> Value {
         "title": &*item.title,
         "kind": item.kind,
         "size": size,
+        "mtime": item.mtime,
+        "length": length,
         "ext": ext.trim_start_matches('.'),
         "name": name,
         "folder": folder,

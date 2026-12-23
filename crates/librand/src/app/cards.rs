@@ -17,7 +17,12 @@ use super::{
     MainWindow, View, logged,
     menus::{OpenMenu, Place, entry},
 };
-use crate::{actions::CopyPath, card::Gone, deck::DeckEvent};
+use crate::{
+    actions::CopyPath,
+    card::{Gone, type_name},
+    deck::DeckEvent,
+    format::{day, file_size, play_time},
+};
 
 /// Above other content, below dialogs.
 const MENU_LAYER: usize = 1;
@@ -68,6 +73,11 @@ impl MainWindow {
         let players = self.players();
         let default = self.default_player(&players).cloned();
         let focus = self.view_focus(cx);
+        let length = self.images.read(cx).known_length(&item);
+        let size = file_size(item.size.max(0).unsigned_abs());
+        let facts = [Some(type_name(&item)), Some(size), length.map(play_time)];
+        let facts = facts.into_iter().flatten().collect::<Vec<_>>().join(", ");
+        let changed = day(item.mtime).map(|day| format!("Changed {day}"));
         let menu = PopupMenu::build(window, cx, move |menu, window, cx| {
             let play_label: SharedString = match &default {
                 Some(player) => format!("Play with {}", player.name).into(),
@@ -117,6 +127,9 @@ impl MainWindow {
             menu.accessibility_label(SharedString::from(Arc::clone(&item.title)))
                 .action_context(focus.clone())
                 .min_w(px(190.0))
+                .label(facts)
+                .when_some(changed, |menu, changed| menu.label(changed))
+                .separator()
                 .item(play)
                 .submenu("Open with", window, cx, open_with)
                 .separator()

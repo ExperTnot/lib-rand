@@ -17,6 +17,7 @@ Linux. Both are written in Rust and keep their own library.
 - **Feed:** an endless shuffle of everything that matches. It remembers your place for two hours and
   does not count as rolling.
 - **Thumbnails:** made with ffmpeg in the background and kept on disk; covers for music.
+- **Length:** on every card. Videos need ffmpeg for it. The card menu also has the date of the file.
 
 Your media files are never changed. "Remove from library" only forgets the entry until the next rescan.
 

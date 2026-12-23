@@ -45,6 +45,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/layout", post(rolls::set_layout))
         .route("/api/feed", post(rolls::feed))
         .route("/api/items", post(rolls::items))
+        .route("/api/lengths", post(rolls::lengths))
         .route("/api/karma/reset", post(rolls::reset_karma))
         .route("/api/scan", get(library::scan_status).post(library::scan))
         .route("/api/browse", get(library::browse))
