@@ -311,37 +311,25 @@ pub fn audio_duration(src: &Path) -> Option<f64> {
     usable_duration(file.properties().duration().as_secs_f64())
 }
 
-/// Duration in seconds according to ffprobe.
-#[must_use]
-pub fn probe_duration(ffprobe: &Path, src: &str) -> Option<f64> {
+/// Duration in seconds according to ffprobe, `None` when it finds none. An error, here and
+/// in the functions below, says nothing about the file: the tool did not run or took too
+/// long.
+pub fn probe_duration(ffprobe: &Path, src: &str) -> io::Result<Option<f64>> {
     let options = "-v error -show_entries format=duration -of csv=p=0";
     let mut command = Command::new(ffprobe);
     command.args(options.split(' ')).arg(src);
-    match run_tool(command, Keep::Stdout, Load::Normal, PROBE_TIMEOUT) {
-        Ok((status, output)) => {
-            let text = String::from_utf8_lossy(&output);
-            tracing::debug!(%status, output = text.trim(), src, "ffprobe");
-            text.trim().parse().ok().and_then(usable_duration)
-        }
-        Err(error) => {
-            tracing::debug!(%error, src, "ffprobe failed");
-            None
-        }
-    }
+    let (status, output) = run_tool(command, Keep::Stdout, Load::Normal, PROBE_TIMEOUT)?;
+    let text = String::from_utf8_lossy(&output);
+    tracing::debug!(%status, output = text.trim(), src, "ffprobe");
+    Ok(text.trim().parse().ok().and_then(usable_duration))
 }
 
 /// Duration in seconds read from ffmpeg's own banner, for when ffprobe is absent.
-#[must_use]
-pub fn probe_duration_ffmpeg(ffmpeg: &Path, src: &str) -> Option<f64> {
+pub fn probe_duration_ffmpeg(ffmpeg: &Path, src: &str) -> io::Result<Option<f64>> {
     let mut command = Command::new(ffmpeg);
     command.args(["-nostdin", "-hide_banner", "-i", src]);
-    match run_tool(command, Keep::Stderr, Load::Normal, PROBE_TIMEOUT) {
-        Ok((_, banner)) => banner_duration(&String::from_utf8_lossy(&banner)),
-        Err(error) => {
-            tracing::debug!(%error, src, "ffmpeg probe failed");
-            None
-        }
-    }
+    let (_, banner) = run_tool(command, Keep::Stderr, Load::Normal, PROBE_TIMEOUT)?;
+    Ok(banner_duration(&String::from_utf8_lossy(&banner)))
 }
 
 /// Reads the first `Duration: h:mm:ss.ff` of an ffmpeg banner.
@@ -414,7 +402,7 @@ impl Drop for PartFile {
 ///
 /// ffmpeg runs on one thread and at a lower CPU priority: thumbnails must not starve
 /// playback or the UI.
-fn run_ffmpeg(ffmpeg: &Path, input: &[&str], dst: &Path, width: u32) -> bool {
+fn run_ffmpeg(ffmpeg: &Path, input: &[&str], dst: &Path, width: u32) -> io::Result<bool> {
     let part = PartFile::beside(dst);
     let mut command = Command::new(ffmpeg);
     command
@@ -422,18 +410,10 @@ fn run_ffmpeg(ffmpeg: &Path, input: &[&str], dst: &Path, width: u32) -> bool {
         .args(input)
         .args(["-frames:v", "1", "-vf", &scale_filter(width), "-q:v", "4"])
         .arg(part.path());
-    let made = run_tool(command, Keep::Nothing, Load::Background, FFMPEG_TIMEOUT)
-        .and_then(|(status, _)| Ok((status, part.keep(dst)?)));
-    match made {
-        Ok((status, ok)) => {
-            tracing::debug!(%status, ok, ?input, "ffmpeg");
-            ok
-        }
-        Err(error) => {
-            tracing::debug!(%error, ?input, "ffmpeg failed");
-            false
-        }
-    }
+    let (status, _) = run_tool(command, Keep::Nothing, Load::Background, FFMPEG_TIMEOUT)?;
+    let ok = part.keep(dst)?;
+    tracing::debug!(%status, ok, ?input, "ffmpeg");
+    Ok(ok)
 }
 
 /// The ffmpeg filter for a thumbnail: squares the pixels first (anamorphic video would
@@ -443,26 +423,44 @@ pub fn scale_filter(width: u32) -> String {
     format!("scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,{width})':-2")
 }
 
-/// Writes a frame from early in the video as JPEG; `duration` is its length in seconds.
-/// Returns whether `dst` was made.
-#[must_use]
+/// Writes a frame from early in the video as JPEG; `duration` is its length in seconds, as
+/// far as that could be read. Returns whether `dst` was made.
 pub fn extract_video_frame(
     ffmpeg: &Path,
-    duration: Option<f64>,
+    duration: io::Result<Option<f64>>,
     src: &str,
     dst: &Path,
     width: u32,
-) -> bool {
-    let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
-    early.into_iter().chain([5.0, 0.0]).any(|seek| {
+) -> io::Result<bool> {
+    first_frame(duration, |seek| {
         let seek = format!("{seek:.3}");
         run_ffmpeg(ffmpeg, &["-ss", &seek, "-i", src], dst, width)
     })
 }
 
+/// Tries `frame_at` early in the video, after 5 seconds and at the start. After the first
+/// error only the start is left, which is the quickest to read: each try can take long.
+fn first_frame(
+    duration: io::Result<Option<f64>>,
+    mut frame_at: impl FnMut(f64) -> io::Result<bool>,
+) -> io::Result<bool> {
+    let before = duration.and_then(|duration| {
+        let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
+        for seek in early.into_iter().chain([5.0]) {
+            if frame_at(seek)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    });
+    match before {
+        Ok(true) => Ok(true),
+        before => Ok(frame_at(0.0)? || before?),
+    }
+}
+
 /// Writes an audio file's embedded cover, scaled to `width`, as JPEG.
-#[must_use]
-pub fn extract_cover(ffmpeg: &Path, src: &str, dst: &Path, width: u32) -> bool {
+pub fn extract_cover(ffmpeg: &Path, src: &str, dst: &Path, width: u32) -> io::Result<bool> {
     run_ffmpeg(ffmpeg, &["-i", src, "-an"], dst, width)
 }
 
@@ -504,6 +502,36 @@ mod tests {
         assert_eq!(banner_duration("  Duration: N/A, bitrate: N/A"), None);
         assert_eq!(banner_duration("  Duration: 00:00:00.00, x"), None);
         assert_eq!(banner_duration("no banner"), None);
+    }
+
+    #[test]
+    fn frames_are_tried_from_early_to_the_start() {
+        let run = |duration: io::Result<Option<f64>>, answers: &[Result<bool, ()>]| {
+            let (mut seeks, mut answers) = (Vec::new(), answers.iter());
+            let made = first_frame(duration, |seek| {
+                seeks.push(seek);
+                answers.next().unwrap().map_err(|()| slow())
+            });
+            (seeks, made.map_err(|error| error.kind()))
+        };
+        fn slow() -> io::Error {
+            io::ErrorKind::TimedOut.into()
+        }
+        let timed_out = Err(io::ErrorKind::TimedOut);
+        let (yes, no, late) = (Ok(true), Ok(false), Err(()));
+        assert_eq!(run(Ok(Some(100.0)), &[yes]), (vec![12.0], Ok(true)));
+        assert_eq!(
+            run(Ok(Some(100.0)), &[no, no, no]),
+            (vec![12.0, 5.0, 0.0], Ok(false))
+        );
+        assert_eq!(run(Ok(None), &[no, yes]), (vec![5.0, 0.0], Ok(true)));
+        assert_eq!(
+            run(Ok(Some(100.0)), &[late, yes]),
+            (vec![12.0, 0.0], Ok(true))
+        );
+        assert_eq!(run(Ok(Some(100.0)), &[late, no]).1, timed_out);
+        assert_eq!(run(Err(slow()), &[yes]), (vec![0.0], Ok(true)));
+        assert_eq!(run(Err(slow()), &[no]).1, timed_out);
     }
 
     #[test]

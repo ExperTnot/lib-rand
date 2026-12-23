@@ -151,6 +151,17 @@ pub(crate) fn open_database(path: &Path) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
+/// Runs `delete` once per database: older versions also noted failures that say nothing
+/// about the file, such as those of a drive that was not there.
+pub(crate) fn forget_old_failures(conn: &Connection, delete: &str) -> rusqlite::Result<()> {
+    let version: i64 = conn.pragma_query_value(None, "user_version", |row| row.get(0))?;
+    if version == 0 {
+        conn.execute(delete, [])?;
+        conn.pragma_update(None, "user_version", 1)?;
+    }
+    Ok(())
+}
+
 /// The index of media files with their pick statistics. Shared between threads; reads do
 /// not wait for writes.
 #[derive(Debug)]

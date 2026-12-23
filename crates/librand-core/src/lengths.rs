@@ -1,13 +1,16 @@
 //! How long the media files play, kept so that each file is read only once.
 
+use std::io;
 use std::path::Path;
 
 use parking_lot::Mutex;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::json;
 
-use crate::library::{Kind, MediaItem, open_database};
+use crate::library::{Kind, MediaItem, forget_old_failures, open_database};
 use crate::media::{Tools, audio_duration, probe_duration, probe_duration_ffmpeg};
+
+const FORGET_FAILURES: &str = "DELETE FROM lengths WHERE seconds <= 0";
 
 /// Seconds by [`ratio_key`](crate::media::ratio_key); 0 for a file that does not tell.
 #[derive(Debug)]
@@ -21,6 +24,7 @@ impl LengthStore {
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS lengths (key TEXT PRIMARY KEY, seconds REAL NOT NULL)",
         )?;
+        forget_old_failures(&conn, FORGET_FAILURES)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -54,23 +58,28 @@ impl LengthStore {
     }
 
     pub fn forget_failures(&self) -> rusqlite::Result<()> {
-        self.conn
-            .lock()
-            .execute("DELETE FROM lengths WHERE seconds <= 0", [])?;
+        self.conn.lock().execute(FORGET_FAILURES, [])?;
         Ok(())
     }
 }
 
-/// Reads the length from the file itself. Videos need one of the tools.
-pub(crate) fn read_length(item: &MediaItem, (ffmpeg, ffprobe): &Tools) -> Option<f64> {
+/// Reads the length from the file itself; `None` when it does not tell. Videos need one of
+/// the tools.
+pub(crate) fn read_length(item: &MediaItem, (ffmpeg, ffprobe): &Tools) -> io::Result<Option<f64>> {
     let path = &*item.path;
     let own = match item.kind {
         Kind::Audio => audio_duration(Path::new(path)),
         Kind::Video => None,
     };
-    own.or_else(|| match (ffprobe, ffmpeg) {
-        (Some(ffprobe), _) => probe_duration(ffprobe, path),
-        (None, Some(ffmpeg)) => probe_duration_ffmpeg(ffmpeg, path),
-        (None, None) => None,
-    })
+    match (own, ffprobe, ffmpeg) {
+        (Some(own), ..) => Ok(Some(own)),
+        (None, Some(ffprobe), _) => probe_duration(ffprobe, path),
+        (None, None, Some(ffmpeg)) => probe_duration_ffmpeg(ffmpeg, path),
+        (None, None, None) => Err(no_tool()),
+    }
+}
+
+/// Without ffmpeg nothing is known about a video.
+pub(crate) fn no_tool() -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, "ffmpeg is missing")
 }

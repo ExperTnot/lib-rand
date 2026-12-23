@@ -14,8 +14,8 @@ use rusqlite::{Connection, params};
 use serde_json::json;
 
 use crate::compat::round4;
-use crate::lengths::{LengthStore, read_length};
-use crate::library::{Kind, MediaItem, open_database};
+use crate::lengths::{LengthStore, no_tool, read_length};
+use crate::library::{Kind, MediaItem, forget_old_failures, open_database};
 use crate::media::{
     PartFile, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame, jpeg_size,
     ratio_key, resolve_tool,
@@ -30,6 +30,7 @@ pub const THUMB_RETRY: Duration = Duration::from_secs(600);
 pub const AHEAD_MAX: usize = 90;
 
 const DEFAULT_WIDTH: i64 = 512;
+const FORGET_FAILURES: &str = "DELETE FROM ratios WHERE ar <= 0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ThumbError {
@@ -58,6 +59,7 @@ impl RatioStore {
             "CREATE TABLE IF NOT EXISTS ratios\
              (key TEXT PRIMARY KEY, ar REAL NOT NULL, at REAL NOT NULL)",
         )?;
+        forget_old_failures(&conn, FORGET_FAILURES)?;
         Ok(Self {
             conn: Mutex::new(conn),
         })
@@ -93,9 +95,7 @@ impl RatioStore {
 
     /// Forgets which files gave no thumbnail.
     pub fn forget_failures(&self) -> Result<()> {
-        self.conn
-            .lock()
-            .execute("DELETE FROM ratios WHERE ar <= 0", [])?;
+        self.conn.lock().execute(FORGET_FAILURES, [])?;
         Ok(())
     }
 
@@ -205,6 +205,7 @@ impl Job {
 #[derive(Default)]
 struct Queue {
     jobs: HashMap<Arc<str>, Job>,
+    /// When a thumbnail ([`cache_key`]) or a length ([`ratio_key`]) could not be had.
     failed: HashMap<Arc<str>, Instant>,
     last_number: u64,
     stopped: bool,
@@ -482,7 +483,10 @@ impl Thumbnails {
         if self.shared.queue.lock().stopped {
             return None;
         }
-        self.shared.length(item)
+        let length = self.shared.length(item);
+        length
+            .inspect_err(|error| tracing::debug!(path = &*item.path, %error, "no length"))
+            .ok()?
     }
 
     /// True while anything more urgent than [`Priority::Idle`] is waiting or being made.
@@ -578,28 +582,36 @@ impl Shared {
         )
     }
 
-    /// See [`Thumbnails::length`].
-    fn length(&self, item: &MediaItem) -> Option<f64> {
+    /// See [`Thumbnails::length`]. An error says nothing about the file and is not final.
+    fn length(&self, item: &MediaItem) -> io::Result<Option<f64>> {
         let key = ratio_key(&item.path, item.size, item.mtime);
         let known = self.lengths.get(&key).unwrap_or_else(|error| {
             tracing::warn!(?error, "could not look up a length");
             None
         });
         if let Some(seconds) = known {
-            return (seconds > 0.0).then_some(seconds);
+            return Ok((seconds > 0.0).then_some(seconds));
         }
-        let tools = self.tools();
-        // Without the drive or the tools the answer is not final.
-        if !Path::new(&*item.path).is_file() {
-            return None;
+        check_source(item)?;
+        if self.queue.lock().recently_failed(&key) {
+            return Err(io::Error::other("failed a moment ago"));
         }
-        let length = read_length(item, &tools);
-        if (length.is_some() || tools != (None, None))
-            && let Err(error) = self.lengths.put(&key, length.unwrap_or(0.0))
-        {
+        let length = read_length(item, &self.tools()).inspect_err(|error| {
+            // Not asked again at once: it may have taken long.
+            if error.kind() != io::ErrorKind::NotFound {
+                self.queue
+                    .lock()
+                    .failed
+                    .insert(key.as_str().into(), Instant::now());
+            }
+        })?;
+        if length.is_none() {
+            check_source(item)?;
+        }
+        if let Err(error) = self.lengths.put(&key, length.unwrap_or(0.0)) {
             tracing::warn!(?error, "could not record a length");
         }
-        length
+        Ok(length)
     }
 
     fn width(&self) -> u32 {
@@ -672,11 +684,18 @@ impl Shared {
     }
 
     fn produce(&self, task: &Task) -> bool {
-        let made = task.dst.is_file() || self.make(task);
-        let ratio = if made {
-            jpeg_ratio(&task.dst)
+        let made = if task.dst.is_file() {
+            Ok(true)
         } else {
-            Some(0.0)
+            self.make(task)
+        };
+        let ratio = match &made {
+            Ok(true) => jpeg_ratio(&task.dst),
+            Ok(false) => Some(0.0),
+            Err(error) => {
+                tracing::debug!(path = &*task.item.path, %error, "no thumbnail for now");
+                None
+            }
         };
         if let Some(ratio) = ratio {
             let key = ratio_key(&task.item.path, task.item.size, task.item.mtime);
@@ -684,26 +703,41 @@ impl Shared {
                 tracing::warn!(?error, "could not record a thumbnail's shape");
             }
         }
-        made
+        made.unwrap_or(false)
     }
 
-    fn make(&self, task: &Task) -> bool {
+    /// Whether the thumbnail was made. An error says nothing about the file.
+    fn make(&self, task: &Task) -> io::Result<bool> {
         let started = Instant::now();
         let made = match &self.options.maker {
-            Some(maker) => maker(&task.item, &task.dst, task.width),
-            None => {
-                self.make_with_ffmpeg(task)
-                    || (task.item.kind == Kind::Audio && write_cover_art(task))
-                    || self.make_with_last_resort(task)
-            }
+            Some(maker) => Ok(maker(&task.item, &task.dst, task.width)),
+            None => self.make_from_source(task),
         };
-        tracing::debug!(path = &*task.item.path, made, elapsed = ?started.elapsed(), "thumbnail");
+        tracing::debug!(path = &*task.item.path, ?made, elapsed = ?started.elapsed(), "thumbnail");
         made
     }
 
-    fn make_with_ffmpeg(&self, task: &Task) -> bool {
+    fn make_from_source(&self, task: &Task) -> io::Result<bool> {
+        check_source(&task.item)?;
+        let made = self.make_with_ffmpeg(task);
+        if matches!(made, Ok(true))
+            || (task.item.kind == Kind::Audio && write_cover_art(task))
+            || self.make_with_last_resort(task)
+        {
+            return Ok(true);
+        }
+        // Its drive may have gone in the meantime.
+        check_source(&task.item)?;
+        made
+    }
+
+    fn make_with_ffmpeg(&self, task: &Task) -> io::Result<bool> {
         let Some(ffmpeg) = self.tools().0 else {
-            return false;
+            // Covers can be read without it.
+            return match task.item.kind {
+                Kind::Video => Err(no_tool()),
+                Kind::Audio => Ok(false),
+            };
         };
         let (path, dst, width) = (&task.item.path, &task.dst, task.width);
         match task.item.kind {
@@ -723,6 +757,18 @@ impl Shared {
                 tracing::warn!(path = %dst.display(), %error, "could not store a thumbnail");
                 false
             })
+    }
+}
+
+/// Fails when the file cannot be reached.
+fn check_source(item: &MediaItem) -> io::Result<()> {
+    if Path::new(&*item.path).is_file() {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "the file is not there",
+        ))
     }
 }
 

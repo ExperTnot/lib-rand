@@ -10,13 +10,14 @@ use std::time::{Duration, Instant};
 
 use librand_core::library::FoundFile;
 use librand_core::media::{
-    cover_art_bytes, jpeg_size, probe_duration, probe_duration_ffmpeg, resolve_tool,
+    cover_art_bytes, jpeg_size, probe_duration, probe_duration_ffmpeg, ratio_key, resolve_tool,
 };
 use librand_core::{
     Kind, Library, MediaItem, PrepareState, Preparer, Priority, SettingsStore, ThumbOptions,
     ThumbOutcome, Thumbnails, run_scan,
 };
 use parking_lot::{Condvar, Mutex};
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 const LONG: Duration = Duration::from_secs(10);
@@ -420,10 +421,12 @@ fn video_thumbnail_end_to_end() {
     );
     fs::write(media.join("broken.mp4"), "not a video").unwrap();
     let clip_text = clip.to_str().unwrap();
-    let banner = probe_duration_ffmpeg(&tools.ffmpeg, clip_text).unwrap();
+    let banner = probe_duration_ffmpeg(&tools.ffmpeg, clip_text)
+        .unwrap()
+        .unwrap();
     assert!((banner - 2.0).abs() < 0.2, "{banner}");
     if let Some(ffprobe) = &tools.ffprobe {
-        let probed = probe_duration(ffprobe, clip_text).unwrap();
+        let probed = probe_duration(ffprobe, clip_text).unwrap().unwrap();
         assert!((probed - 2.0).abs() < 0.2, "{probed}");
     }
     let thumbs = engine(folder.path(), ThumbOptions::default());
@@ -624,4 +627,72 @@ fn lengths_are_read_once_and_outlive_the_thumbnails() {
     // Another version of the file.
     let newer = MediaItem { mtime: 2.0, ..song };
     assert!(thumbs.known_lengths(&[newer]).unwrap().is_empty());
+}
+
+/// What a new start finds in the cache folder of `thumbs`.
+fn after_a_restart(folder: &Path, item: &MediaItem) -> (Option<f64>, Option<f64>) {
+    let thumbs = engine(folder, ThumbOptions::default());
+    let items = std::slice::from_ref(item);
+    let shape = thumbs.ratios_for(items).unwrap().get(&item.id).copied();
+    (
+        shape,
+        thumbs.known_lengths(items).unwrap().get(&item.id).copied(),
+    )
+}
+
+#[test]
+fn an_unreachable_file_is_not_remembered() {
+    let folder = tempfile::tempdir().unwrap();
+    let clip = item(1, "on a drive that is not there");
+    let thumbs = engine(folder.path(), ThumbOptions::default());
+    assert_eq!(thumbs.wait_for(&clip, Priority::Now), ThumbOutcome::Failed);
+    drop(thumbs);
+    assert_eq!(after_a_restart(folder.path(), &clip), (None, None));
+}
+
+#[test]
+fn a_tool_that_does_not_run_says_nothing_about_the_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let tool = folder.path().join("ffmpeg.txt");
+    fs::write(&tool, "not a program").unwrap();
+    let path = folder.path().join("clip.mp4");
+    fs::write(&path, "not a video").unwrap();
+    let clip = MediaItem {
+        path: path.to_str().unwrap().into(),
+        ..item(1, "clip")
+    };
+    let settings = SettingsStore::open(folder.path().join("s.json"));
+    settings.set("ffmpeg_path", tool.to_str().unwrap());
+    settings.set("ffprobe_path", tool.to_str().unwrap());
+    let thumbs = engine(folder.path(), ThumbOptions::default());
+    assert_eq!(thumbs.wait_for(&clip, Priority::Now), ThumbOutcome::Failed);
+    assert_eq!(thumbs.length(&clip), None);
+    drop(thumbs);
+    assert_eq!(after_a_restart(folder.path(), &clip), (None, None));
+}
+
+#[test]
+fn wrong_failures_of_older_versions_are_forgotten_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let clip = item(1, "clip");
+    drop(engine(folder.path(), ThumbOptions::default()));
+    let key = ratio_key(&clip.path, clip.size, clip.mtime);
+    let write = |version: i64| {
+        for (file, row) in [
+            ("thumbs.db", "INSERT INTO ratios VALUES (?, 0, 0)"),
+            ("lengths.db", "INSERT INTO lengths VALUES (?, 0)"),
+        ] {
+            let conn = Connection::open(folder.path().join("cache").join(file)).unwrap();
+            conn.execute(row, [&key]).unwrap();
+            conn.pragma_update(None, "user_version", version).unwrap();
+        }
+    };
+    write(0);
+    assert_eq!(after_a_restart(folder.path(), &clip), (None, None));
+    // Those written since are right.
+    write(1);
+    assert_eq!(
+        after_a_restart(folder.path(), &clip),
+        (Some(0.0), Some(0.0))
+    );
 }
