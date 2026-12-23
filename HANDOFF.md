@@ -21,16 +21,13 @@ is not needed. The container has to be a drop-in upgrade over the Python one, on
 
 Last checks:
 
-- Windows, on `80aa28a`, the code this version of the file was added to: 202 tests passed, 1 skipped (it
-  would overwrite the clipboard); fmt, clippy, deny and machete clean.
-- Linux, on GitHub: everything passed on `24b1bf5`, the state before the desktop redesign. **The redesign
-  had not finished on Linux** when this was written.
-- Docker upgrade Python, Rust, Python on `685f461`: settings, library, past rolls, feed and thumbnails
-  identical; old logins and player links keep working; image 199 MB instead of 383 MB. The server has only
-  changed a little since then, but the root `Dockerfile` (moved) and the shorter `.dockerignore` have **not
-  been built yet**. A local build was stopped before it finished.
-- The first run on GitHub failed in three Windows tests, because `TEMP` is a short path (`RUNNER~1`) there.
-  Fixed in the tests and reproduced locally; the Windows job with the fix was **still running**.
+- GitHub, on `76c370b`: both `check` jobs, `audit` and `image` passed.
+- Windows, on the commits after it: 203 tests passed, 1 skipped (it would overwrite the clipboard); fmt,
+  clippy, deny and machete clean. Linux in a container: the tests of the core and the server passed, with the
+  desktop app left to GitHub.
+- Docker upgrade Python, Rust, Python with the new `Dockerfile` and ffmpeg 9.1: settings, library, past
+  rolls, feed and thumbnails identical; old logins and player links keep working; image 225 MB instead of
+  383 MB (199 MB with ffmpeg 7.1).
 
 `ci.yml` runs on every push to `rust-port` and publishes `ghcr.io/<owner>/<repo>:rust-beta` when its checks
 pass. **A push to `main` publishes `latest`**, so merging is the switch-over.
@@ -61,22 +58,14 @@ To go on with an AI agent, tell it: "Read HANDOFF.md and go on with the first op
 
 ## To do, in order
 
-1. Look at the newest `CI` run on GitHub: both `check` jobs and `image`. Failed tests are shown as
-   annotations on the page of the run. One test only really runs there, because it needs the right to make
-   symbolic links: `windows_links_are_followed_for_files_only`.
-2. Upgrade in Docker once more with the new `Dockerfile`: Python image, Rust image, Python image on the
-   same `/config`. The script is in the history: `git show 77d0dfd:handoff/upgrade_test.py`. The Python
-   image is built from `Dockerfile` of `main`.
-3. Known gap in the desktop app: adding or removing a folder **while a scan runs** does not start another
-   scan, so the change only shows after the next one. `start_scan` in `crates/librand/src/app/library.rs`
-   returns early; the scanner of the core could queue another pass. It was like this before the redesign.
-4. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
+1. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
    Copy > File, the file pickers in the settings, a screen with 150% scaling. On Linux: open the window.
-5. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
+2. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
    phone or tablet (VLC and Infuse links, on-screen keyboard), in Firefox and in Safari.
-6. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
-7. Later: ffmpeg 7.1 to 9.1 in the image. Server tests on Linux for unreadable folders, names that are not
-   Unicode, and a folder added twice through a link.
+3. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
+
+The script for the Docker upgrade is in the history: `git show 77d0dfd:handoff/upgrade_test.py`. The Python
+image is built from `Dockerfile` of `main`.
 
 ## Decisions already made
 
