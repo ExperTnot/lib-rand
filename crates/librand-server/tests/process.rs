@@ -91,7 +91,8 @@ fn healthcheck_gives_up() {
     let silent = TcpListener::bind("127.0.0.1:0").unwrap();
     let started = Instant::now();
     assert!(!is_healthy(silent.local_addr().unwrap().port(), &[]));
-    assert!(started.elapsed() < Duration::from_secs(5));
+    // It gives up after 4 seconds; Windows takes one more to start a freshly built program.
+    assert!(started.elapsed() < Duration::from_secs(8));
 }
 
 #[cfg(unix)]
