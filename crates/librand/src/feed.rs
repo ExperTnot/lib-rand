@@ -66,7 +66,7 @@ impl Deck {
     /// still there.
     pub fn show_feed(
         &mut self,
-        pool: Vec<MediaItem>,
+        pool: Arc<[MediaItem]>,
         seed: String,
         restore: Option<(SavedFeed, Vec<MediaItem>)>,
         cx: &mut Context<Self>,
@@ -87,7 +87,7 @@ impl Deck {
     }
 
     /// The library changed: the same shuffle goes on over the new pool.
-    pub fn set_pool(&mut self, pool: Vec<MediaItem>, cx: &mut Context<Self>) {
+    pub fn set_pool(&mut self, pool: Arc<[MediaItem]>, cx: &mut Context<Self>) {
         let Some(feed) = self.feed_mut() else {
             return;
         };
@@ -107,8 +107,8 @@ impl Deck {
         feed.fetching = None;
         {
             let mut order = feed.order.lock();
-            let mut pool = order.pool().to_vec();
-            pool.retain(|item| item.id != id);
+            let others = order.pool().iter().filter(|item| item.id != id);
+            let pool: Arc<[_]> = others.cloned().collect();
             order.set_pool(pool);
         }
         let top = feed.model.remove(id, top);

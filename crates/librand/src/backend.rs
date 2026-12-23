@@ -76,8 +76,8 @@ impl Backend {
     }
 
     /// The items the filters let through.
-    pub fn pool(&self, filters: &Filters) -> Result<Vec<MediaItem>, LibraryError> {
-        Ok(filters.pool(&self.library)?.to_vec())
+    pub fn pool(&self, filters: &Filters) -> Result<Arc<[MediaItem]>, LibraryError> {
+        filters.pool(&self.library)
     }
 
     pub fn counts(&self, filters: &Filters) -> Result<Counts, LibraryError> {

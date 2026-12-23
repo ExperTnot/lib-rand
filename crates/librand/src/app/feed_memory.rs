@@ -28,7 +28,7 @@ pub(super) enum Start {
 
 struct Prepared {
     filters: Filters,
-    pool: Vec<MediaItem>,
+    pool: Arc<[MediaItem]>,
     restore: Option<(SavedFeed, Vec<MediaItem>)>,
 }
 
