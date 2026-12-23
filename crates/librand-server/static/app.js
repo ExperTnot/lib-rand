@@ -1,53 +1,27 @@
-/* lib·rand web — vanilla JS single page (compact redesign). */
+/* lib·rand web: one page in plain JavaScript. */
 "use strict";
 
 /* ================================================================== icons */
 
 const ICONS = {
   search: '<circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/>',
-  dice: '<rect x="2.5" y="2.5" width="11" height="11" rx="2.6"/><circle class="f" cx="5.6" cy="5.6" r=".95"/><circle class="f" cx="10.4" cy="5.6" r=".95"/><circle class="f" cx="8" cy="8" r=".95"/><circle class="f" cx="5.6" cy="10.4" r=".95"/><circle class="f" cx="10.4" cy="10.4" r=".95"/>',
-  grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><rect x="9" y="9" width="4.5" height="4.5" rx="1"/>',
-  "chevron-left": '<path d="M10 3.5 5.5 8 10 12.5"/>',
-  "chevron-right": '<path d="M6 3.5 10.5 8 6 12.5"/>',
-  "chevron-down": '<path d="M4 6l4 4 4-4"/>',
-  "chevron-up": '<path d="M4 10l4-4 4 4"/>',
-  filter: '<path d="M2.5 4h11M4.5 8h7M6.5 12h3"/>',
-  feed: '<rect x="2.5" y="2" width="5" height="7" rx="1"/><rect x="2.5" y="11" width="5" height="3" rx="1"/><rect x="8.5" y="2" width="5" height="3.5" rx="1"/><rect x="8.5" y="7.5" width="5" height="6.5" rx="1"/>',
-  info: '<circle cx="8" cy="8" r="6"/><path d="M8 7.3V11"/><circle class="f" cx="8" cy="5" r=".9"/>',
-  play: '<path class="f" d="M5 3.3v9.4a.5.5 0 0 0 .76.43l7.4-4.7a.5.5 0 0 0 0-.86l-7.4-4.7A.5.5 0 0 0 5 3.3Z"/>',
-  folder: '<path d="M2 4.6c0-.6.5-1.1 1.1-1.1h3.1l1.5 1.6h5.2c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.1c-.6 0-1.1-.5-1.1-1.1Z"/>',
-  "folder-plus": '<path d="M2 4.6c0-.6.5-1.1 1.1-1.1h3.1l1.5 1.6h5.2c.6 0 1.1.5 1.1 1.1v5.8c0 .6-.5 1.1-1.1 1.1H3.1c-.6 0-1.1-.5-1.1-1.1Z"/><path d="M8 7.4v3.6M6.2 9.2h3.6"/>',
-  copy: '<rect x="5.5" y="5.5" width="8" height="8" rx="1.6"/><path d="M10.5 3.6V3.4c0-.8-.6-1.4-1.4-1.4H3.4C2.6 2 2 2.6 2 3.4v5.7c0 .8.6 1.4 1.4 1.4h.6"/>',
-  trash: '<path d="M2.8 4.5h10.4M6.3 4.5V3c0-.3.2-.5.5-.5h2.4c.3 0 .5.2.5.5v1.5M4.4 4.5l.7 8.3c0 .4.4.7.8.7h4.2c.4 0 .8-.3.8-.7l.7-8.3"/>',
+  left: '<path d="M10 3.5 5.5 8 10 12.5"/>',
+  right: '<path d="M6 3.5 10.5 8 6 12.5"/>',
   settings: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle class="bgf" cx="5.8" cy="4.5" r="1.7"/><circle class="bgf" cx="10.4" cy="8" r="1.7"/><circle class="bgf" cx="6.6" cy="11.5" r="1.7"/>',
-  refresh: '<path d="M13.2 8a5.2 5.2 0 1 1-1.5-3.7"/><path d="M12.2 2.2v2.6H9.6"/>',
   video: '<rect x="1.7" y="4" width="9.3" height="8" rx="1.7"/><path d="m11 7.1 3.3-1.9v5.6L11 8.9"/>',
   audio: '<path d="M6.2 11.8V3.6l7-1.4v8.2"/><circle cx="4.4" cy="11.8" r="1.8"/><circle cx="11.4" cy="10.4" r="1.8"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
-  check: '<path d="M3.5 8.5 6.6 11.6 12.6 4.6"/>',
-  external: '<path d="M9.2 2.5h4.3v4.3M13.5 2.5 7.6 8.4M12 9.6v3.1c0 .5-.4.8-.8.8H3.3c-.5 0-.8-.4-.8-.8V4.8c0-.5.4-.8.8-.8h3.1"/>',
   more: '<circle class="f" cx="3.6" cy="8" r="1.15"/><circle class="f" cx="8" cy="8" r="1.15"/><circle class="f" cx="12.4" cy="8" r="1.15"/>',
-  download: '<path d="M8 2.5v8M4.6 7.3 8 10.7l3.4-3.4M2.8 13.5h10.4"/>',
-  link: '<path d="M6.8 9.2a2.6 2.6 0 0 0 3.7 0l2.2-2.2a2.6 2.6 0 0 0-3.7-3.7l-.6.6"/><path d="M9.2 6.8a2.6 2.6 0 0 0-3.7 0L3.3 9a2.6 2.6 0 0 0 3.7 3.7l.6-.6"/>',
-  keyboard: '<rect x="1.8" y="4" width="12.4" height="8" rx="1.6"/><path d="M4.4 6.7h.1M6.8 6.7h.1M9.2 6.7h.1M11.6 6.7h.1M5.4 9.4h5.2"/>',
-  logout: '<path d="M6.5 2.8H4c-.6 0-1 .4-1 1v8.4c0 .6.4 1 1 1h2.5M10.2 5.2 13 8l-2.8 2.8M13 8H6.4"/>',
-  warning: '<path d="M8 2.6 14 13H2Z"/><path d="M8 6.6v3"/><circle class="f" cx="8" cy="11.3" r=".8"/>',
 };
 
 function icon(name) {
-  const body = ICONS[name] || "";
-  return `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body
+  return `<svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]
     .replace(/class="f"/g, 'fill="currentColor" stroke="none"')
     .replace(/class="bgf"/g, 'fill="var(--surface)"')}</svg>`;
 }
 
 function hydrateIcons(root) {
-  if (root.matches && root.matches("[data-icon]") && !root.querySelector("svg")) {
-    root.insertAdjacentHTML("afterbegin", icon(root.dataset.icon));
-  }
-  root.querySelectorAll("[data-icon]").forEach((node) => {
-    if (!node.querySelector("svg")) node.insertAdjacentHTML("afterbegin", icon(node.dataset.icon));
-  });
+  $$("[data-icon]:empty", root).forEach((node) => { node.innerHTML = icon(node.dataset.icon); });
 }
 
 /* ================================================================ helpers */
@@ -59,32 +33,24 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 function el(html) {
   const tpl = document.createElement("template");
   tpl.innerHTML = html.trim();
-  const node = tpl.content.firstElementChild;
-  hydrateIcons(node);
-  return node;
+  hydrateIcons(tpl.content);
+  return tpl.content.firstElementChild;
 }
 
 function fmtSize(bytes) {
-  if (!bytes) return "";
   const units = ["B", "KB", "MB", "GB", "TB"];
-  let v = bytes, i = 0;
+  let v = bytes || 0, i = 0;
   while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
-  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  return `${v >= 100 || i === 0 ? fmtNum(Math.round(v)) : v.toFixed(1)} ${units[i]}`;
 }
 
-const nf = new Intl.NumberFormat();
-const fmtNum = (n) => nf.format(n || 0);
+const fmtNum = (n) => (n || 0).toLocaleString();
 const plural = (n, word) => `${fmtNum(n)} ${n === 1 ? word : word + "s"}`;
 
-function hueOf(text) {
-  let h = 0;
-  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0;
-  return h % 360;
-}
-
 function placeholderStyle(item) {
-  const hue = hueOf(item.folder + "/" + item.name);
-  return `background:linear-gradient(135deg,hsl(${hue} 45% 34%),hsl(${(hue + 28) % 360} 50% 24%))`;
+  let h = 0;
+  for (const c of item.folder + "/" + item.name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  return `background:hsl(${h % 360} 45% 30%)`;
 }
 
 function debounce(fn, ms) {
@@ -92,15 +58,24 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+/* localStorage may be switched off. */
+function storeGet(key) {
+  try { return localStorage.getItem("librand." + key); } catch { return null; }
+}
 function storeSet(key, value) {
-  try { localStorage.setItem("librand." + key, value); } catch { /* storage unavailable */ }
+  try { localStorage.setItem("librand." + key, value); } catch { /* not stored */ }
+}
+function storeDel(key) {
+  try { localStorage.removeItem("librand." + key); } catch { /* not stored */ }
 }
 
 const isTouch = matchMedia("(hover: none)").matches;
-const phoneQuery = matchMedia("(max-width: 759.98px)");
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
+  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const phoneQuery = matchMedia("(max-width: 859.98px)");
 const isPhone = () => phoneQuery.matches;
 const itemPath = (it) => (it.folder ? `${it.folder}/${it.name}` : it.name);
-const itemSub = (it) => `${it.folder || "/"} · ${it.ext.toUpperCase()}${it.size ? " · " + fmtSize(it.size) : ""}`;
+const itemFacts = (it) => `${it.ext.toUpperCase()}, ${fmtSize(it.size)}${it.folder ? ` in ${it.folder}` : ""}`;
 const thumbUrl = (it) => `/api/media/${it.id}/thumb?v=${encodeURIComponent(it.v)}-${S.settings.thumb_width}`;
 
 /* ==================================================================== api */
@@ -110,28 +85,29 @@ class ApiError extends Error {
 }
 
 async function api(method, url, body) {
-  const opts = { method, headers: {}, credentials: "same-origin" };
+  // keepalive: a removal is still sent when the page goes away.
+  const opts = { method, headers: {}, credentials: "same-origin", keepalive: method === "DELETE" };
   if (body !== undefined) {
     opts.headers["Content-Type"] = "application/json";
     opts.body = JSON.stringify(body);
   }
-  let res;
+  let res, text;
   try {
     res = await fetch(url, opts);
-  } catch {
-    throw new ApiError(0, "Cannot reach the server");
+    text = await res.text();
+  } catch { /* res or text stays empty */ }
+  if (text === undefined || (res.status >= 502 && res.status <= 504)) { // the last ones: a proxy without its server
+    setOnline(false);
+    throw new ApiError(0, "No connection to the server.");
   }
+  setOnline(true);
   if (res.status === 401 && url !== "/api/login") {
     showLogin();
     throw new ApiError(401, "Login required");
   }
   let data = null;
-  const text = await res.text();
-  if (text) { try { data = JSON.parse(text); } catch { data = null; } }
-  if (!res.ok) {
-    const detail = data && (typeof data.detail === "string" ? data.detail : null);
-    throw new ApiError(res.status, detail || `Request failed (${res.status})`);
-  }
+  try { data = JSON.parse(text); } catch { /* no JSON */ }
+  if (!res.ok) throw new ApiError(res.status, data && typeof data.detail === "string" ? data.detail : `The server answered with error ${res.status}.`);
   return data;
 }
 
@@ -141,59 +117,115 @@ const S = {
   server: null,          // /api/state payload
   settings: {},
   filters: { query: "", ignore_case: true, video: true, audio: true },
-  roll: null,            // /api/history/{i} payload; its rows/cols are the shown layout
-  page: 0,
-  selected: -1,
-  matched: null,
-  cols: 3,               // columns currently on screen (keyboard navigation)
-  pollTimer: 0,
-  rollLoadedAt: 0,       // player links in a roll expire after 24 h
-  lastScanRunning: false,
-  emptyKind: "",
   view: "grid",          // "grid" (rolls) or "feed" (endless shuffle)
+  roll: null,            // /api/history/{i} payload
+  rollLoadedAt: 0,       // player links in a roll expire after 24 h
+  current: 0,            // the card in the tab order
+  matched: null,         // items that the filters let through; null = not counted yet
+  cols: 3,               // columns of the grid
+  online: true,
 };
 
 const D = {}; // DOM refs
+for (const id of ["app", "topbar", "main", "grid", "feed", "empty", "dock", "search", "count", "clear", "case", "filters", "video",
+  "audio", "cards", "scan", "login", "password", "layer", "message"]) D[id] = document.getElementById(id);
+D.feedFoot = $("#feed-foot");
+D.filtersHome = D.filters.parentElement;
+const acts = (name) => $$(`[data-act="${name}"]`, D.app);
 
-/* Update every element bound to `name` (the top bar and the phone dock share binds). */
-function bind(name, fn) { $$(`[data-bind="${name}"]`).forEach(fn); }
+/* ================================================================ message */
 
-/* ================================================================== toast */
-
-let toastTimer = 0;
-function toast(text, ms = 3000) {
-  const t = D.toast;
-  t.textContent = text;
-  t.hidden = false;
-  t.style.animation = "none";
-  void t.offsetWidth;
-  t.style.animation = "";
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+/* One line at the bottom. `ms: 0` stays until something replaces it. */
+let messageTimer = 0;
+function message(text, { ms = 4000, action = "", run } = {}) {
+  clearTimeout(messageTimer);
+  const [line, button] = D.message.children;
+  line.textContent = text;
+  button.hidden = !action;
+  button.textContent = action;
+  button.onclick = () => { D.message.hidden = true; if (run) run(); };
+  D.message.hidden = !text;
+  if (ms) messageTimer = setTimeout(() => { D.message.hidden = true; }, ms);
 }
 
-function fail(err) {
-  if (err && err.status === 401) return;
-  console.error(err);
-  toast(err && err.message ? err.message : "Something went wrong", 5000);
+function fail(err, retry) {
+  if (err.status === 401 || err.status === 0) return; // the login or the connection line shows it
+  if (!(err instanceof ApiError)) console.error(err);
+  message(err.message, { ms: 0, action: retry ? "Try again" : "Close", run: retry });
+}
+
+/* ============================================================= connection */
+
+let pollTimer = 0, failures = 0;
+
+function setOnline(online) {
+  if (online === S.online) return;
+  S.online = online;
+  failures = online ? 0 : 1;
+  if (online) {
+    message("");
+    if (S.server) {
+      refreshCount();
+      if (F && F.failed) retryFeed();
+      if (S.view === "grid" && !S.roll && S.server.rolls) loadRoll(-1);
+    }
+  } else if (S.server) {
+    message("No connection to the server. Trying again…", { ms: 0 });
+  }
+  schedulePoll();
+  renderChrome();
+}
+
+/* Every second during a scan, else every 30; without a connection after 2, 4, 8, … seconds. */
+function schedulePoll() {
+  clearTimeout(pollTimer);
+  if (!D.login.hidden) return;
+  const scanning = S.server && S.server.scan.running;
+  pollTimer = setTimeout(poll, failures ? Math.min(30, 2 ** failures) * 1000 : scanning ? 1000 : 30000);
+}
+
+async function poll() {
+  clearTimeout(pollTimer);
+  if (!S.server) { await boot(); return; }
+  try {
+    const before = S.server;
+    S.server = await api("GET", "/api/state");
+    S.settings = { ...S.server.settings };
+    applyTheme();
+    if (before.total !== S.server.total) { refreshCount(); if (F && !F.placed.length) retryFeed(); }
+    if (before.scan.running && !S.server.scan.running) {
+      if (before.total !== S.server.total || before.asked) message(`Library updated. It has ${plural(S.server.total, "item")}.`);
+      if (S.roll) await loadRoll(S.roll.index);
+    } else if (before.asked) {
+      S.server.asked = true;
+    }
+    if (S.roll && S.roll.index >= S.server.rolls) S.roll = null; // cleared elsewhere
+    // A roll's cards are never rebuilt from here: only the empty screens and the bars.
+    if (S.roll) renderChrome(); else render();
+    updateLibraryStats();
+  } catch (err) {
+    if (err.status !== 0) console.error(err);
+    failures += 1;
+  }
+  schedulePoll();
 }
 
 /* ================================================================= layers */
 
+/* What lies over the cards: a menu, a list, the player, or a whole page. Each is one step
+   of the browser's history, so Back closes it. */
 const layers = [];
-const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function focusables(node) {
-  return $$(FOCUSABLE, node).filter((n) => n.offsetParent !== null || n === document.activeElement);
-}
+const FOCUSABLE = 'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea, summary, audio, video, [tabindex="0"]';
+const focusables = (node) => $$(FOCUSABLE, node).filter((n) => n.offsetParent !== null);
 
 function openLayer(node, { onClose, focus } = {}) {
   const entry = { node, onClose, restore: document.activeElement };
   D.layer.appendChild(node);
   layers.push(entry);
   D.app.inert = true;
-  const target = focus || $("[autofocus]", node) || focusables(node)[0];
+  const target = focus || focusables(node)[0];
   if (target) target.focus({ preventScroll: true });
+  syncHistory();
   return () => closeLayer(entry);
 }
 
@@ -201,150 +233,169 @@ function closeLayer(entry) {
   const i = layers.indexOf(entry);
   if (i < 0) return;
   layers.splice(i, 1);
-  entry.node.remove();
-  if (!layers.length) D.app.inert = false;
+  D.app.inert = layers.length > 0;
   if (entry.onClose) entry.onClose();
-  const back = entry.restore;
-  if (back && back.isConnected && typeof back.focus === "function") back.focus({ preventScroll: true });
+  entry.node.remove();
+  if (entry.restore && entry.restore.isConnected) entry.restore.focus({ preventScroll: true });
+  syncHistory();
 }
 
-function closeTopLayer() {
-  const top = layers[layers.length - 1];
-  if (top) { closeLayer(top); return true; }
-  return false;
-}
+const topLayer = () => layers[layers.length - 1];
 
-function trapTab(e) {
-  const top = layers[layers.length - 1];
-  if (!top) return;
-  const items = focusables(top.node);
+function trapTab(e, node) {
+  const items = focusables(node);
   if (!items.length) { e.preventDefault(); return; }
-  const first = items[0], last = items[items.length - 1];
-  const inside = top.node.contains(document.activeElement);
-  if (e.shiftKey && (document.activeElement === first || !inside)) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && (document.activeElement === last || !inside)) { e.preventDefault(); first.focus(); }
+  const at = items.indexOf(document.activeElement);
+  if (at < 0 || at === (e.shiftKey ? 0 : items.length - 1)) {
+    e.preventDefault();
+    items[e.shiftKey ? items.length - 1 : 0].focus();
+  }
 }
 
-function sheet({ title, sub = "", body, foot = "", wide = false, tall = false, bottom = true, focus }) {
+/* kind: "menu" (beside `at` on a PC), "side" (below the top bar's end), "page" (everything).
+   Menus and side lists come from the bottom on a phone. */
+function sheet({ title, sub = "", body = "", kind = "menu", at }) {
+  const page = kind === "page";
   const node = el(`
-    <div class="scrim ${bottom ? "bottom-sheet" : ""}">
-      <div class="sheet ${wide ? "wide" : ""} ${tall ? "tall" : ""}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="scrim ${kind}">
+      <div class="sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
         <div class="sheet-head">
-          <h3>${esc(title)}${sub ? `<div class="sheet-sub">${esc(sub)}</div>` : ""}</h3>
-          <button class="ibtn" type="button" data-close aria-label="Close" data-icon="close"></button>
+          ${page ? '<button class="btn quiet square" type="button" data-close aria-label="Back" data-icon="left"></button>' : ""}
+          <h2>${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ""}</h2>
+          ${page ? "" : '<button class="btn quiet square" type="button" data-close aria-label="Close" data-icon="close"></button>'}
         </div>
         <div class="sheet-body"></div>
-        ${foot ? `<div class="sheet-foot"></div>` : ""}
       </div>
     </div>`);
-  const bodyEl = $(".sheet-body", node);
-  if (typeof body === "string") bodyEl.innerHTML = body; else if (body) bodyEl.appendChild(body);
-  if (foot) {
-    const footEl = $(".sheet-foot", node);
-    if (typeof foot === "string") footEl.innerHTML = foot; else footEl.appendChild(foot);
+  const content = $(".sheet-body", node);
+  if (typeof body === "string") content.innerHTML = body; else content.append(body);
+  let close = () => {};
+  node.addEventListener("click", (e) => { if (e.target === node || e.target.closest("[data-close]")) close(); });
+  const entry = {};
+  close = openLayer(node, { onClose: () => entry.onClose && entry.onClose(), focus: focusables(content)[0] });
+  if (at && !isPhone()) {
+    const box = $(".sheet", node);
+    node.classList.add("beside");
+    box.style.left = `${Math.max(8, Math.min(at.x, innerWidth - box.offsetWidth - 8))}px`;
+    box.style.top = `${Math.max(8, Math.min(at.y, innerHeight - box.offsetHeight - 8))}px`;
   }
-  hydrateIcons(node);
-  let close = () => {};
-  node.addEventListener("click", (e) => {
-    if (e.target === node || e.target.closest("[data-close]")) close();
-  });
-  const entryFocus = typeof focus === "string" ? $(focus, node) : focus;
-  close = openLayer(node, { focus: entryFocus || $(".sheet-body " + FOCUSABLE, node) || $("[data-close]", node) });
-  return { node, body: bodyEl, close, entry: layers[layers.length - 1] };
+  return Object.assign(entry, { node, body: content, close });
 }
 
-function confirmBox(title, text, okText, danger = false) {
-  return new Promise((resolve) => {
-    let answered = false;
-    const s = sheet({
-      title,
-      body: `<p style="margin:0">${esc(text)}</p>`,
-      foot: `<button class="gbtn" type="button" data-close>Cancel</button>
-             <button class="${danger ? "dbtn solid" : "pbtn"}" type="button" data-ok>${esc(okText)}</button>`,
-      bottom: false,
-      focus: "[data-ok]",
-    });
-    s.entry.onClose = () => { if (!answered) resolve(false); };
-    $("[data-ok]", s.node).addEventListener("click", () => { answered = true; s.close(); resolve(true); });
-  });
+/* ================================================================ address */
+
+/* The address holds the search, the filters, the view and the roll. `step` is how many
+   layers were open at the current entry of the browser's history. */
+let step = 0, moving = false, pushNext = false, historyTimer = 0;
+
+function address() {
+  const f = S.filters, q = new URLSearchParams();
+  if (f.query) q.set("q", f.query);
+  if (!f.ignore_case) q.set("case", "1");
+  if (f.video !== f.audio) q.set("only", f.video ? "video" : "audio");
+  if (S.view === "feed") q.set("view", "feed");
+  else if (S.roll) q.set("roll", rollId(S.roll.index, S.roll.info.rolled));
+  if (step && settingsPage) q.set("settings", "1");
+  return `${location.pathname}?${q}`.replace(/\?$/, "");
 }
 
-/* Menu anchored to a button (desktop). Arrow keys move between items. */
-function popover(anchor, items) {
-  const catcher = el(`<div class="popover-catch"></div>`);
-  const pop = el(`<div class="popover" role="menu"></div>`);
-  let close = () => {};
-  items.forEach((it) => {
-    if (it === "-") { pop.appendChild(el(`<div class="menu-sep"></div>`)); return; }
-    const b = el(`<button class="menu-item ${it.checked ? "checked" : ""}" type="button" role="menuitemradio" aria-checked="${Boolean(it.checked)}">${it.checked ? icon("check") : `<span style="width:16px"></span>`}<span>${esc(it.label)}</span>${it.hint ? `<span class="hint">${esc(it.hint)}</span>` : ""}</button>`);
-    b.addEventListener("click", () => { close(); it.action(); });
-    pop.appendChild(b);
-  });
-  const wrap = document.createElement("div");
-  wrap.append(catcher, pop);
-  D.layer.appendChild(wrap);
-  const r = anchor.getBoundingClientRect();
-  const pw = pop.offsetWidth, ph = pop.offsetHeight;
-  const left = Math.min(window.innerWidth - pw - 8, Math.max(8, r.right - pw));
-  let top = r.bottom + 6;
-  if (top + ph > window.innerHeight - 8) top = Math.max(8, Math.min(r.top - ph - 6, window.innerHeight - ph - 8));
-  pop.style.left = `${left}px`;
-  pop.style.top = `${top}px`;
-  wrap.remove();
-  close = openLayer(wrap, { focus: $(".menu-item.checked", pop) || $(".menu-item", pop) });
-  catcher.addEventListener("click", close);
-  pop.addEventListener("keydown", (e) => {
-    const list = $$(".menu-item", pop);
-    const i = list.indexOf(document.activeElement);
-    const go = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: list.length - 1 }[e.key];
-    if (go === undefined) return;
-    e.preventDefault();
-    list[(go + list.length) % list.length].focus();
-  });
-  return close;
+function syncHistory(ms = 0) {
+  clearTimeout(historyTimer);
+  historyTimer = setTimeout(writeHistory, ms);
 }
 
-/* ================================================================ theming */
+function writeHistory() {
+  if (moving || !S.server) return;
+  if (step > layers.length) { moving = true; history.go(layers.length - step); return; }
+  const query = S.filters.query;
+  document.title = query ? `${query} on lib·rand` : "lib·rand";
+  if (pushNext && !step) history.pushState({ layer: 0 }, "", address());
+  else history.replaceState({ layer: step }, "", address());
+  pushNext = false;
+  while (step < layers.length) { step++; history.pushState({ layer: step }, "", address()); }
+}
 
-function applyTheme(theme) {
-  const root = document.documentElement;
-  if (theme === "dark" || theme === "light") root.dataset.theme = theme;
-  else delete root.dataset.theme;
-  storeSet("theme", theme || "system");
+window.addEventListener("popstate", () => {
+  step = (history.state && history.state.layer) || 0;
+  if (moving) { moving = false; writeHistory(); return; }
+  if (layers.length !== step) { // Back closes a layer; Forward cannot open one again
+    while (layers.length > step) closeLayer(topLayer());
+    syncHistory();
+    return;
+  }
+  readAddress();
+});
+
+/* Shows what the address says: after Back or Forward, and for a reload. */
+async function readAddress() {
+  const q = new URLSearchParams(location.search);
+  const only = q.get("only");
+  setFilters({ query: q.get("q") || "", ignore_case: !q.has("case"), video: only !== "audio", audio: only !== "video" });
+  if (q.get("view") === "feed") { showView("feed"); return; }
+  showView("grid");
+  const id = q.get("roll");
+  if (S.roll && id === rollId(S.roll.index, S.roll.info.rolled)) return;
+  await loadRoll(id ? await findRoll(id) : -1);
+}
+
+/* A roll goes by its time: its number shifts once 500 are stored and the oldest leave. */
+function rollId(index, rolled) {
+  return rolled ? String(rolled).replace(/[-:]/g, "").replace(" ", "-") : String(index + 1);
+}
+
+async function findRoll(id) {
+  try {
+    const { rolls } = await api("GET", "/api/history");
+    const found = rolls.find((r) => rollId(r.index, r.rolled) === id);
+    if (found) return found.index;
+    if (rolls.length) message("That roll is no longer stored. This is the newest one.");
+  } catch (err) { fail(err); }
+  return -1;
+}
+
+/* =============================================================== settings */
+
+function applyTheme() {
+  const theme = S.settings.theme || "system";
+  storeSet("theme", theme);
   const dark = theme === "dark" || (theme !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
-  $('meta[name="theme-color"]').setAttribute("content", dark ? "#17181d" : "#ffffff");
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $('meta[name="theme-color"]').content = dark ? "#17181d" : "#ffffff";
 }
-
-/* ============================================================== settings */
 
 async function saveSettings(values) {
   Object.assign(S.settings, values);
-  try {
-    await api("POST", "/api/settings", values);
-  } catch (err) { fail(err); }
+  try { await api("POST", "/api/settings", values); } catch (err) { fail(err); }
 }
 
 /* ================================================================ filters */
 
-function filtersDirty() {
-  const f = S.filters;
-  return Boolean(f.query || !f.video || !f.audio || !f.ignore_case);
+const ALL = { query: "", ignore_case: true, video: true, audio: true };
+const filtered = () => Object.keys(ALL).some((key) => S.filters[key] !== ALL[key]);
+
+function setFilters(change) {
+  Object.assign(S.filters, change);
+  const { query, ignore_case, video, audio } = S.filters;
+  const stored = { ignore_case, filter_video: video, filter_audio: audio };
+  if (Object.keys(stored).some((key) => (S.settings[key] !== false) !== stored[key])) saveSettings(stored);
+  if (D.search.value !== query) D.search.value = query;
+  D.clear.hidden = !query;
+  D.case.setAttribute("aria-pressed", String(!ignore_case));
+  D.video.checked = video;
+  D.audio.checked = audio;
+  refreshCount();
+  feedFiltersChanged();
+  syncHistory(300);
 }
 
-function syncFilterUI() {
-  const f = S.filters;
-  if (D.search.value !== f.query) D.search.value = f.query;
-  $$('[data-act="toggle-case"]').forEach((b) => b.setAttribute("aria-pressed", String(!f.ignore_case)));
-  $$('[data-act="toggle-video"]').forEach((b) => b.setAttribute("aria-pressed", String(f.video)));
-  $$('[data-act="toggle-audio"]').forEach((b) => b.setAttribute("aria-pressed", String(f.audio)));
-  $$('[data-act="clear-filters"]').forEach((b) => { if (b.classList.contains("search-clear")) b.hidden = !filtersDirty(); });
-  bind("filter-dot", (n) => { n.hidden = !(f.query || !f.video || !f.audio || !f.ignore_case); });
-  if (D.filterSheet) D.filterSheet.refresh();
+/* One kind always stays on: switching off the last one switches to the other. */
+function setKind(kind, on) {
+  const other = kind === "video" ? "audio" : "video";
+  setFilters(on ? { [kind]: true } : { [kind]: false, [other]: true });
 }
 
 let countSeq = 0;
 const refreshCount = debounce(async () => {
-  if (!S.server) return;
   const seq = ++countSeq;
   try {
     const r = await api("POST", "/api/count", S.filters);
@@ -352,144 +403,40 @@ const refreshCount = debounce(async () => {
     S.matched = r.matched;
     S.server.total = r.total;
     renderChrome();
-    if (D.filterSheet) D.filterSheet.refresh();
   } catch (err) { fail(err); }
 }, 160);
 
-function setKind(kind, on) {
-  const other = kind === "video" ? "audio" : "video";
-  if (!on && !S.filters[other]) {
-    toast("At least one media type must stay selected");
-    return;
-  }
-  S.filters[kind] = on;
-  syncFilterUI();
-  saveSettings({ [`filter_${kind}`]: on });
-  refreshCount();
-  feedFiltersChanged();
-}
-
-function setCase(matchCase) {
-  S.filters.ignore_case = !matchCase;
-  syncFilterUI();
-  saveSettings({ ignore_case: !matchCase });
-  refreshCount();
-  feedFiltersChanged();
-}
-
-function resetFilters(quiet = false) {
-  S.filters = { query: "", ignore_case: true, video: true, audio: true };
-  syncFilterUI();
-  saveSettings({ ignore_case: true, filter_video: true, filter_audio: true });
-  refreshCount();
-  feedFiltersChanged();
-  if (!quiet) toast("Search and filters cleared.");
-}
-
-/* ================================================================= layout */
-
-/* The roll on screen keeps its own layout; the setting is the layout for new rolls. */
-function shownLayout() {
-  if (S.roll) return { rows: S.roll.rows, cols: S.roll.cols };
-  return newRollLayout();
-}
-function newRollLayout() { return { rows: S.settings.grid_rows || 2, cols: S.settings.grid_cols || 3 }; }
-const fixedMemory = () => S.settings.layout_memory === "creation";
-
-function isPortraitPhone() {
-  return window.innerWidth < 700 && window.innerHeight > window.innerWidth;
-}
-
-function layoutLabel() {
-  if (S.view === "feed") return "Feed";
-  const l = fixedMemory() ? newRollLayout() : shownLayout();
-  return String(l.rows * l.cols);
-}
-
-function openLayoutPicker(anchor) {
-  const presets = (S.server && S.server.presets) || [];
-  const cur = fixedMemory() ? newRollLayout() : shownLayout();
-  const grid = S.view === "grid";
-  const pickPreset = (r, c) => { setView("grid"); changeLayout(r, c); };
-  if (!isPhone()) {
-    popover(anchor, [
-      ...presets.map(([r, c]) => ({
-        label: String(r * c),
-        checked: grid && r === cur.rows && c === cur.cols,
-        action: () => pickPreset(r, c),
-      })),
-      "-",
-      { label: "Feed", hint: "endless", checked: !grid, action: () => setView("feed") },
-    ]);
-    return;
-  }
-  const room = gridRoom();
-  const tiles = presets.map(([r, c]) => {
-    const n = r * c;
-    const fit = fitCards(room, n);
-    const rows = Math.min(fit.rows, 10); // more would not be visible in so small a picture
-    const on = grid && r === cur.rows && c === cur.cols;
-    return `<button class="preset" type="button" data-r="${r}" data-c="${c}" aria-pressed="${on}" aria-label="${plural(n, "item")}">
-      <span class="mini" style="gap:${rows > 6 ? 1 : 2}px;grid-template-columns:repeat(${fit.cols},1fr);grid-template-rows:repeat(${rows},1fr)">${"<i></i>".repeat(Math.min(n, rows * fit.cols))}</span>
-      <b>${n}</b></button>`;
-  }).join("");
-  const notes = fixedMemory() ? '<p class="note">Fixed layouts: this applies to new rolls.</p>' : "";
-  const feedTile = `<button class="preset" type="button" data-feed-view aria-pressed="${!grid}" aria-label="Feed, endless scrolling">
-      <span class="mini feed-mini">${icon("feed")}</span><b>Feed</b><small>endless</small></button>`;
-  const s = sheet({ title: "Layout", body: `<div class="presets">${tiles}${feedTile}</div>${notes}`, focus: '.preset[aria-pressed="true"]' });
-  s.body.addEventListener("click", (e) => {
-    const b = e.target.closest(".preset");
-    if (!b) return;
-    s.close();
-    if (b.hasAttribute("data-feed-view")) setView("feed");
-    else pickPreset(Number(b.dataset.r), Number(b.dataset.c));
-  });
-}
-
-async function changeLayout(rows, cols) {
-  const fixed = fixedMemory();
-  S.settings.grid_rows = rows;
-  S.settings.grid_cols = cols;
-  if (S.roll && !fixed && (rows !== S.roll.rows || cols !== S.roll.cols)) {
-    const anchor = S.page * S.roll.rows * S.roll.cols;
-    S.roll.rows = rows;
-    S.roll.cols = cols;
-    S.page = Math.floor(anchor / (rows * cols));
-    S.selected = -1;
-    renderRoll();
-  } else if (!S.roll) {
-    render();
-  }
-  renderChrome();
-  if (fixed && S.roll) toast(`New rolls will show ${plural(rows * cols, "item")}.`, 2200);
-  try {
-    await api("POST", "/api/layout", { rows, cols, batch: S.roll ? S.roll.index : -1 });
-  } catch (err) { fail(err); }
+/* On a phone the controls of the top bar move into a sheet. */
+function openFilters() {
+  const body = el(`<div><p class="note">Every word of the search must match. | means or: beach | snow</p>
+    <button class="btn" type="button">Clear search and filters</button></div>`);
+  body.prepend(D.filters);
+  const s = sheet({ title: "Filters", body, kind: "side" });
+  s.onClose = () => D.filtersHome.append(D.filters);
+  const clear = $("button", body);
+  const sync = () => { clear.disabled = !filtered(); };
+  clear.addEventListener("click", () => { setFilters(ALL); sync(); });
+  body.addEventListener("change", sync);
+  sync();
 }
 
 /* =================================================================== grid */
 
-function capacity() { const l = shownLayout(); return l.rows * l.cols; }
+/* The number of cards is stored as rows x columns; the page only uses the product. */
+function cardCount() { return S.settings.grid_rows * S.settings.grid_cols; }
 
-function pageCount() {
-  if (!S.roll) return 1;
-  return Math.max(1, Math.ceil(S.roll.items.length / capacity()));
+function fillCardChoice() {
+  D.cards.innerHTML = `${S.server.presets.map(([r, c]) => `<option value="${r * c}">${plural(r * c, "card")}</option>`).join("")}<hr><option value="feed">Feed</option>`;
 }
 
-function pageItems() {
-  if (!S.roll) return [];
-  const cap = capacity();
-  return S.roll.items.slice(S.page * cap, (S.page + 1) * cap);
-}
-
-function syncBottomHeight() {
-  let h = 0;
-  if (isPhone() && !D.app.hidden && !document.body.classList.contains("searching")) {
-    h = D.dock.offsetHeight;
-    const pill = $(".page-pill", D.dock);
-    if (pill && !pill.hidden) h += pill.offsetHeight + 8;
-  }
-  document.documentElement.style.setProperty("--bottom-h", `${h}px`);
+/* A new number applies to the next roll. */
+function chooseCards(value) {
+  if (value === "feed") { showView("feed", true); return; }
+  const [rows, cols] = S.server.presets.find(([r, c]) => r * c === Number(value));
+  S.settings.grid_rows = rows;
+  S.settings.grid_cols = cols;
+  showView("grid", true);
+  api("POST", "/api/layout", { rows, cols, batch: -1 }).catch(fail);
 }
 
 /* The space the grid may use, and the smallest card that is still usable in it. */
@@ -499,7 +446,7 @@ function gridRoom() {
     w: D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
     h: window.innerHeight - D.topbar.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
     gap: parseFloat(getComputedStyle(D.grid).rowGap) || 6,
-    min: isPortraitPhone() ? 150 : 112,
+    min: window.innerWidth < 700 && window.innerHeight > window.innerWidth ? 150 : 112,
   };
 }
 
@@ -516,20 +463,19 @@ function fitCards({ w, h, gap, min }, count) {
     const cardW = Math.min(cw, ch * 2), cardH = Math.min(ch, cw * 3 / 4);
     if (cardW < min) continue;
     const score = cardW * cardH * (count % cols ? 1 : 1.25);
-    if (!best || score > best.score) best = { score, cols, rows, cardW, cardH };
+    if (!best || score > best.score) best = { score, cols, cardW, cardH };
   }
   if (best) return best;
   // A single row that is too flat for its cards stays as small as allowed.
   const cardW = maxCols === count ? Math.min(min, cell(w, maxCols)) : cell(w, maxCols);
-  return { cols: maxCols, rows: Math.ceil(count / maxCols), cardW, cardH: cardW * 9 / 16 };
+  return { cols: maxCols, cardW, cardH: cardW * 9 / 16 };
 }
 
-/* Size cards so the whole page fits the viewport. A short last page keeps the card size. */
+/* Sizes the cards so the whole roll fits the window. */
 function fitGrid() {
-  if (S.view === "feed") return;
+  if (S.view === "feed" || !S.roll || !S.roll.items.length) return;
   const room = gridRoom();
-  const count = Math.max(1, Math.min(capacity(), S.roll ? S.roll.items.length : capacity()));
-  const { cols, cardW, cardH } = fitCards(room, count);
+  const { cols, cardW, cardH } = fitCards(room, S.roll.items.length);
   S.cols = cols;
   D.grid.style.setProperty("--cols", cols);
   D.grid.style.setProperty("--card-ratio", cardW / cardH);
@@ -537,356 +483,288 @@ function fitGrid() {
 }
 
 function cardHTML(item, index) {
-  const glyph = item.kind === "video" ? "video" : "audio";
-  const hint = item.playable ? "" : ` title="Safari can't play .${esc(item.ext)} — opens in VLC or Infuse"`;
+  const title = esc(item.title);
   return `
-    <div class="card" role="option" tabindex="-1" aria-selected="false" data-index="${index}" aria-label="${esc(item.title)}">
-      <div class="ph" style="${placeholderStyle(item)}">${icon(glyph)}</div>
-      <img alt="" decoding="async" loading="lazy" src="${thumbUrl(item)}">
-      <span class="badge ${item.playable ? "" : "ext-ext"}"${hint}>${esc(item.ext)}<span class="sz">${fmtSize(item.size)}</span></span>
-      <button class="more" type="button" aria-label="More actions" tabindex="-1">${icon("more")}</button>
-      <div class="shade"><div class="title">${esc(item.title)}</div><div class="sub">${esc(item.folder || "/")}</div></div>
+    <div class="card" role="listitem" data-index="${index}">
+      <button class="open" type="button" tabindex="-1" aria-label="${title}, ${item.kind}">
+        <span class="ph" style="${placeholderStyle(item)}">${icon(item.kind)}</span>
+        <img alt="" decoding="async">
+        <span class="badge">${esc(item.ext.toUpperCase())} <span>${fmtSize(item.size)}</span></span>
+        <span class="shade"><span class="title">${title}</span><span class="sub">${esc(item.folder)}</span></span>
+      </button>
+      <button class="more" type="button" tabindex="-1" aria-label="More for ${title}">${icon("more")}</button>
+      ${goneHTML(item)}
     </div>`;
 }
 
 function renderRoll() {
-  if (S.view === "feed") { renderChrome(); return; }
-  const items = pageItems();
+  const items = S.roll.items;
   D.empty.hidden = true;
-  S.emptyKind = "";
   D.grid.hidden = false;
-  D.grid.className = `grid details-${S.settings.card_details || "hover"}`;
-  D.grid.innerHTML = items.map((it, i) => cardHTML(it, i)).join("");
-  $$(".card", D.grid).forEach((card, i) => {
-    card.style.animationDelay = `${Math.min(i, 24) * 14}ms`;
-    const img = $("img", card);
-    img.addEventListener("load", () => { if (img.naturalWidth > 0) img.classList.add("loaded"); });
-    img.addEventListener("error", () => img.remove());
-  });
-  if (S.selected >= items.length) S.selected = items.length - 1;
-  markSelected();
-  renderChrome();
+  clearCards(D.grid);
+  D.grid.innerHTML = items.map(cardHTML).join("");
+  [...D.grid.children].forEach((node, i) => showThumb(node, items[i]));
+  setCurrent(S.current);
   fitGrid();
 }
 
-/* The cards on screen: the roll's page, or the placed feed cards (in feed order). */
-function ctxList() { return S.view === "feed" ? (F ? F.placed : []) : pageItems(); }
-function cardAt(i) { return S.view === "feed" ? (F && F.els[i]) || null : D.grid.children[i] || null; }
+/* The cards on the screen: the roll's, or the placed ones of the feed in its order. */
+const shownItems = () => (S.view === "feed" ? (F ? F.placed : []) : S.roll ? S.roll.items : []);
+const cardAt = (i) => (S.view === "feed" ? (F && F.els[i]) : D.grid.children[i]) || null;
 
-/* Roving tabindex: exactly one card is in the tab order. */
-let markedCard = null;
-function markSelected() {
-  if (S.view === "feed") {
-    // Only touch the cards that change; the feed can hold many.
-    if (markedCard) { markedCard.classList.remove("selected"); markedCard.setAttribute("aria-selected", "false"); markedCard.tabIndex = -1; }
-    const cur = cardAt(S.selected >= 0 ? S.selected : 0);
-    markedCard = cur;
-    if (cur) {
-      cur.tabIndex = 0;
-      if (S.selected >= 0) { cur.classList.add("selected"); cur.setAttribute("aria-selected", "true"); }
-    }
-    return;
-  }
-  const cards = $$(".card", D.grid);
-  cards.forEach((c, i) => {
-    const on = i === S.selected;
-    c.classList.toggle("selected", on);
-    c.setAttribute("aria-selected", String(on));
-    c.tabIndex = on || (S.selected < 0 && i === 0) ? 0 : -1;
-  });
-}
-
-function select(index, focus = true) {
-  const n = ctxList().length;
-  if (!n) { S.selected = -1; return; }
-  S.selected = Math.max(0, Math.min(n - 1, index));
-  markSelected();
-  const card = cardAt(S.selected);
-  if (card && focus) { card.focus({ preventScroll: true }); card.scrollIntoView({ block: "nearest" }); }
+/* One card is in the tab order; the arrow keys move on from it. */
+let marked = null;
+function setCurrent(index, focus = false) {
+  if (marked) $$("button", marked).forEach((b) => { b.tabIndex = -1; });
+  S.current = Math.max(0, Math.min(shownItems().length - 1, index));
+  marked = cardAt(S.current);
+  if (!marked) return;
+  $$("button", marked).forEach((b) => { b.tabIndex = 0; });
+  if (!focus) return;
+  ($(".gone button", marked) || $(".open", marked)).focus({ preventScroll: true });
+  marked.scrollIntoView({ block: "nearest" });
 }
 
 /* ================================================================ empties */
 
-function emptyConfig(kind) {
-  const total = S.server ? S.server.total : 0;
-  return {
-    no_folders: ["folder-plus", "Build your library", "Add a folder with videos or music to get started.", "Add folder…", () => openFolderBrowser()],
-    scanning: ["refresh", "Indexing your library…", "This can take a minute for big folders. Progress is shown at the top.", null, null],
-    no_media: ["folder", "No media found", "None of your folders contain supported audio or video files.", "Open settings", () => openSettings("library")],
-    no_rolls: ["dice", "Ready when you are", `${plural(total, "item")} in your library. Roll the dice for a random set.`, "Roll", () => doRoll()],
-    empty_roll: ["warning", "This roll is empty", "None of its items are in your library any more.", "Roll again", () => doRoll()],
-    no_match: ["search", "Nothing matches", "No items match the search and filters.", "Clear filters", () => resetFilters()],
-    offline: ["warning", "Cannot reach lib·rand", "The server did not answer. Check that the container is running.", "Retry", () => location.reload()],
-  }[kind];
-}
+const EMPTIES = {
+  no_folders: ["No folders yet", "Add a folder with videos or music.", "Add folder", () => openFolders()],
+  scanning: ["Reading your folders…", "The first items can take a minute.", "", null],
+  no_media: ["No videos or music found", "Add another folder, or rescan when there are files.", "Open settings", () => openSettings()],
+  no_rolls: ["Nothing rolled yet", "", "", null],
+  empty_roll: ["The items of this roll are gone", "They are no longer in your library.", "", null],
+  no_match: ["No matches", "Nothing in your library matches the search and filters.", "Clear search and filters", () => setFilters(ALL)],
+  offline: ["No connection to the server", "Trying again…", "Try now", () => boot()],
+};
 
 function showEmpty(kind) {
-  const cfg = emptyConfig(kind);
+  const [title, text, action, run] = EMPTIES[kind];
+  const [h2, p, button] = D.empty.children;
   D.grid.hidden = true;
-  D.grid.innerHTML = "";
+  clearCards(D.grid);
   D.empty.hidden = false;
-  if (S.emptyKind !== kind) {
-    $(".empty-icon", D.empty).innerHTML = icon(cfg[0]);
-    S.emptyKind = kind;
-  }
-  D.empty.classList.toggle("spin", kind === "scanning");
-  D.emptyTitle.textContent = cfg[1];
-  D.emptyText.textContent = cfg[2];
-  D.emptyAction.hidden = !cfg[3];
-  D.emptyAction.textContent = cfg[3] || "";
-  D.emptyAction.onclick = cfg[4];
+  h2.textContent = title;
+  p.textContent = kind === "no_rolls" ? `Roll picks ${fmtNum(Math.min(cardCount(), S.server.total))} of your ${plural(S.server.total, "item")} at random.` : text;
+  button.hidden = !action;
+  button.textContent = action;
+  button.onclick = run;
 }
 
-function emptyKind() {
+function libraryGap() {
   const srv = S.server;
-  if (S.roll) return S.roll.items.length ? "" : "empty_roll";
   if (!srv.folders.length) return "no_folders";
-  if (srv.scan.running && srv.total === 0) return "scanning";
-  if (srv.total === 0) return "no_media";
-  return "no_rolls";
+  if (srv.total) return "";
+  return srv.scan.running ? "scanning" : "no_media";
 }
 
 function render() {
   if (!S.server) return;
-  if (S.view === "feed") { renderChrome(); return; }
-  const kind = emptyKind();
-  if (kind) showEmpty(kind); else renderRoll();
+  if (S.view === "grid") {
+    if (S.roll && S.roll.items.length) renderRoll();
+    else showEmpty(libraryGap() || (S.roll ? "empty_roll" : "no_rolls"));
+  }
   renderChrome();
 }
 
-/* Everything outside the grid: counts, buttons, nav, scan line. Cheap; safe to call often. */
+const matches = () => S.matched ?? S.server.total;
+const canRoll = () => Boolean(S.server) && S.online && matches() > 0;
+
+/* Everything but the cards. Cheap, so call it after any change. */
 function renderChrome() {
   const srv = S.server;
   if (!srv) return;
-  const total = srv.total || 0;
-  const matched = S.matched ?? total;
+  const feed = S.view === "feed", n = matches();
 
-  bind("count", (n) => {
-    n.hidden = !total;
-    n.textContent = matched === total ? plural(total, "item") : `${fmtNum(matched)} of ${fmtNum(total)}`;
+  D.count.textContent = !srv.total ? "" : n ? plural(n, "item") : "No matches";
+  D.count.classList.toggle("none", srv.total > 0 && !n);
+  D.cards.value = feed ? "feed" : String(cardCount());
+  acts("roll").forEach((b) => {
+    b.disabled = !canRoll();
+    b.textContent = feed ? "Shuffle" : "Roll";
+    b.title = `${b.textContent} (R)`;
   });
-  bind("count-short", (n) => {
-    const show = total && filtersDirty();
-    n.hidden = !show;
-    n.textContent = show ? fmtNum(matched) : "";
-  });
-
-  const feed = S.view === "feed";
-  const canRoll = total > 0 && matched > 0;
-  const rollTitle = canRoll ? (feed ? "Shuffle the feed (Ctrl+R)" : "Roll a new set (Ctrl+R)")
-    : total === 0 ? (srv.scan.running ? "Waiting for the library to finish indexing" : "The library is empty. Add a folder first.")
-      : "Nothing matches the search and filters";
-  bind("roll-btn", (b) => {
-    b.disabled = !canRoll;
-    b.title = rollTitle;
-    b.setAttribute("aria-label", feed ? "Shuffle" : "Randomize");
-    const label = $(".roll-label", b);
-    if (label) label.textContent = feed ? "Shuffle" : "Roll";
-  });
-
-  bind("layout-text", (n) => { n.textContent = layoutLabel(); });
-  bind("layout-btn", (b) => {
-    b.title = `Items per page${fixedMemory() ? " for new rolls" : ""}`;
-    b.setAttribute("aria-label", `Layout ${layoutLabel()}`);
-  });
-
-  const n = feed ? 0 : srv.rolls || 0;
-  const idx = S.roll ? S.roll.index : n - 1;
-  bind("nav", (node) => {
-    if (node.closest(".dock")) node.style.visibility = n ? "" : "hidden";
-    else node.hidden = !n;
-  });
-  bind("roll-label", (b) => {
-    b.textContent = n ? `${idx + 1} / ${n}` : "";
-    b.setAttribute("aria-label", n ? `Roll ${idx + 1} of ${n}, details` : "Roll details");
-    if (S.roll && S.roll.info && S.roll.info.rolled) b.title = `Roll ${idx + 1} of ${n} · ${S.roll.info.rolled}\nDetails (Ctrl+I)`;
-  });
-  $$('[data-act="prev-roll"]').forEach((b) => { b.disabled = idx <= 0; });
-  $$('[data-act="next-roll"]').forEach((b) => { b.disabled = idx >= n - 1; });
-
-  const pages = feed ? 1 : pageCount();
-  bind("pages", (node) => { node.hidden = pages <= 1; });
-  bind("page-label", (node) => { node.textContent = `${isPhone() ? "Page " : ""}${S.page + 1} / ${pages}`; });
-  $$('[data-act="prev-page"]').forEach((b) => { b.disabled = S.page <= 0; });
-  $$('[data-act="next-page"]').forEach((b) => { b.disabled = S.page >= pages - 1; });
-
-  const scan = srv.scan || {};
-  bind("scan", (node) => { node.hidden = !scan.running; });
-  bind("scan-text", (node) => { node.textContent = scan.running ? (scan.message || "Scanning…") : ""; });
-
+  acts("prev-roll").concat(acts("next-roll")).forEach((b) => { b.hidden = feed || !srv.rolls; });
+  acts("prev-roll")[0].disabled = !S.roll || S.roll.index <= 0;
+  acts("next-roll")[0].disabled = !S.roll || S.roll.index >= srv.rolls - 1;
+  acts("past").forEach((b) => { b.disabled = !srv.rolls; });
+  const { ignore_case, video, audio } = S.filters;
+  const on = Number(!ignore_case) + Number(!(video && audio));
+  $("#filters-btn").textContent = on ? `Filters (${on})` : "Filters";
+  D.scan.hidden = !srv.scan.running;
   syncBottomHeight();
+}
+
+function syncBottomHeight() {
+  document.documentElement.style.setProperty("--bottom-h", `${D.dock.offsetHeight}px`);
 }
 
 /* ================================================================== rolls */
 
-async function loadRoll(index, { keepPage = false } = {}) {
+/* Shows a stored roll; `index` -1 is the newest. `push`: Back returns to the one before. */
+let wanted = 0, rollSeq = 0;
+async function loadRoll(index, { push = false } = {}) {
+  const seq = ++rollSeq;
+  wanted = index;
   try {
     const roll = await api("GET", `/api/history/${index}`);
+    if (seq !== rollSeq) return;
+    if (!S.roll || S.roll.index !== roll.index || push) S.current = 0;
     S.roll = roll;
     S.rollLoadedAt = Date.now();
     S.server.rolls = roll.count;
-    if (!keepPage) { S.page = 0; S.selected = -1; }
-    // Sticky layouts: browsing to a roll adopts its layout for new rolls too, like the
-    // desktop app. Fixed layouts leave the chosen layout for new rolls alone.
-    if (!fixedMemory() && (roll.rows !== S.settings.grid_rows || roll.cols !== S.settings.grid_cols)) {
-      saveSettings({ grid_rows: roll.rows, grid_cols: roll.cols });
-    }
-    S.page = Math.min(S.page, pageCount() - 1);
-    render();
+    wanted = roll.index;
+    if (push) { pushNext = true; window.scrollTo({ top: 0 }); }
   } catch (err) {
-    if (err.status === 404) { S.roll = null; S.server.rolls = 0; render(); return; }
-    fail(err);
+    if (seq !== rollSeq) return;
+    if (err.status !== 404) { fail(err, () => loadRoll(index, { push })); return; }
+    S.roll = null;
+    S.server.rolls = 0;
   }
+  render();
+  syncHistory();
 }
 
 let rolling = false;
 async function doRoll() {
-  if (S.view === "feed") { reshuffleFeed(); return; }
-  if (rolling || !S.server) return;
-  if (!S.server.total || S.matched === 0) return;
+  if (S.view === "feed") { if (F) startFeed({ fresh: true }); return; }
+  if (rolling) return;
   rolling = true;
-  $$('[data-bind="roll-btn"]').forEach((b) => b.classList.add("busy"));
   try {
-    const r = await api("POST", "/api/roll", S.filters);
-    S.server.rolls = r.index + 1;
-    await loadRoll(r.index);
-    window.scrollTo({ top: 0 });
+    await commitRemoval();
+    const { index } = await api("POST", "/api/roll", S.filters);
+    await loadRoll(index, { push: true });
   } catch (err) {
-    fail(err);
+    if (err.status === 409) refreshCount(); // "No matches" beside the search says it
+    else fail(err, doRoll);
   } finally {
     rolling = false;
-    setTimeout(() => $$('[data-bind="roll-btn"]').forEach((b) => b.classList.remove("busy")), 500);
   }
 }
 
 function changeRoll(delta) {
-  if (!S.roll) return;
-  const target = S.roll.index + delta;
-  if (target < 0 || target >= S.server.rolls) return;
-  loadRoll(target);
+  if (S.view === "feed" || !S.roll) return;
+  const target = wanted + delta;
+  if (target >= 0 && target < S.server.rolls) loadRoll(target, { push: true });
 }
 
-function changePage(delta) {
-  const target = S.page + delta;
-  if (target < 0 || target >= pageCount()) return;
-  S.page = target;
-  S.selected = -1;
-  renderRoll();
-  window.scrollTo({ top: 0 });
-}
-
-function rollInfoHTML() {
-  const i = S.roll.info || {};
-  const types = [i.video !== false ? "Video" : null, i.audio !== false ? "Audio" : null].filter(Boolean).join(" + ");
-  return `
-    <dl class="kv">
-      <dt>Search</dt><dd>${i.query ? esc(i.query) : '<span class="faint">none</span>'}</dd>
-      <dt>Match case</dt><dd>${i.ignore_case === false ? "On" : "Off"}</dd>
-      <dt>Types</dt><dd>${esc(types || "—")}</dd>
-      <dt>Randomness</dt><dd>${esc(i.randomness || "—")}</dd>
-      <dt>Per page</dt><dd>${S.roll.rows * S.roll.cols}</dd>
-      <dt>Pool</dt><dd>${i.pool_size != null ? `${fmtNum(i.pool_size)} matching items` : "—"}</dd>
-      <dt>Rolled</dt><dd>${esc(i.rolled || "—")}</dd>
-      ${S.roll.missing ? `<dt>Missing</dt><dd>${S.roll.missing} no longer in the library</dd>` : ""}
-    </dl>`;
-}
-
-function applyRollFilters() {
-  const i = S.roll.info || {};
-  let video = i.video !== false, audio = i.audio !== false;
-  if (!video && !audio) video = audio = true;
-  S.filters = { query: String(i.query || ""), ignore_case: i.ignore_case !== false, video, audio };
-  syncFilterUI();
-  saveSettings({ ignore_case: S.filters.ignore_case, filter_video: video, filter_audio: audio });
-  refreshCount();
-  feedFiltersChanged();
-  toast("Applied the search and filters from that roll.");
-}
-
-function showRollInfo() {
-  if (!S.roll) return;
-  const s = sheet({
-    title: `Roll ${S.roll.index + 1} of ${S.server.rolls}`,
-    body: rollInfoHTML(),
-    foot: `<button class="gbtn" type="button" data-close>Close</button>
-           <button class="pbtn" type="button" data-apply>Use these filters</button>`,
-  });
-  $("[data-apply]", s.node).addEventListener("click", () => { s.close(); applyRollFilters(); });
-}
-
-/* Phone: types, case and roll details in one sheet (desktop has them in the toolbar). */
-function openFilters() {
-  const body = el(`<div>
-      <div class="section"><h4>Media types</h4>
-        <div class="filter-types">
-          <button class="toggle-card" type="button" data-act="toggle-video">${icon("video")}Video</button>
-          <button class="toggle-card" type="button" data-act="toggle-audio">${icon("audio")}Audio</button>
-        </div>
-      </div>
-      <div class="section"><h4>Search</h4>
-        <label class="row"><span class="label">Match case<small>Off: "beach" also finds "Beach"</small></span>
-          <span class="switch"><input type="checkbox" data-case><span></span></span></label>
-        <p class="note">Space between words = all must match. <b>|</b> = either one.</p>
-      </div>
-      <p class="note" data-matches></p>
-    </div>`);
-  const foot = el(`<div style="display:contents">
-      <button class="gbtn" type="button" data-reset>Clear all</button>
-      <button class="pbtn" type="button" data-close>Done</button>
-    </div>`);
-  const s = sheet({ title: "Filters", body, foot });
-  const caseInput = $("[data-case]", body);
-  caseInput.addEventListener("change", () => setCase(caseInput.checked));
-  $("[data-reset]", s.node).addEventListener("click", () => resetFilters(true));
-  if (S.roll) {
-    const info = el(`<div class="section"><h4>This roll</h4>${rollInfoHTML()}
-      <div class="stack" style="margin-top:10px"><button class="gbtn" type="button" data-apply>Use this roll's filters</button></div></div>`);
-    $("[data-apply]", info).addEventListener("click", () => { applyRollFilters(); });
-    body.appendChild(info);
+function showView(view, push = false) {
+  if (view !== S.view) {
+    S.view = view;
+    storeSet("view", view);
+    S.current = 0;
+    pushNext = pushNext || push;
+    if (view === "feed") startFeed();
+    else { stopFeed(); D.feed.hidden = true; }
+    syncHistory();
   }
-  const refresh = () => {
-    const f = S.filters;
-    $$('[data-act="toggle-video"]', body).forEach((b) => b.setAttribute("aria-pressed", String(f.video)));
-    $$('[data-act="toggle-audio"]', body).forEach((b) => b.setAttribute("aria-pressed", String(f.audio)));
-    caseInput.checked = !f.ignore_case;
-    const total = S.server.total || 0;
-    const matched = S.matched ?? total;
-    $("[data-matches]", body).textContent = `${fmtNum(matched)} of ${plural(total, "item")} match${f.query ? ` “${f.query}”` : ""}.`;
+  if (view === "feed") renderChrome(); else render();
+}
+
+/* "Today 16:05" for the server's "2026-12-23 16:05:12". */
+function fmtTime(rolled) {
+  const d = new Date(String(rolled).replace(" ", "T"));
+  if (!rolled || isNaN(d)) return "Unknown time";
+  const time = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  if (days === 0) return `Today ${time}`;
+  if (days === 1) return `Yesterday ${time}`;
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return `${d.toLocaleDateString([], { day: "numeric", month: "short", year })} ${time}`;
+}
+
+const rollFilters = (r) => ({ query: String(r.query || ""), ignore_case: r.ignore_case !== false, video: r.video !== false, audio: r.audio !== false });
+
+async function openPast() {
+  if (!S.server.rolls) return;
+  const s = sheet({ title: "Past rolls", kind: "side" });
+  let rolls;
+  try {
+    ({ rolls } = await api("GET", "/api/history"));
+  } catch (err) { s.close(); fail(err, openPast); return; }
+  const at = S.view === "feed" ? -1 : rolls.findIndex((r) => S.roll && r.index === S.roll.index);
+  const list = el('<ul class="past"></ul>');
+  s.body.append(list);
+  const more = el('<button class="btn wide" type="button">Show more</button>');
+  s.body.append(more);
+  const grow = (upTo) => {
+    for (const r of rolls.slice(list.children.length, upTo)) list.append(pastRow(r, s));
+    more.hidden = list.children.length >= rolls.length;
   };
-  D.filterSheet = { refresh };
-  s.entry.onClose = () => { D.filterSheet = null; };
-  refresh();
+  grow(Math.max(50, at + 10));
+  more.addEventListener("click", () => {
+    const next = list.children.length;
+    grow(next + 100);
+    $("button", list.children[next]).focus();
+  });
+  const row = list.children[Math.max(0, at)];
+  if (row) { $("button", row).focus({ preventScroll: true }); row.scrollIntoView({ block: "nearest" }); }
+}
+
+function pastRow(r, s) {
+  const f = rollFilters(r);
+  const what = [f.query, f.audio ? "" : "Video only", f.video ? "" : "Audio only", f.ignore_case ? "" : "Match case"].filter(Boolean).join(", ");
+  const shown = S.view === "grid" && S.roll && S.roll.index === r.index;
+  const row = el(`<li><button class="item" type="button" ${shown ? 'aria-current="true"' : ""}>
+      <span>${esc(fmtTime(r.rolled))}</span><span class="what">${esc(what)}</span><span>${plural(r.items, "card")}</span></button></li>`);
+  $("button", row).addEventListener("click", () => {
+    s.close();
+    if (shown) return;
+    showView("grid", true);
+    loadRoll(r.index, { push: true });
+  });
+  if (!shown) return row;
+  const { info, missing } = S.roll;
+  const facts = [info.pool_size != null && `Picked from ${plural(info.pool_size, "item")}.`,
+    missing && `${plural(missing, "item")} no longer in the library.`].filter(Boolean).join(" ");
+  if (facts) row.append(el(`<p class="note">${facts}</p>`));
+  if (Object.keys(f).some((key) => f[key] !== S.filters[key])) {
+    const use = el('<button class="btn" type="button">Use its search and filters</button>');
+    use.addEventListener("click", () => { s.close(); setFilters(f); });
+    row.append(use);
+  }
+  return row;
 }
 
 /* ================================================================= media */
 
-function absoluteUrl(path) { return new URL(path, location.href).href; }
-function vlcUrl(item) { return `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(absoluteUrl(item.file))}`; }
-function infuseUrl(item) { return `infuse://x-callback-url/play?url=${encodeURIComponent(absoluteUrl(item.file))}`; }
-function downloadUrl(item) { return `${item.file}${item.file.includes("?") ? "&" : "?"}download=1`; }
+/* What this browser may be able to play. Some play .mov and .m4v without admitting it. */
+const TYPES = {
+  mp4: ["video/mp4"], m4v: ["video/x-m4v", "video/mp4"], mov: ["video/quicktime", "video/mp4"], "3gp": ["video/3gpp"],
+  webm: ["video/webm"], mkv: ["video/x-matroska", 'video/x-matroska; codecs="avc1.42E01E"'],
+  avi: ["video/x-msvideo"], wmv: ["video/x-ms-wmv"], ts: ["video/mp2t"],
+  mp3: ["audio/mpeg"], m4a: ["audio/mp4"], aac: ["audio/aac"], wav: ["audio/wav"], flac: ["audio/flac"],
+  ogg: ["audio/ogg"], opus: ['audio/ogg; codecs="opus"'],
+};
+const canPlay = (item) => (TYPES[item.ext] || []).some((type) => D.probe.canPlayType(type));
+D.probe = document.createElement("video");
 
-function copyText(text, label) {
-  const done = () => toast(`${label} copied.`, 2200);
-  const fallback = () => { if (legacyCopy(text)) done(); else showCopyFallback(text, label); };
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).then(done, fallback);
-    return;
+const absoluteUrl = (path) => new URL(path, location.href).href;
+const downloadUrl = (item) => `${item.file}${item.file.includes("?") ? "&" : "?"}download=1`;
+
+/* Apps that take the file over. Their links exist on iPhone and iPad only. */
+const APPS = !isIOS ? [] : [
+  ["vlc", "VLC", (item) => `vlc-x-callback://x-callback-url/stream?url=${encodeURIComponent(absoluteUrl(item.file))}`],
+  ["infuse", "Infuse", (item) => `infuse://x-callback-url/play?url=${encodeURIComponent(absoluteUrl(item.file))}`],
+];
+const cannotPlay = (item) => `This browser can't play .${item.ext} files. ${isIOS ? "Open it in VLC or Infuse." : "Download it, or copy the link into a player such as VLC."}`;
+
+async function copyText(text, label) {
+  try {
+    if (!legacyCopy(text)) await navigator.clipboard.writeText(text);
+    message(`${label} copied.`, { ms: 2200 });
+  } catch {
+    const s = sheet({ title: `Copy ${label.toLowerCase()}`, body: `<p class="note">Copying is blocked here. Copy the selected text yourself.</p><textarea class="field" rows="4" readonly>${esc(text)}</textarea>` });
+    $("textarea", s.body).select();
   }
-  fallback();
 }
 
-/* execCommand copy; the contentEditable dance is what iOS Safari needs over plain http. */
-const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent)
-  || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-
-/* Plain-http fallback (no Clipboard API there): copy from a focused, selected textarea. */
+/* The clipboard API needs https, and most home servers have none. */
 function legacyCopy(text) {
   const before = document.activeElement;
   const ta = document.createElement("textarea");
   ta.value = text;
-  ta.setAttribute("aria-hidden", "true");
   // Inside the viewport but invisible; 16px stops iOS from zooming in on focus.
-  ta.style.cssText = "position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;outline:0;box-shadow:none;background:transparent;opacity:0;font-size:16px";
+  ta.style.cssText = "position:fixed;top:0;left:0;width:2em;height:2em;padding:0;border:0;opacity:0;font-size:16px";
   document.body.appendChild(ta);
   if (isIOS) {
     // iOS Safari only copies a contentEditable selection made with a Range.
@@ -903,560 +781,413 @@ function legacyCopy(text) {
   }
   ta.setSelectionRange(0, text.length);
   let ok = false;
-  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  try { ok = document.execCommand("copy"); } catch { /* stays false */ }
   window.getSelection().removeAllRanges();
   ta.remove();
-  if (before && before.isConnected && typeof before.focus === "function") before.focus({ preventScroll: true });
+  if (before) before.focus({ preventScroll: true });
   return ok;
 }
 
-function showCopyFallback(text, label) {
-  const s = sheet({
-    title: `Copy ${label.toLowerCase()}`,
-    body: `<p class="note" style="margin:0 0 8px">Copying is blocked here. Select the text and copy it yourself.</p>
-           <textarea class="field" rows="4" readonly>${esc(text)}</textarea>`,
-    bottom: false,
-    focus: "textarea",
-  });
-  const ta = $("textarea", s.node);
-  ta.select();
-  ta.setSelectionRange(0, text.length);
-}
-
-/* Player links are signed for 24 h; a home-screen app can stay open for days. */
+/* The item at `index` with player links that still work: they are signed for 24 h, and a
+   home-screen app can stay open for days. */
 const LINK_REFRESH_MS = 6 * 3600 * 1000;
-function linksStale() { return S.roll && Date.now() - S.rollLoadedAt > LINK_REFRESH_MS; }
-function withFreshLinks(fn) {
-  if (!linksStale()) { fn(); return; }
-  loadRoll(S.roll.index, { keepPage: true }).then(() => { if (!linksStale()) fn(); });
+async function freshItem(index) {
+  if (S.view === "feed") return freshFeedItem(index);
+  if (S.roll && Date.now() - S.rollLoadedAt > LINK_REFRESH_MS) await loadRoll(S.roll.index);
+  return S.roll && S.roll.items[index];
 }
 
-function activate(index) {
-  if (S.view === "feed") {
-    freshFeedItem(index).then((it) => it && activateItem(index, it), fail);
-    return;
-  }
-  if (linksStale()) { withFreshLinks(() => activate(index)); return; }
-  activateItem(index, pageItems()[index]);
+async function activate(index) {
+  const item = await freshItem(index).catch(fail);
+  if (!item || isGone(item)) return;
+  const action = S.settings.tap_action;
+  const app = APPS.find(([key]) => key === action);
+  if (app) location.href = app[2](item);
+  else if (action === "menu" || !canPlay(item)) openCardMenu(index);
+  else openPlayer(index);
 }
 
-function activateItem(index, item) {
-  if (!item) return;
-  S.selected = index;
-  markSelected();
-  const action = S.settings.tap_action || "browser";
-  if (action === "vlc") { window.location.href = vlcUrl(item); return; }
-  if (action === "infuse") { window.location.href = infuseUrl(item); return; }
-  if (action === "menu" || !item.playable) { openCardMenu(index); return; }
-  openPlayer(index);
-}
-
-function openCardMenu(index) {
-  if (S.view === "feed") {
-    freshFeedItem(index).then((it) => it && cardMenu(index, it), fail);
-    return;
-  }
-  if (linksStale()) { withFreshLinks(() => openCardMenu(index)); return; }
-  cardMenu(index, pageItems()[index]);
-}
-
-function cardMenu(index, item) {
-  if (!item) return;
-  S.selected = index;
-  markSelected();
-  const list = el(`<div class="menu-list"></div>`);
-  let s = null;
-  const add = (html, fn) => {
+async function openCardMenu(index, at) {
+  const item = await freshItem(index).catch(fail);
+  if (!item || isGone(item)) return;
+  const list = el('<div class="menu-list"></div>');
+  const r = cardAt(index).getBoundingClientRect();
+  const s = sheet({ title: item.title, sub: itemFacts(item), body: list, at: at || { x: r.left + 8, y: r.top + 8 } });
+  const add = (html, run) => {
     const node = el(html);
-    if (fn) node.addEventListener("click", fn);
-    list.appendChild(node);
-    return node;
+    if (run) node.addEventListener("click", () => { s.close(); run(); });
+    list.append(node);
   };
-  const closeThen = (fn) => () => { s.close(); fn(); };
-  if (item.playable) add(`<button class="menu-item strong" type="button">${icon("play")}Play here</button>`, closeThen(() => openPlayer(index)));
-  else add(`<p class="menu-note" style="color:var(--warning)">Safari can't play .${esc(item.ext)} files. Open it in VLC or Infuse.</p>`);
-  add(`<a class="menu-item ${item.playable ? "" : "strong"}" href="${esc(vlcUrl(item))}">${icon("external")}Open in VLC</a>`, () => s.close());
-  add(`<a class="menu-item" href="${esc(infuseUrl(item))}">${icon("external")}Open in Infuse</a>`, () => s.close());
-  add(`<p class="menu-note">These need the VLC or Infuse app on this device.</p>`);
-  add(`<div class="menu-sep"></div>`);
-  add(`<button class="menu-item" type="button">${icon("link")}Copy link<span class="hint">for other players</span></button>`, closeThen(() => copyText(absoluteUrl(item.file), "Link")));
-  add(`<button class="menu-item" type="button">${icon("copy")}Copy path</button>`, closeThen(() => copyText(itemPath(item), "Path")));
-  add(`<button class="menu-item" type="button">${icon("copy")}Copy file name</button>`, closeThen(() => copyText(item.name, "File name")));
-  add(`<a class="menu-item" href="${esc(downloadUrl(item))}" download>${icon("download")}Download</a>`, () => s.close());
-  add(`<div class="menu-sep"></div>`);
-  add(`<button class="menu-item danger" type="button">${icon("trash")}Remove from library</button>`, closeThen(() => removeItem(item)));
-  s = sheet({ title: item.title, sub: itemSub(item), body: list });
-  s.body.style.padding = "0";
+  const button = (label, run, cls = "") => add(`<button class="item ${cls}" type="button">${label}</button>`, run);
+  if (canPlay(item)) button("Play", () => openPlayer(index));
+  else add(`<p class="note">${esc(cannotPlay(item))}</p>`);
+  for (const [, name, url] of APPS) add(`<a class="item" href="${esc(url(item))}">Open in ${name}</a>`, () => {});
+  add(`<a class="item" href="${esc(downloadUrl(item))}" download>Download</a>`, () => {});
+  button("Copy link", () => copyText(absoluteUrl(item.file), "Link"));
+  button("Copy path", () => copyText(itemPath(item), "Path"));
+  button("Copy file name", () => copyText(item.name, "File name"));
+  button("Remove from library", () => removeItem(index), "danger");
+  const first = $(".item", list);
+  first.focus({ preventScroll: true });
 }
 
-async function removeItem(item) {
-  const ok = await confirmBox("Remove from library",
-    `Remove “${item.title}” from the library index? The file itself stays untouched; a rescan brings it back.`,
-    "Remove", true);
-  if (!ok) return;
+/* --- removing ----------------------------------------------------------------------- */
+
+/* The server forgets when and how often a removed item was picked, so it hears of a
+   removal only when the time for an undo is over. Until then the card stays as a note. */
+const UNDO_MS = 10000;
+let removal = null; // { id, timer }
+
+const isGone = (item) => item.gone || (removal !== null && removal.id === item.id);
+
+function goneHTML(item) {
+  if (!isGone(item)) return "";
+  return `<div class="gone"><span>Removed from the library</span>${item.gone ? "" : '<button class="btn" type="button" data-act="undo">Undo</button>'}</div>`;
+}
+
+function drawGone(id) {
+  shownItems().forEach((item, i) => {
+    if (item.id !== id) return;
+    const note = $(".gone", cardAt(i)), html = goneHTML(item);
+    if (note) note.remove();
+    if (html) cardAt(i).append(el(html));
+  });
+}
+
+function removeItem(index) {
+  commitRemoval();
+  const { id } = shownItems()[index];
+  removal = { id, timer: setTimeout(commitRemoval, UNDO_MS) };
+  drawGone(id);
+  setCurrent(index, true);
+}
+
+function undoRemoval() {
+  if (!removal) return;
+  const { id, timer } = removal;
+  clearTimeout(timer);
+  removal = null;
+  drawGone(id);
+  setCurrent(S.current, true);
+}
+
+async function commitRemoval() {
+  if (!removal) return;
+  const { id, timer } = removal;
+  clearTimeout(timer);
+  const items = shownItems().filter((item) => item.id === id);
+  items.forEach((item) => { item.gone = true; });
+  removal = null;
+  drawGone(id);
   try {
-    await api("DELETE", `/api/media/${item.id}`);
-    feedRemove(item.id);
-    if (S.roll) {
-      S.roll.items = S.roll.items.filter((it) => it.id !== item.id);
-      S.roll.missing = (S.roll.missing || 0) + 1;
-      S.page = Math.min(S.page, pageCount() - 1);
-    }
-    S.server.total = Math.max(0, S.server.total - 1);
-    render();
+    await api("DELETE", `/api/media/${id}`);
     refreshCount();
-    toast("Removed from the library index. Rescan to bring it back.", 4000);
-  } catch (err) { fail(err); }
+  } catch (err) {
+    if (err.status === 404) return; // gone already
+    items.forEach((item) => { item.gone = false; });
+    drawGone(id);
+    if (err.status === 0) message("No connection to the server, so the item is still in the library. Trying again…", { ms: 0 });
+    else fail(err);
+  }
 }
 
 /* ================================================================= player */
 
 function openPlayer(index) {
-  let current = index;
   const node = el(`
     <div class="player" role="dialog" aria-modal="true" aria-label="Player">
       <div class="player-head">
-        <button class="ibtn" type="button" data-close aria-label="Close player" data-icon="close"></button>
-        <div class="t"><b></b><span></span></div>
-        <button class="ibtn" type="button" data-prev aria-label="Previous item" data-icon="chevron-left"></button>
-        <button class="ibtn" type="button" data-next aria-label="Next item" data-icon="chevron-right"></button>
-        <button class="ibtn" type="button" data-more aria-label="More actions" data-icon="more"></button>
+        <button class="btn quiet square" type="button" data-close aria-label="Close" title="Close (Esc)" data-icon="close"></button>
+        <h2></h2>
+        <button class="btn quiet square" type="button" data-prev aria-label="Previous item" title="Previous item (P)" data-icon="left"></button>
+        <button class="btn quiet square" type="button" data-next aria-label="Next item" title="Next item (N)" data-icon="right"></button>
+        <button class="btn quiet square" type="button" data-more aria-label="More" title="More" data-icon="more"></button>
       </div>
       <div class="player-stage"></div>
-      <div class="player-foot">
-        <a class="gbtn" data-vlc>${icon("external")}VLC</a>
-        <a class="gbtn" data-infuse>${icon("external")}Infuse</a>
-      </div>
+      <div class="player-foot"></div>
     </div>`);
   const stage = $(".player-stage", node);
+  const [prev, next] = [$("[data-prev]", node), $("[data-next]", node)];
+  let current = index;
+
+  const beside = (delta) => {
+    const items = shownItems();
+    let i = current + delta;
+    while (items[i] && isGone(items[i])) i += delta;
+    return items[i] ? i : -1;
+  };
 
   function show(i) {
-    const items = ctxList();
-    const item = items[i];
+    const item = shownItems()[i];
     if (!item) return;
     current = i;
-    S.selected = i;
-    markSelected();
-    $(".t b", node).textContent = item.title;
-    $(".t span", node).textContent = itemSub(item);
-    $("[data-prev]", node).disabled = i <= 0;
-    $("[data-next]", node).disabled = i >= items.length - 1;
-    $("[data-vlc]", node).href = vlcUrl(item);
-    $("[data-infuse]", node).href = infuseUrl(item);
+    setCurrent(i);
+    layer.restore = $(".open", cardAt(i));
+    $("h2", node).textContent = item.title;
+    prev.disabled = beside(-1) < 0;
+    next.disabled = beside(1) < 0;
+    $(".player-foot", node).innerHTML = APPS.map(([, name, url]) => `<a class="btn" href="${esc(url(item))}">Open in ${name}</a>`).join("");
+    const cannot = () => {
+      stage.innerHTML = `<div class="player-error"><p>${esc(cannotPlay(item))}</p><a class="btn" href="${esc(downloadUrl(item))}" download>Download</a></div>`;
+    };
+    if (!canPlay(item)) { cannot(); return; }
+    const media = document.createElement(item.kind);
     stage.innerHTML = "";
-    if (!item.playable) {
-      stage.appendChild(el(`<div class="player-error"><h3>Can't play .${esc(item.ext)} here</h3><p>The browser can't decode this format. Open it in VLC or Infuse instead.</p></div>`));
-      return;
-    }
-    let media;
     if (item.kind === "video") {
-      media = document.createElement("video");
       media.setAttribute("playsinline", "");
       media.poster = thumbUrl(item);
-      stage.appendChild(media);
+      stage.append(media);
     } else {
-      const wrap = el(`<div class="player-audio"><div class="cover" style="${placeholderStyle(item)}"><div class="ph">${icon("audio")}</div><img alt=""></div></div>`);
-      const img = $("img", wrap);
-      img.addEventListener("error", () => img.remove());
-      img.src = thumbUrl(item);
-      media = document.createElement("audio");
-      wrap.appendChild(media);
-      stage.appendChild(wrap);
+      const wrap = el(`<div class="player-audio"><div class="cover"><span class="ph" style="${placeholderStyle(item)}">${icon("audio")}</span><img alt="" src="${thumbUrl(item)}"></div></div>`);
+      $("img", wrap).addEventListener("error", (e) => e.target.remove());
+      wrap.append(media);
+      stage.append(wrap);
     }
     media.controls = true;
     media.preload = "auto";
     media.src = item.file;
-    media.addEventListener("error", () => {
-      if (!stage.contains(media)) return;
-      stage.innerHTML = "";
-      stage.appendChild(el(`<div class="player-error"><h3>Playback failed</h3><p>The browser could not play this file (codec not supported). Try VLC or Infuse.</p></div>`));
-    });
-    const p = media.play();
-    if (p && p.catch) p.catch(() => { /* autoplay blocked; controls stay */ });
+    media.addEventListener("error", () => { if (stage.contains(media)) cannot(); });
+    media.play().catch(() => { /* the browser wants a tap first; the controls are there */ });
   }
 
-  const close = openLayer(node, { onClose: () => { stage.innerHTML = ""; }, focus: $("[data-close]", node) });
+  const close = openLayer(node, { onClose: () => { stage.innerHTML = ""; } });
+  const layer = topLayer();
+  layer.go = (delta) => show(beside(delta));
   $("[data-close]", node).addEventListener("click", close);
-  $("[data-prev]", node).addEventListener("click", () => show(current - 1));
-  $("[data-next]", node).addEventListener("click", () => show(current + 1));
+  prev.addEventListener("click", () => layer.go(-1));
+  next.addEventListener("click", () => layer.go(1));
   $("[data-more]", node).addEventListener("click", () => { close(); openCardMenu(current); });
-  node.playerShow = (delta) => show(current + delta);
   show(index);
-}
-
-/* ================================================================== scans */
-
-async function refreshState({ quiet = true } = {}) {
-  try {
-    const prevRunning = S.lastScanRunning;
-    const prevTotal = S.server ? S.server.total : null;
-    const prevRolls = S.server ? S.server.rolls : null;
-    S.server = await api("GET", "/api/state");
-    S.settings = { ...S.server.settings };
-    applyTheme(S.settings.theme);
-    const running = S.server.scan.running;
-    S.lastScanRunning = running;
-    if (prevTotal !== null && prevTotal !== S.server.total) { refreshCount(); feedLibraryChanged(); }
-    else if (S.matched !== null && !filtersDirty()) S.matched = S.server.total;
-    if (prevRunning && !running) {
-      const sc = S.server.scan;
-      toast(`Library updated: ${plural(sc.total >= 0 ? sc.total : S.server.total, "item")}.`, 3500);
-      refreshCount();
-      feedLibraryChanged();
-      if (S.roll) await loadRoll(S.roll.index, { keepPage: true });
-    } else if (prevRolls !== null && S.roll && S.server.rolls !== prevRolls && S.roll.index >= S.server.rolls) {
-      S.roll = null; // history cleared elsewhere
-    }
-    schedulePoll();
-    return S.server;
-  } catch (err) {
-    if (!quiet) fail(err);
-    return null;
-  }
-}
-
-function schedulePoll() {
-  clearTimeout(S.pollTimer);
-  const running = S.server && S.server.scan.running;
-  S.pollTimer = setTimeout(async () => {
-    await refreshState();
-    // Never rebuild a roll's grid from the poll: only empty states and chrome change.
-    if (!S.roll) render(); else renderChrome();
-    updateSettingsLive();
-  }, running ? 1000 : 30000);
-}
-
-async function startScan() {
-  try {
-    S.server.scan = await api("POST", "/api/scan");
-    S.lastScanRunning = true;
-    render();
-    schedulePoll();
-    updateSettingsLive();
-    toast("Rescanning the library…", 2000);
-  } catch (err) { fail(err); }
-}
-
-async function foldersChanged() {
-  await refreshState();
-  render();
-  refreshCount();
-  redrawSettings();
-}
-
-/* ========================================================= folder browser */
-
-async function openFolderBrowser(startPath = "") {
-  const body = el(`<div><div class="crumbs"></div><div class="dir-list"></div><p class="note" data-note></p></div>`);
-  const foot = el(`<div style="display:contents">
-      <button class="gbtn" type="button" data-close>Cancel</button>
-      <button class="pbtn" type="button" data-add>${icon("folder-plus")}Add this folder</button>
-    </div>`);
-  const s = sheet({ title: "Add folder", sub: "Inside the container's media folder", body, foot, wide: true, tall: true });
-  const addBtn = $("[data-add]", s.node);
-  let current = "";
-
-  async function go(path) {
-    try {
-      const r = await api("GET", `/api/browse?path=${encodeURIComponent(path)}`);
-      current = r.path;
-      const crumbs = $(".crumbs", body);
-      const parts = r.path ? r.path.split("/") : [];
-      crumbs.innerHTML = "";
-      const rootBtn = el(`<button type="button">media</button>`);
-      rootBtn.addEventListener("click", () => go(""));
-      crumbs.appendChild(rootBtn);
-      parts.forEach((part, i) => {
-        crumbs.appendChild(el(`<span class="sep">/</span>`));
-        const b = el(`<button type="button">${esc(part)}</button>`);
-        b.addEventListener("click", () => go(parts.slice(0, i + 1).join("/")));
-        crumbs.appendChild(b);
-      });
-      const list = $(".dir-list", body);
-      list.innerHTML = "";
-      if (r.parent !== null) {
-        const up = el(`<button class="dir" type="button">${icon("chevron-left")}<span class="name">Up</span></button>`);
-        up.addEventListener("click", () => go(r.parent));
-        list.appendChild(up);
-      }
-      if (!r.dirs.length) list.appendChild(el(`<div class="dir-empty">No subfolders</div>`));
-      r.dirs.forEach((d) => {
-        const b = el(`<button class="dir" type="button">${icon("folder")}<span class="name">${esc(d.name)}</span>${d.in_library ? '<span class="tag">IN LIBRARY</span>' : ""}${icon("chevron-right")}</button>`);
-        b.addEventListener("click", () => go(d.path));
-        list.appendChild(b);
-      });
-      addBtn.disabled = r.in_library;
-      $("[data-note]", body).textContent = r.in_library
-        ? "This folder is already in your library."
-        : `Adds /${r.path} and all its subfolders to the pool.`;
-      s.body.scrollTop = 0;
-    } catch (err) { fail(err); }
-  }
-
-  addBtn.addEventListener("click", async () => {
-    try {
-      await api("POST", "/api/folders", { path: current });
-      s.close();
-      toast(`Added /${current} — scanning…`, 3000);
-      await foldersChanged();
-    } catch (err) { fail(err); }
-  });
-  await go(startPath);
 }
 
 /* =============================================================== settings */
 
-let settingsTab = "library";
-let settingsView = null; // { body, tabs } while the settings sheet is open
+let settingsPage = null; // the body of the settings while they are open
 
-const TABS = [["library", "Library"], ["random", "Dice"], ["look", "Look"], ["play", "Play"], ["about", "About"]];
+async function startScan() {
+  try {
+    await commitRemoval();
+    S.server.scan = await api("POST", "/api/scan");
+    S.server.asked = true; // by the user: say when it is done
+    render();
+    updateLibraryStats();
+    schedulePoll();
+  } catch (err) { fail(err, startScan); }
+}
 
-function openSettings(tab) {
-  if (tab) settingsTab = tab;
-  const body = el(`<div></div>`);
-  const tabs = el(`<div class="tabs" role="tablist">${TABS.map(([k, t]) => `<button class="tab" type="button" role="tab" data-tab="${k}">${t}</button>`).join("")}</div>`);
-  const s = sheet({ title: "Settings", body, wide: true, tall: true });
-  s.body.before(tabs);
-  settingsView = { body, tabs };
-  s.entry.onClose = () => { settingsView = null; };
-  const pick = (b) => { settingsTab = b.dataset.tab; redrawSettings(); s.body.scrollTop = 0; };
-  tabs.addEventListener("click", (e) => { const b = e.target.closest("[data-tab]"); if (b) pick(b); });
-  tabs.addEventListener("keydown", (e) => {
-    const list = $$("[data-tab]", tabs);
-    const i = list.indexOf(document.activeElement);
-    const go = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: list.length - 1 }[e.key];
-    if (i < 0 || go === undefined) return;
-    e.preventDefault();
-    const b = list[(go + list.length) % list.length];
-    pick(b);
-    b.focus();
+async function foldersChanged() {
+  await poll();
+  if (S.view === "grid") render(); else if (F && !F.placed.length) retryFeed();
+  if (settingsPage) drawSettings();
+}
+
+/* A question in place of its button; nothing opens on top. */
+function askFirst(button, question, okText, run) {
+  button.addEventListener("click", () => {
+    const ask = el(`<div class="ask" role="group" aria-label="${esc(question)}"><span>${esc(question)}</span>
+      <button class="btn" type="button" data-no>Cancel</button><button class="btn danger" type="button">${esc(okText)}</button></div>`);
+    const [no, yes] = $$("button", ask);
+    const back = () => { ask.replaceWith(button); button.focus(); };
+    no.addEventListener("click", back);
+    yes.addEventListener("click", async () => {
+      yes.disabled = true;
+      try { await run(); } catch (err) { fail(err); }
+      if (ask.isConnected) back();
+    });
+    button.replaceWith(ask);
+    no.focus();
   });
-  redrawSettings();
-  const active = $(`[data-tab="${settingsTab}"]`, tabs);
-  if (active) active.focus({ preventScroll: true });
+  return button;
 }
 
-function redrawSettings() {
-  if (!settingsView) return;
-  const scroller = settingsView.body.parentElement;
-  const top = scroller.scrollTop;
-  drawSettings(settingsView.body, settingsView.tabs);
-  scroller.scrollTop = top;
+/* A label with its control. The label is the whole row, so a tap anywhere hits it. */
+function row(label, hint, ...controls) {
+  const tag = controls.length > 1 || controls[0].tagName === "BUTTON" ? "div" : "label";
+  const node = el(`<${tag} class="row"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></${tag}>`);
+  node.append(...controls);
+  return node;
 }
 
-/* Called from the poll: only touches the live bits, so focus and scroll stay put. */
-function updateSettingsLive() {
-  if (!settingsView || settingsTab !== "library") return;
-  const srv = S.server;
-  const stats = $("[data-live=stats]", settingsView.body);
-  if (stats) stats.textContent = libraryStats();
-  const scanBtn = $("[data-live=scan]", settingsView.body);
-  if (scanBtn) {
-    scanBtn.disabled = !srv.folders.length || srv.scan.running;
-    scanBtn.lastChild.textContent = srv.scan.running ? "Scanning…" : "Rescan now";
-  }
+function checkRow(label, hint, key) {
+  const box = el(`<input type="checkbox" ${S.settings[key] ? "checked" : ""}>`);
+  box.addEventListener("change", () => saveSettings({ [key]: box.checked }));
+  return row(label, hint, box);
+}
+
+function select(label, key, options, after) {
+  const node = el(`<select class="field" aria-label="${esc(label)}">${options.map(([v, text]) => `<option value="${esc(v)}">${esc(text)}</option>`).join("")}</select>`);
+  node.value = String(options.some(([v]) => v === S.settings[key]) ? S.settings[key] : options[0][0]);
+  node.addEventListener("change", () => {
+    const [value] = options.find(([v]) => String(v) === node.value);
+    saveSettings({ [key]: value });
+    if (after) after();
+  });
+  return node;
+}
+const selectRow = (label, hint, key, options, after) => row(label, hint, select(label, key, options, after));
+
+function number(label, key, min, step) {
+  const node = el(`<input class="field" type="number" min="${min}" step="${step}" value="${esc(S.settings[key])}" inputmode="decimal" aria-label="${esc(label)}">`);
+  node.addEventListener("change", () => {
+    const value = Number(node.value);
+    const ok = value >= min && (step !== 1 || Number.isInteger(value));
+    node.setAttribute("aria-invalid", String(!ok));
+    $("small", node.parentElement)?.remove();
+    if (ok) saveSettings({ [key]: value });
+    else $("span", node.parentElement).append(el(`<small class="error" role="alert">Enter ${step === 1 ? "a whole number, 1" : `a number, ${min.toLocaleString()}`} or more.</small>`));
+  });
+  return node;
 }
 
 function libraryStats() {
-  const srv = S.server;
-  const kinds = srv.kinds || {};
-  return `${plural(srv.total, "item")} — ${fmtNum(kinds.video || 0)} video, ${fmtNum(kinds.audio || 0)} audio.${srv.scan.running ? " Scanning…" : ""}`;
+  const { kinds, scan } = S.server;
+  if (scan.running) return scan.message || "Reading your folders…";
+  return `${plural(kinds.video || 0, "video")}, ${plural(kinds.audio || 0, "audio file")}`;
 }
 
-function switchRow(label, hint, key, onChange) {
-  const row = el(`<label class="row"><span class="label">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span>
-    <span class="switch"><input type="checkbox" ${S.settings[key] ? "checked" : ""}><span></span></span></label>`);
-  $("input", row).addEventListener("change", (e) => { saveSettings({ [key]: e.target.checked }); if (onChange) onChange(e.target.checked); });
-  return row;
+/* Only these change by themselves, so focus and scroll stay put. */
+function updateLibraryStats() {
+  if (!settingsPage) return;
+  const { folders, scan } = S.server;
+  $("[data-stats]", settingsPage).textContent = libraryStats();
+  $("[data-scan]", settingsPage).disabled = !folders.length || scan.running;
 }
 
-function selectRow(label, hint, key, options, onChange) {
-  const row = el(`<div class="row"><span class="label">${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span>
-    <select class="field" aria-label="${esc(label)}">${options.map(([v, t]) => `<option value="${esc(v)}" ${String(S.settings[key]) === String(v) ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`);
-  $("select", row).addEventListener("change", (e) => {
-    const raw = e.target.value;
-    const value = typeof options[0][0] === "number" ? Number(raw) : raw;
-    saveSettings({ [key]: value });
-    if (onChange) onChange(value);
+function openSettings() {
+  const s = sheet({ title: "Settings", kind: "page" });
+  settingsPage = s.body;
+  s.onClose = () => { settingsPage = null; };
+  drawSettings();
+}
+
+function drawSettings() {
+  const srv = S.server, st = S.settings;
+  const section = (title, ...rows) => {
+    const node = el(`<section><h3>${title}</h3></section>`);
+    node.append(...rows.filter(Boolean));
+    return node;
+  };
+  const button = (text) => el(`<button class="btn" type="button">${text}</button>`);
+
+  const folders = srv.folders.map((f) => {
+    const name = f.path || "The whole media folder";
+    const node = row(name, f.exists ? "" : "This folder is missing", askFirst(button("Remove"), `Remove ${f.path || "it"} from the library?`, "Remove", async () => {
+      await api("POST", "/api/folders/remove", { path: f.path });
+      await foldersChanged();
+    }));
+    $("button", node).setAttribute("aria-label", `Remove ${name}`);
+    return node;
   });
-  return row;
-}
+  const add = button("Add folder");
+  add.classList.toggle("primary", !folders.length);
+  add.addEventListener("click", () => openFolders());
+  const scan = button("Rescan now");
+  scan.dataset.scan = "";
+  scan.addEventListener("click", startScan);
+  const folderActions = el('<div class="stack"></div>');
+  folderActions.append(add, scan, el('<span class="note" role="status" data-stats></span>'));
 
-function section(title, ...children) {
-  const sec = el(`<div class="section">${title ? `<h4>${esc(title)}</h4>` : ""}</div>`);
-  children.filter(Boolean).forEach((c) => sec.appendChild(c));
-  return sec;
-}
-
-function drawSettings(body, tabs) {
-  tabs.querySelectorAll("[data-tab]").forEach((b) => {
-    const on = b.dataset.tab === settingsTab;
-    b.setAttribute("aria-selected", String(on));
-    b.tabIndex = on ? 0 : -1;
+  const byTime = st.karma_mode === "time";
+  const thumbs = row("Stored thumbnails", "…", button("Delete"));
+  $("button", thumbs).addEventListener("click", async () => {
+    try {
+      await api("POST", "/api/thumbs/clear");
+      drawSettings();
+      if (S.view === "grid" && S.roll) renderRoll();
+    } catch (err) { fail(err); }
   });
-  body.innerHTML = "";
-  const srv = S.server;
-  const st = S.settings;
+  const prepare = checkRow("Make all thumbnails in advance", "Needs disk space, and hours for a large library", "thumb_prepare");
+  api("GET", "/api/thumbs/stats").then((cache) => {
+    $("small", thumbs).textContent = `${plural(cache.count, "file")}, ${fmtSize(cache.bytes)}`;
+    const note = { working: "Working on it…", done: "All are made", "disk full": "Paused: the disk is almost full", error: "Stopped after an error. The server's log has the details." }[cache.prepare];
+    if (note && S.settings.thumb_prepare) $("small", prepare).textContent = note;
+  }).catch(fail);
+  const redrawCards = () => { if (S.view === "grid" && S.roll) renderRoll(); };
 
-  if (settingsTab === "library") {
-    const folders = el(`<div></div>`);
-    if (!srv.folders.length) folders.appendChild(el(`<p class="muted" style="margin:4px 0 8px">No folders yet.</p>`));
-    srv.folders.forEach((f) => {
-      const row = el(`<div class="folder-row">${icon("folder")}<span class="path">/${esc(f.path)}${f.exists ? "" : "<small>Folder not found</small>"}</span>
-        <button class="ibtn" type="button" aria-label="Remove /${esc(f.path)}" title="Remove folder" data-icon="trash"></button></div>`);
-      $("button", row).addEventListener("click", async () => {
-        const ok = await confirmBox("Remove folder", `Remove /${f.path} from the library? Its files leave the pool; nothing on disk is touched.`, "Remove", true);
-        if (!ok) return;
-        try {
-          await api("POST", "/api/folders/remove", { path: f.path });
-          await foldersChanged();
-        } catch (err) { fail(err); }
-      });
-      folders.appendChild(row);
-    });
-    const actions = el(`<div class="stack" style="margin-top:10px">
-        <button class="pbtn" type="button" data-add>${icon("folder-plus")}Add folder…</button>
-        <button class="gbtn" type="button" data-live="scan" ${srv.folders.length && !srv.scan.running ? "" : "disabled"}>${icon("refresh")}<span>${srv.scan.running ? "Scanning…" : "Rescan now"}</span></button>
-      </div>`);
-    $("[data-add]", actions).addEventListener("click", () => openFolderBrowser());
-    $("[data-live=scan]", actions).addEventListener("click", () => startScan());
-    const stats = el(`<p class="note" data-live="stats">${esc(libraryStats())}</p>`);
-    body.appendChild(section("Folders", folders, actions, stats));
-    body.appendChild(section("Scanning",
-      switchRow("Rescan on start", "Re-index when the container starts", "rescan_on_start"),
-      selectRow("Automatic rescan", "Pick up new files in the background", "rescan_interval_sec", srv.rescan_intervals.map(([t, v]) => [v, t])),
-    ));
-    const danger = el(`<div class="stack">
-        <button class="dbtn" type="button" data-karma>${icon("dice")}Reset karmic dice</button>
-        <button class="dbtn" type="button" data-history ${srv.rolls ? "" : "disabled"}>${icon("trash")}Clear roll history</button>
-      </div>`);
-    $("[data-karma]", danger).addEventListener("click", async () => {
-      if (!await confirmBox("Reset karmic dice", "Every item returns to full weight in the pool.", "Reset", true)) return;
-      try { await api("POST", "/api/karma/reset"); toast("Karmic dice reset. Every item has full weight again.", 4000); } catch (err) { fail(err); }
-    });
-    $("[data-history]", danger).addEventListener("click", async () => {
-      if (!await confirmBox("Clear roll history", "Every past roll is removed. Your library is not affected.", "Clear history", true)) return;
-      try {
+  const logout = srv.auth && button("Log out");
+  if (logout) logout.addEventListener("click", async () => { await api("POST", "/api/logout").catch(() => {}); location.assign(location.pathname); });
+
+  settingsPage.replaceChildren(
+    section("Library", ...folders, folderActions,
+      checkRow("Rescan when lib·rand starts", "", "rescan_on_start"),
+      selectRow("Rescan automatically", "", "rescan_interval_sec", srv.rescan_intervals.map(([text, v]) => [v, text]))),
+    section("Avoid repeats",
+      selectRow("Make items less likely", "", "karma_mode", [["pool", "The last ones rolled"], ["time", "For some time after a roll"]], drawSettings),
+      byTime ? row("Hours until half the chance is back", "", number("Hours until half the chance is back", "half_life_hours", 0.05, "any"))
+        : row("How many of the last ones", "", number("How many of the last ones", "pool_window_value", 1, 1),
+          select("Unit", "pool_window_unit", [["percent", "% of the library"], ["count", "items"]])),
+      row("Give every item the same chance again", "", askFirst(button("Reset"), "Forget what was rolled?", "Reset", async () => {
+        await api("POST", "/api/karma/reset");
+        message("Every item has the same chance again.");
+      }))),
+    section("Cards",
+      selectRow(isTouch ? "Tapping a card" : "Clicking a card", "", "tap_action", [["browser", "Plays it"], ["menu", "Opens its menu"], ...APPS.map(([key, name]) => [key, `Opens ${name}`])]),
+      selectRow("File type and size", "", "card_details", isTouch ? [["hover", "Show"], ["never", "Hide"]] : [["hover", "Show on hover"], ["always", "Show always"], ["never", "Hide"]], applyDetails),
+      selectRow("Thumbnail quality", "", "thumb_width", srv.thumb_quality.map(([text, w]) => [w, text]), redrawCards),
+      prepare, thumbs,
+      !srv.ffmpeg && el('<p class="note warn">The server has no ffmpeg, so videos have no thumbnails.</p>')),
+    section("General",
+      selectRow("Theme", "", "theme", [["system", "Same as the device"], ["dark", "Dark"], ["light", "Light"]], applyTheme),
+      srv.rolls > 0 && row("Past rolls", `${plural(srv.rolls, "roll")} stored`, askFirst(button("Clear"), "Clear all past rolls?", "Clear", async () => {
         await api("DELETE", "/api/history");
-        S.roll = null; S.server.rolls = 0; S.page = 0;
+        S.roll = null;
+        S.server.rolls = 0;
         render();
-        redrawSettings();
-        toast("Roll history cleared.");
-      } catch (err) { fail(err); }
-    });
-    body.appendChild(section("Reset", danger));
-  }
-
-  if (settingsTab === "random") {
-    const modes = el(`<div>
-      <label class="radio-card"><input type="radio" name="karma" value="pool" ${st.karma_mode !== "time" ? "checked" : ""}><div><b>Pool window</b><span>The last N picks are pushed out — the newest at ~0% chance, ramping back to full at the window edge.</span></div></label>
-      <label class="radio-card"><input type="radio" name="karma" value="time" ${st.karma_mode === "time" ? "checked" : ""}><div><b>Time-based cooldown</b><span>Weight recovers over time around a half-life; items picked often get a small extra penalty.</span></div></label>
-    </div>`);
-    const poolRow = el(`<div class="row"><span class="label">Window size<small>How many recent picks are pushed out</small></span>
-      <input class="field" type="number" min="1" step="1" value="${esc(st.pool_window_value)}" inputmode="numeric" aria-label="Window size">
-      <select class="field" aria-label="Window unit"><option value="percent" ${st.pool_window_unit !== "count" ? "selected" : ""}>% of library</option><option value="count" ${st.pool_window_unit === "count" ? "selected" : ""}>rolls</option></select></div>`);
-    const timeRow = el(`<div class="row"><span class="label">Half-life (hours)<small>When an item is back at ~50% weight</small></span>
-      <input class="field" type="number" min="0.05" step="0.5" value="${esc(st.half_life_hours)}" inputmode="decimal" aria-label="Half-life in hours"></div>`);
-    const sync = () => { poolRow.hidden = st.karma_mode === "time"; timeRow.hidden = st.karma_mode !== "time"; };
-    modes.addEventListener("change", (e) => { if (e.target.name === "karma") { saveSettings({ karma_mode: e.target.value }); sync(); } });
-    const [poolInput, poolUnit] = [$("input", poolRow), $("select", poolRow)];
-    poolInput.addEventListener("change", () => {
-      const v = Math.max(1, Math.round(Number(poolInput.value) || 1));
-      poolInput.value = v;
-      saveSettings({ pool_window_value: v });
-    });
-    poolUnit.addEventListener("change", () => saveSettings({ pool_window_unit: poolUnit.value }));
-    const hlInput = $("input", timeRow);
-    hlInput.addEventListener("change", () => {
-      const v = Math.max(0.05, Number(hlInput.value) || 6);
-      hlInput.value = v;
-      saveSettings({ half_life_hours: v });
-    });
-    sync();
-    body.appendChild(section("Karmic dice", modes, poolRow, timeRow,
-      el(`<p class="note">No item repeats within a single roll either way.</p>`)));
-  }
-
-  if (settingsTab === "look") {
-    body.appendChild(section("Theme",
-      selectRow("Theme", "", "theme", [["system", "System"], ["dark", "Dark"], ["light", "Light"]], (v) => applyTheme(v))));
-    const memory = el(`<div>
-      <label class="radio-card"><input type="radio" name="mem" value="sticky" ${st.layout_memory !== "creation" ? "checked" : ""}><div><b>Sticky</b><span>Changing the layout also changes the roll you are looking at.</span></div></label>
-      <label class="radio-card"><input type="radio" name="mem" value="creation" ${st.layout_memory === "creation" ? "checked" : ""}><div><b>Fixed</b><span>Each roll keeps the layout it was made with; changes apply to new rolls.</span></div></label>
-    </div>`);
-    memory.addEventListener("change", (e) => { saveSettings({ layout_memory: e.target.value }); renderChrome(); });
-    body.appendChild(section("Layout changes", memory));
-    body.appendChild(section("Cards",
-      selectRow("File type & size", "", "card_details", [["hover", isTouch ? "Show (hover on desktop)" : "Show on hover"], ["always", "Always show"], ["never", "Hide"]], () => S.roll && renderRoll()),
-      selectRow("Thumbnail quality", "Larger = sharper, slower first load", "thumb_width", srv.thumb_quality.map(([t, w]) => [w, `${t} (${w}px)`]), () => S.roll && renderRoll()),
-    ));
-    const thumbs = el(`<div class="row"><span class="label">Thumbnail cache<small><span data-cache>…</span> · ffmpeg ${srv.ffmpeg ? "found" : "missing — only audio covers"}</small></span>
-      <button class="gbtn" type="button">Clear</button></div>`);
-    api("GET", "/api/thumbs/stats").then((cache) => {
-      const target = $("[data-cache]", thumbs);
-      if (target) target.textContent = `${plural(cache.count, "file")}, ${fmtSize(cache.bytes) || "0 B"}`;
-    }).catch(() => {});
-    $("button", thumbs).addEventListener("click", async () => {
-      try {
-        const r = await api("POST", "/api/thumbs/clear");
-        toast(`Cleared ${plural(r.removed, "thumbnail")}.`);
-        redrawSettings();
-        if (S.roll) renderRoll();
-      } catch (err) { fail(err); }
-    });
-    const prepare = switchRow("Prepare all thumbnails", "Makes missing ones in the background when nothing else needs the server. Uses disk space and can take hours on a big library.", "thumb_prepare", () => redrawSettings());
-    api("GET", "/api/thumbs/stats").then((cache) => {
-      const hint = $("small", prepare);
-      const note = { working: "Working on it…", done: "All done.", "disk full": "Paused: the disk is almost full.", error: "Stopped after an error (see the container log)." }[cache.prepare];
-      if (hint && note && S.settings.thumb_prepare) hint.textContent = note;
-    }).catch(() => {});
-    body.appendChild(section("Thumbnails", thumbs, prepare));
-  }
-
-  if (settingsTab === "play") {
-    body.appendChild(section("Tapping a card",
-      selectRow("Action", "Formats Safari can't play always open the menu", "tap_action", [
-        ["browser", "Play in the browser"], ["vlc", "Open in VLC"], ["infuse", "Open in Infuse"], ["menu", "Show the menu"],
-      ]),
-    ));
-    body.appendChild(section("Players", el(`<div class="note" style="margin:0">
-      <p style="margin:0 0 8px">The browser plays MP4, MOV, M4V, MP3, M4A, AAC, WAV and FLAC. For MKV, AVI, WMV and other formats use the free <b>VLC</b> app (or <b>Infuse</b>); the card menu hands the file over as a stream.</p>
-      <p style="margin:0">Player links stay valid for 24 hours${srv.auth ? " and work without the password" : ""}.</p></div>`)));
-  }
-
-  if (settingsTab === "about") {
-    const about = el(`<div><dl class="kv">
-        <dt>Version</dt><dd>${esc(srv.version)}</dd>
-        <dt>Library</dt><dd>${plural(srv.total, "item")}</dd>
-        <dt>Rolls</dt><dd>${fmtNum(srv.rolls)}</dd>
-        <dt>ffmpeg</dt><dd>${srv.ffmpeg ? "available" : "not found"}</dd>
-      </dl>
-      <div class="stack" style="margin-top:14px">
-        ${isTouch ? "" : `<button class="gbtn" type="button" data-keys>${icon("keyboard")}Keyboard shortcuts</button>`}
-        ${srv.auth ? `<button class="gbtn" type="button" data-logout>${icon("logout")}Log out</button>` : ""}
-      </div></div>`);
-    const keys = $("[data-keys]", about);
-    if (keys) keys.addEventListener("click", showShortcuts);
-    const lo = $("[data-logout]", about);
-    if (lo) lo.addEventListener("click", async () => { await api("POST", "/api/logout").catch(() => {}); location.reload(); });
-    body.appendChild(section("lib·rand", about));
-  }
-  hydrateIcons(body);
+        drawSettings();
+      })),
+      isTouch ? null : el(`<details><summary>Keyboard shortcuts</summary>${shortcutsHTML()}</details>`),
+      logout && row("This device", "", logout),
+      el(`<p class="note">Version ${esc(srv.version)}</p>`)),
+  );
+  updateLibraryStats();
 }
 
-function showShortcuts() {
-  const rows = [
-    ["Ctrl+R", "Roll"], ["Alt+← / Alt+→", "Previous / next roll"], ["PgUp / PgDn", "Previous / next page of a roll"],
-    ["Ctrl+I", "Roll details"], ["Ctrl+F or /", "Search"], ["Esc", "Clear search, then filters, then selection"],
-    ["Arrow keys, Home, End", "Move the card selection"], ["Enter", "Play the selected card"],
-    ["Ctrl+C", "Copy the selected card's path"], ["Menu key / Shift+F10", "Card menu"],
-    ["L", "Layout"], ["Ctrl+O", "Add folder"], ["F5", "Rescan library"], ["Ctrl+,", "Settings"], ["F1 or ?", "Keyboard shortcuts"],
-  ];
-  sheet({
-    title: "Keyboard shortcuts",
-    body: `<table class="kbd-table">${rows.map(([k, v]) => `<tr><td>${k.split(" / ").map((p) => p.split(" or ").map((x) => `<kbd>${esc(x)}</kbd>`).join(" or ")).join(" / ")}</td><td>${esc(v)}</td></tr>`).join("")}</table>`,
-    bottom: false,
-  });
+function applyDetails() { D.main.dataset.details = S.settings.card_details || "hover"; }
+
+function shortcutsHTML() {
+  return `<dl class="keys">${[
+    ["R", "Roll, or shuffle the feed"], ["/", "Search"], ["Enter", "In the search: roll"], ["P N", "Previous and next roll, or item in the player"],
+    ["H", "Past rolls"], ["← ↑ ↓ →", "Move between the cards"], ["Enter", "Play the card"], ["Shift+F10", "Menu of the card"],
+    ["Ctrl+C", "Copy the path of the card"], ["Esc", "Close, or clear the search"], ["?", "Keyboard shortcuts"],
+    ["|", "In the search: or, as in beach | snow"],
+  ].map(([keys, what]) => `<div><dt>${keys.split(" ").map((k) => `<kbd>${k}</kbd>`).join(" ")}</dt><dd>${what}</dd></div>`).join("")}</dl>`;
+}
+
+/* --- adding a folder ---------------------------------------------------------------- */
+
+async function openFolders() {
+  const s = sheet({ title: "Add folder", kind: "page" });
+  async function go(path) {
+    let r;
+    try { r = await api("GET", `/api/browse?path=${encodeURIComponent(path)}`); } catch (err) { fail(err, () => go(path)); return; }
+    const open = (name, to, tag = "") => {
+      const b = el(`<li><button class="item" type="button"><span class="what">${esc(name)}</span>${tag}${icon("right")}</button></li>`);
+      $("button", b).addEventListener("click", () => go(to));
+      return b;
+    };
+    const add = el(`<button class="btn primary" type="button" ${r.in_library ? "disabled" : ""}>Add this folder</button>`);
+    add.addEventListener("click", async () => {
+      add.disabled = true;
+      try {
+        await api("POST", "/api/folders", { path: r.path });
+        s.close();
+        await foldersChanged();
+      } catch (err) { add.disabled = false; fail(err); }
+    });
+    const head = el(`<div class="stack"><strong>${esc(r.path || "Media folder")}</strong></div>`);
+    head.append(add);
+    if (r.in_library) head.append(el('<span class="note">Already in your library</span>'));
+    const list = el('<ul class="dirs"></ul>');
+    if (r.parent !== null) {
+      const up = open("Up", r.parent);
+      $("svg", up).outerHTML = "";
+      list.append(up);
+    }
+    list.append(...r.dirs.map((d) => open(d.name, d.path, d.in_library ? '<span class="note">In your library</span>' : "")));
+    s.body.replaceChildren(head, r.dirs.length ? "" : el('<p class="note">No folders inside.</p>'), list);
+    (add.disabled ? focusables(s.body)[0] || $("[data-close]", s.node) : add).focus();
+  }
+  await go("");
 }
 
 /* =================================================================== feed */
@@ -1490,13 +1221,6 @@ function feedFiltersKey(f = S.filters) {
 }
 
 function newSeed() { return Math.random().toString(36).slice(2, 12); }
-
-function storeGet(key) {
-  try { return localStorage.getItem("librand." + key); } catch { return null; }
-}
-function storeDel(key) {
-  try { localStorage.removeItem("librand." + key); } catch { /* storage unavailable */ }
-}
 
 /* --- thumbnails: one queue for showing (nearest card first) and measuring ------------ */
 
@@ -1537,9 +1261,10 @@ function pumpThumbs() {
   }
 }
 
-function dropThumbQueue() {
-  for (const job of thumbJobs) job.done();
-  thumbJobs.clear();
+/* Empties the grid or the feed and stops its downloads: the next roll needs the connections. */
+function clearCards(root) {
+  $$(".card", root).forEach(releaseThumb);
+  root.innerHTML = "";
 }
 
 /* --- lifecycle ----------------------------------------------------------------------- */
@@ -1560,7 +1285,8 @@ function startFeed({ fresh = false, boot = false } = {}) {
     const f = saved.filters; // type/case filters come from settings and must still match
     if (f.video === S.filters.video && f.audio === S.filters.audio && f.ignore_case === S.filters.ignore_case) {
       S.filters.query = String(f.query || "");
-      syncFilterUI();
+      D.search.value = S.filters.query;
+      D.clear.hidden = !S.filters.query;
       refreshCount();
     }
   }
@@ -1590,6 +1316,7 @@ function startFeed({ fresh = false, boot = false } = {}) {
   D.empty.hidden = true;
   D.feed.hidden = false;
   D.feedFoot.hidden = true;
+  S.current = 0;
   buildColumns();
   // Width changes without a resize event too (the scrollbar appears): re-measure then.
   let width = 0;
@@ -1611,10 +1338,10 @@ function stopFeed() {
   if (F.io) F.io.disconnect();
   if (F.ro) F.ro.disconnect();
   clearTimeout(F.waitTimer);
-  dropThumbQueue();
-  D.feed.innerHTML = "";
+  thumbJobs.clear();
+  clearCards(D.feed);
   D.feedFoot.hidden = true;
-  markedCard = null;
+  marked = null;
   F = null;
 }
 
@@ -1639,30 +1366,16 @@ async function restoreFeed(saved, gen) {
     });
     if (anchor) window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - saved.anchorDelta });
   } catch (err) {
-    if (feedAlive(gen)) fail(err);
+    fail(err);
   }
   if (feedAlive(gen)) maybeLoadMore();
-  if (feedAlive(gen) && F.placed.length) markSelected();
 }
 
-function setView(view) {
-  if (view === S.view) return;
-  S.view = view;
-  storeSet("view", view);
-  S.selected = -1;
-  if (view === "feed") {
-    startFeed();
-  } else {
-    stopFeed();
-    D.feed.hidden = true;
-    render();
-  }
-  renderChrome();
-}
-
-function reshuffleFeed() {
+function retryFeed() {
   if (!F) return;
-  startFeed({ fresh: true });
+  F.failed = false;
+  showFeedFoot("");
+  maybeLoadMore();
 }
 
 const feedFiltersChanged = debounce(() => {
@@ -1710,7 +1423,6 @@ async function loadFeedPage(gen) {
     F.loading = false;
     F.failed = true; // until Retry: no hammering a server that is down
     showFeedFoot("error");
-    fail(err);
   }
 }
 
@@ -1814,7 +1526,7 @@ function fallbackRatio(item) { return item.kind === "audio" ? 1 : 16 / 9; }
 function feedColumnCount() {
   const cs = getComputedStyle(D.main);
   const w = D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  if (isPhone() && window.innerHeight >= window.innerWidth) return 1;
+  if (window.innerWidth < 760 && window.innerHeight >= window.innerWidth) return 1;
   return Math.max(1, Math.min(6, Math.floor((w + 6) / 306)));
 }
 
@@ -1825,6 +1537,7 @@ function buildColumns() {
   for (let i = 0; i < n; i++) {
     const col = document.createElement("div");
     col.className = "feed-col";
+    col.role = "none";
     D.feed.appendChild(col);
     F.cols.push(col);
   }
@@ -1867,10 +1580,7 @@ function placeCard(item, ratio, noThumb = false) {
   node.classList.add("feed");
   node.dataset.id = item.id;
   node.style.setProperty("--ar", ratio.toFixed(4));
-  const img = $("img", node);
-  img.removeAttribute("src");
-  img.removeAttribute("loading");
-  if (noThumb) img.remove(); // the card's placeholder shows
+  if (noThumb) $("img", node).remove(); // the card's placeholder shows
   item.ar = ratio;
   F.placed.push(item);
   F.els.push(node);
@@ -1878,7 +1588,7 @@ function placeCard(item, ratio, noThumb = false) {
   if (F.recent.length > 60) F.recent.shift();
   addToShortest(node, ratio);
   F.io.observe(node);
-  if (S.selected < 0 && index === 0) markSelected();
+  if (index === S.current) setCurrent(index);
   saveFeedSoon();
 }
 
@@ -1887,21 +1597,16 @@ function placeCard(item, ratio, noThumb = false) {
 function onCardsSeen(entries) {
   for (const e of entries) {
     const node = e.target;
-    const img = $("img", node);
-    if (!img) continue;
-    if (e.isIntersecting) {
-      if (!node._job && !img.getAttribute("src")) showThumb(node, img);
-    } else {
-      releaseThumb(node, img);
-    }
+    if (e.isIntersecting) showThumb(node, F.placed[Number(node.dataset.index)]);
+    else releaseThumb(node);
   }
 }
 
-function showThumb(node, img) {
-  const item = F.placed[Number(node.dataset.index)];
-  if (!item) return;
+function showThumb(node, item) {
+  const img = $("img", node);
+  if (!item || !img || node._job || img.getAttribute("src")) return;
   const job = {
-    fresh: !item.known,
+    fresh: S.view === "feed" && !item.known,
     priority() {
       const r = node.getBoundingClientRect();
       return Math.abs(r.top + r.height / 2 - window.innerHeight / 2);
@@ -1925,8 +1630,9 @@ function showThumb(node, img) {
   queueThumb(job);
 }
 
-function releaseThumb(node, img) {
-  const job = node._job;
+function releaseThumb(node) {
+  const job = node._job, img = $("img", node);
+  if (!img) return;
   node._job = null;
   if (job && job.running) {
     img.onload = img.onerror = null;
@@ -2000,7 +1706,7 @@ function feedAnchor() {
     }
     if (hit < 0) continue;
     let node = kids[hit];
-    while (node && !isCard(node)) node = node.nextElementSibling; // skip spacers and gaps
+    while (node && !isCard(node)) node = node.nextElementSibling; // skip the spacer
     if (!node) continue;
     if (!best || Number(node.dataset.index) < Number(best.dataset.index)) best = node;
   }
@@ -2011,11 +1717,11 @@ function showFeedFoot(kind) {
   const foot = D.feedFoot;
   const text = {
     loading: "Loading…",
-    error: "Couldn't load more.",
+    error: "The next cards did not load.",
   }[kind];
   foot.hidden = !text;
   if (!text) return;
-  foot.innerHTML = `<span>${esc(text)}</span>${kind === "error" ? '<button class="gbtn" type="button" data-act="feed-retry">Retry</button>' : ""}`;
+  foot.innerHTML = `<span>${esc(text)}</span>${kind === "error" ? '<button class="btn" type="button" data-act="feed-retry">Try again</button>' : ""}`;
 }
 
 /* Endless without growing: once the page holds FEED_DOM_MAX cards, the oldest FEED_TRIM
@@ -2034,52 +1740,30 @@ function trimFeed() {
   F.placed.splice(0, FEED_TRIM);
   for (const node of gone) {
     F.io.unobserve(node);
-    const img = $("img", node);
-    if (img) releaseThumb(node, img);
+    releaseThumb(node);
     node.remove();
   }
-  for (const col of F.cols) { // gaps left by removed cards above the first kept one: in the spacer now
-    for (const node of [...col.children]) {
-      if (isCard(node)) break;
-      if (node.classList.contains("feed-gap")) node.remove();
-    }
-  }
-  if (gone.includes(markedCard)) markedCard = null;
   F.cols.forEach((col, i) => {
     let spacer = col.firstElementChild;
     if (!spacer || !spacer.classList.contains("feed-spacer")) {
       spacer = document.createElement("div");
       spacer.className = "feed-spacer";
       spacer.setAttribute("aria-hidden", "true");
-      if (i === 0) spacer.textContent = "Earlier cards were let go to keep the feed fast.";
       col.prepend(spacer);
     }
     spacer.style.height = `${Math.max(0, heights[i])}px`;
   });
   syncColumnHeights();
   F.els.forEach((node, j) => { node.dataset.index = j; });
-  S.selected = S.selected >= FEED_TRIM ? S.selected - FEED_TRIM : -1;
-  markSelected();
+  marked = null;
+  setCurrent(S.current - FEED_TRIM);
 }
 
 const isCard = (node) => node && node.classList.contains("card");
 
 function feedEmpty() {
   D.feedFoot.hidden = true;
-  const srv = S.server;
-  let kind = "no_match";
-  if (!srv.folders.length) kind = "no_folders";
-  else if (srv.scan.running && srv.total === 0) kind = "scanning";
-  else if (srv.total === 0) kind = "no_media";
-  showEmpty(kind);
-  D.grid.hidden = true;
-}
-
-/* The library changed (scan, removal elsewhere): an empty feed tries again. */
-function feedLibraryChanged() {
-  if (!F || F.placed.length || F.loading) return;
-  F.failed = false;
-  maybeLoadMore();
+  showEmpty(libraryGap() || "no_match");
 }
 
 /* --- memory --------------------------------------------------------------------------- */
@@ -2119,61 +1803,20 @@ function feedResume() {
 
 /* --- items and keyboard ------------------------------------------------------------ */
 
-/* An item removed from the library leaves the feed everywhere it was shown. */
-function feedRemove(id) {
-  if (!F) return;
-  F.pending = F.pending.filter((it) => it.id !== id);
-  if (!F.placed.some((it) => it.id === id)) return;
-  const hadFocus = F.els.some((node, i) => F.placed[i].id === id && node.contains(document.activeElement));
-  const keep = [], els = [];
-  const line = D.topbar.getBoundingClientRect().bottom;
-  F.placed.forEach((it, i) => {
-    if (it.id === id) {
-      const node = F.els[i];
-      F.io.unobserve(node);
-      const img = $("img", node);
-      if (img) releaseThumb(node, img);
-      const r = node.getBoundingClientRect();
-      if (r.bottom <= line) {
-        // Above the view: a gap of the same height keeps everything on screen still
-        // (iOS Safari has no scroll anchoring).
-        const gap = document.createElement("div");
-        gap.className = "feed-gap";
-        gap.style.height = `${r.height}px`;
-        node.replaceWith(gap);
-      } else {
-        node.remove();
-      }
-      return;
-    }
-    keep.push(it);
-    els.push(F.els[i]);
-  });
-  F.placed = keep;
-  F.els = els;
-  F.els.forEach((node, j) => { node.dataset.index = j; });
-  syncColumnHeights();
-  if (S.selected >= F.placed.length) S.selected = F.placed.length - 1;
-  markSelected();
-  if (hadFocus && markedCard) markedCard.focus({ preventScroll: true });
-  saveFeedSoon();
-  if (!F.placed.length) maybeLoadMore();
-}
-
 /* Arrow keys in masonry: up/down within a column, left/right to the nearest card beside. */
 function feedNeighbour(key) {
-  const cur = F.els[S.selected];
+  const cur = F.els[S.current];
   if (!cur) return 0;
   if (key === "ArrowUp" || key === "ArrowDown") {
     const step = (n) => (key === "ArrowUp" ? n.previousElementSibling : n.nextElementSibling);
     let sib = step(cur);
     while (sib && !isCard(sib)) sib = step(sib);
-    return sib ? Number(sib.dataset.index) : S.selected;
+    return sib ? Number(sib.dataset.index) : S.current;
   }
   const c = F.cols.indexOf(cur.parentElement) + (key === "ArrowLeft" ? -1 : 1);
   const col = F.cols[c];
   const cards = col ? [...col.children].filter(isCard) : [];
-  if (!cards.length) return S.selected;
+  if (!cards.length) return S.current;
   const r = cur.getBoundingClientRect();
   const mid = r.top + r.height / 2;
   let best = cards[0], dist = Infinity;
@@ -2199,212 +1842,167 @@ async function freshFeedItem(index) {
 /* ================================================================ keyboard */
 
 function onKey(e) {
-  const ctrl = e.ctrlKey || e.metaKey;
-  const t = e.target;
-  const typing = t.matches && t.matches("input, select, textarea");
-  if (e.key === "Tab" && layers.length) { trapTab(e); return; }
-  if (e.key === "Escape") {
-    if (closeTopLayer()) { e.preventDefault(); return; }
-    if (S.filters.query) { S.filters.query = ""; syncFilterUI(); refreshCount(); renderChrome(); feedFiltersChanged(); D.search.blur(); return; }
-    if (typing) { t.blur(); return; }
-    if (filtersDirty()) { resetFilters(); return; }
-    if (S.selected >= 0) { S.selected = -1; markSelected(); }
+  const t = e.target, top = topLayer();
+  const typing = t.matches("textarea, select, input:not([type=checkbox])");
+  if (top) { onLayerKey(e, top, typing); return; }
+  if (e.key === "Escape" && t === D.search) { if (D.search.value) setFilters({ query: "" }); else D.search.blur(); return; }
+  if (t === D.search) {
+    if (e.key === "Enter" && !e.isComposing) { if (S.view === "grid") doRoll(); if (isPhone()) D.search.blur(); }
+    if (e.key === "ArrowDown" && shownItems().length) { e.preventDefault(); setCurrent(S.current, true); }
     return;
   }
-  const top = layers.length ? layers[layers.length - 1].node : null;
-  if (top && top.classList.contains("player")) {
-    if (e.key === "ArrowLeft" && e.altKey) { top.playerShow(-1); e.preventDefault(); }
-    if (e.key === "ArrowRight" && e.altKey) { top.playerShow(1); e.preventDefault(); }
-    return;
-  }
-  if (layers.length) return;
-  const k = e.key.toLowerCase();
-  const feed = S.view === "feed";
-  if (ctrl && k === "r") { e.preventDefault(); doRoll(); return; }
-  if (ctrl && k === "i") { e.preventDefault(); if (!feed) showRollInfo(); return; }
-  if (ctrl && k === "f") { e.preventDefault(); D.search.focus(); D.search.select(); return; }
-  if (ctrl && k === "o") { e.preventDefault(); openFolderBrowser(); return; }
-  if (ctrl && e.key === ",") { e.preventDefault(); openSettings(); return; }
-  if (e.key === "F5" && !ctrl) { e.preventDefault(); if (S.server && S.server.folders.length) startScan(); return; }
-  if (e.key === "F1") { e.preventDefault(); showShortcuts(); return; }
-  if (e.altKey && e.key === "ArrowLeft") { e.preventDefault(); if (!feed) changeRoll(-1); return; }
-  if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); if (!feed) changeRoll(1); return; }
-  if (typing) {
-    if (e.key === "Enter" && t === D.search) D.search.blur();
-    return;
-  }
-  // Buttons, links and tabs keep their own Enter/Space/arrow behaviour.
-  const onControl = t.closest && t.closest("button, a, [role=tab]") && !t.classList.contains("card");
-  if (ctrl || e.altKey) {
-    if (ctrl && k === "c" && S.selected >= 0 && !String(window.getSelection())) {
+  if (typing || !S.server || !D.login.hidden) return;
+  const onCard = t.closest(".card");
+  if (e.ctrlKey || e.metaKey || e.altKey) {
+    if (e.key.toLowerCase() === "c" && !e.altKey && onCard && !String(window.getSelection())) {
       e.preventDefault();
-      copyText(itemPath(ctxList()[S.selected]), "Path");
+      copyText(itemPath(shownItems()[S.current]), "Path");
     }
     return;
   }
-  if (e.key === "/") { e.preventDefault(); D.search.focus(); return; }
-  if (e.key === "?") { showShortcuts(); return; }
-  if (k === "l" && !onControl) { openLayoutPicker($('.desk-only[data-act="layout"]') || $('[data-act="layout"]')); return; }
-  if (!feed && e.key === "PageUp") { e.preventDefault(); changePage(-1); return; }
-  if (!feed && e.key === "PageDown") { e.preventDefault(); changePage(1); return; }
-  if (onControl) return;
-  const n = ctxList().length;
-  if (!n) return;
-  const cur = S.selected;
-  const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -S.cols, ArrowDown: S.cols };
-  if (e.key in moves) {
-    e.preventDefault();
-    if (cur < 0) select(0);
-    else select(feed ? feedNeighbour(e.key) : cur + moves[e.key]);
-    return;
-  }
-  if (e.key === "Home") { e.preventDefault(); select(0); return; }
-  if (e.key === "End") { e.preventDefault(); select(n - 1); return; }
-  if (cur < 0) return;
-  if (e.key === "Enter" || (e.key === " " && t.classList && t.classList.contains("card"))) { e.preventDefault(); activate(cur); return; }
-  if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); openCardMenu(cur); }
+  const run = {
+    r: doRoll, p: () => changeRoll(-1), n: () => changeRoll(1), h: openPast, "?": showShortcuts,
+    "/": () => { D.search.focus(); D.search.select(); },
+  }[e.key.toLowerCase()];
+  if (run) { e.preventDefault(); if (!e.repeat) run(); return; }
+  if (!shownItems().length) return;
+  const by = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -S.cols, ArrowDown: S.cols, Home: -Infinity, End: Infinity }[e.key];
+  if (by === undefined) return;
+  e.preventDefault();
+  if (!onCard) setCurrent(S.current, true);
+  else if (S.view === "feed" && isFinite(by)) setCurrent(feedNeighbour(e.key), true);
+  else setCurrent(S.current + by, true);
 }
 
-/* ================================================================== login */
+function onLayerKey(e, top, typing) {
+  if (e.key === "Tab") { trapTab(e, top.node); return; }
+  if (e.key === "Escape") {
+    e.preventDefault();
+    const no = $(".ask [data-no]", top.node); // a question goes first
+    if (no) no.click(); else closeLayer(top);
+    return;
+  }
+  if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+  const by = { n: 1, p: -1 }[e.key.toLowerCase()];
+  if (top.go && by) { top.go(by); return; }
+  const items = $$("button.item, a.item", top.node), at = items.indexOf(e.target);
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 }[e.key];
+  if (at < 0 || !items[to]) return;
+  e.preventDefault();
+  items[to].focus();
+}
+
+function showShortcuts() { sheet({ title: "Keyboard shortcuts", body: shortcutsHTML() }); }
+
+/* =================================================================== login */
 
 function showLogin() {
+  while (layers.length) closeLayer(topLayer());
   D.app.hidden = true;
   D.login.hidden = false;
-  while (layers.length) closeTopLayer();
-  D.app.inert = false;
-  clearTimeout(S.pollTimer);
-  setTimeout(() => D.loginPassword.focus(), 50);
+  clearTimeout(pollTimer);
+  D.password.focus();
 }
 
 async function submitLogin(e) {
   e.preventDefault();
-  D.loginError.textContent = "";
-  const btn = $("button", D.loginForm);
-  btn.disabled = true;
-  btn.textContent = "Checking…";
+  const error = $("#login-error"), button = $("button", D.login);
+  error.textContent = "";
+  button.disabled = true;
   try {
-    await api("POST", "/api/login", { password: D.loginPassword.value });
-    D.loginPassword.value = "";
+    await api("POST", "/api/login", { password: D.password.value });
+    D.password.value = "";
     D.login.hidden = true;
     await boot();
   } catch (err) {
-    D.loginError.textContent = err.status === 401 ? "Wrong password." : err.message;
-    D.loginPassword.select();
+    error.textContent = err.status === 401 ? "Wrong password." : err.message;
+    D.password.select();
   } finally {
-    btn.disabled = false;
-    btn.textContent = "Unlock";
+    button.disabled = false;
   }
 }
 
 /* =================================================================== boot */
 
 const ACTIONS = {
-  "toggle-case": () => setCase(S.filters.ignore_case),
-  "toggle-video": () => setKind("video", !S.filters.video),
-  "toggle-audio": () => setKind("audio", !S.filters.audio),
-  "clear-filters": () => { resetFilters(); D.search.focus(); },
+  skip: () => { if (shownItems().length) setCurrent(S.current, true); else $("button", D.empty).focus(); },
+  "clear-search": () => { setFilters({ query: "" }); D.search.focus(); },
+  case: () => setFilters({ ignore_case: !S.filters.ignore_case }),
   "prev-roll": () => changeRoll(-1),
   "next-roll": () => changeRoll(1),
-  "prev-page": () => changePage(-1),
-  "next-page": () => changePage(1),
-  "roll-info": () => showRollInfo(),
-  layout: (b) => openLayoutPicker(b),
-  roll: () => doRoll(),
-  "feed-retry": () => { if (F) { F.failed = false; showFeedFoot(""); maybeLoadMore(); } },
-  settings: () => openSettings(),
-  filters: () => openFilters(),
+  roll: doRoll,
+  past: openPast,
+  filters: openFilters,
+  settings: openSettings,
+  undo: undoRemoval,
+  "feed-retry": retryFeed,
 };
 
-function setPlaceholder() {
-  D.search.placeholder = isPhone() ? "Search" : "Search titles and folders";
-}
-
 function bindDom() {
-  Object.assign(D, {
-    app: $("#app"), topbar: $("#topbar"), main: $("#main"), grid: $("#grid"), empty: $("#empty"), dock: $("#dock"),
-    emptyTitle: $("#empty-title"), emptyText: $("#empty-text"), emptyAction: $("#empty-action"),
-    search: $("#search"), layer: $("#layer"), toast: $("#toast"),
-    feed: $("#feed"), feedFoot: $("#feed-foot"),
-    login: $("#login"), loginForm: $("#login-form"), loginPassword: $("#login-password"), loginError: $("#login-error"),
-    filterSheet: null,
-  });
   hydrateIcons(document.body);
-  setPlaceholder();
-
   document.addEventListener("click", (e) => {
     const b = e.target.closest("[data-act]");
-    if (!b || b.disabled) return;
-    const fn = ACTIONS[b.dataset.act];
-    if (fn) fn(b);
+    if (b) ACTIONS[b.dataset.act]();
   });
+  document.addEventListener("keydown", onKey);
 
-  D.search.addEventListener("input", () => {
-    S.filters.query = D.search.value;
-    syncFilterUI();
-    refreshCount();
-    feedFiltersChanged();
-  });
+  D.search.addEventListener("input", () => setFilters({ query: D.search.value }));
   // Phones: the dock would ride on top of the keyboard while typing.
-  D.search.addEventListener("focus", () => { if (isPhone()) { document.body.classList.add("searching"); syncBottomHeight(); } });
+  D.search.addEventListener("focus", () => { document.body.classList.add("searching"); syncBottomHeight(); });
   D.search.addEventListener("blur", () => { document.body.classList.remove("searching"); syncBottomHeight(); });
-  D.loginForm.addEventListener("submit", submitLogin);
+  for (const kind of ["video", "audio"]) D[kind].addEventListener("change", () => setKind(kind, D[kind].checked));
+  D.cards.addEventListener("change", () => chooseCards(D.cards.value));
+  D.login.addEventListener("submit", submitLogin);
 
+  const indexOf = (e) => { const card = e.target.closest(".card"); return card ? Number(card.dataset.index) : -1; };
+  let pressed = 0, pressTimer = 0, pressStart = null; // a long press opens the menu, too
+  const afterPress = () => Date.now() - pressed < 800;
+  D.main.addEventListener("focusin", (e) => { const i = indexOf(e); if (i >= 0 && i !== S.current) setCurrent(i); });
   D.main.addEventListener("click", (e) => {
-    const card = e.target.closest(".card");
-    if (!card) return;
-    const index = Number(card.dataset.index);
-    if (e.target.closest(".more")) { openCardMenu(index); return; }
-    if (Date.now() - lastLongPress < 800) return;
-    if (isTouch || e.detail >= 2) { activate(index); return; }
-    select(index);
+    const i = indexOf(e);
+    if (i < 0 || afterPress()) return;
+    const more = e.target.closest(".more");
+    if (more) { const r = more.getBoundingClientRect(); openCardMenu(i, { x: r.left, y: r.bottom + 4 }); }
+    else if (e.target.closest(".open")) activate(i);
   });
-  D.main.addEventListener("dblclick", (e) => { if (!isTouch) e.preventDefault(); });
   D.main.addEventListener("contextmenu", (e) => {
-    const card = e.target.closest(".card");
-    if (!card) return;
+    const i = indexOf(e);
+    if (i < 0) return;
     e.preventDefault();
-    if (Date.now() - lastLongPress < 800) return; // the long-press already opened it
-    openCardMenu(Number(card.dataset.index));
+    if (!afterPress()) openCardMenu(i, e.pointerType === "mouse" ? { x: e.clientX, y: e.clientY } : undefined);
   });
-  // Long-press on touch opens the card menu.
-  let lastLongPress = 0, pressTimer = 0, pressStart = null;
   D.main.addEventListener("touchstart", (e) => {
-    const card = e.target.closest(".card");
-    if (!card || e.touches.length !== 1 || e.target.closest(".more")) return;
-    pressStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    const i = indexOf(e);
+    if (i < 0 || e.touches.length !== 1 || e.target.closest(".more, .gone")) return;
+    pressStart = e.touches[0];
     pressTimer = setTimeout(() => {
-      pressTimer = 0;
-      lastLongPress = Date.now();
+      pressed = Date.now();
       if (navigator.vibrate) navigator.vibrate(10);
-      openCardMenu(Number(card.dataset.index));
+      openCardMenu(i);
     }, 500);
   }, { passive: true });
-  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = 0; };
+  const cancelPress = () => clearTimeout(pressTimer);
   D.main.addEventListener("touchmove", (e) => {
-    if (!pressStart) return;
     const p = e.touches[0];
-    if (Math.abs(p.clientX - pressStart.x) > 8 || Math.abs(p.clientY - pressStart.y) > 8) cancelPress();
+    if (pressStart && Math.hypot(p.clientX - pressStart.clientX, p.clientY - pressStart.clientY) > 8) cancelPress();
   }, { passive: true });
-  D.main.addEventListener("touchend", (e) => {
-    cancelPress();
-    if (Date.now() - lastLongPress < 800) e.preventDefault();
-  });
+  D.main.addEventListener("touchend", (e) => { cancelPress(); if (afterPress()) e.preventDefault(); });
   D.main.addEventListener("touchcancel", cancelPress);
 
-  document.addEventListener("keydown", onKey);
   let lastWidth = window.innerWidth;
   window.addEventListener("resize", debounce(() => {
-    setPlaceholder();
-    renderChrome();
+    syncBottomHeight();
     // Safari resizes the window height while its toolbar slides during a scroll: the feed
     // ignores that (re-anchoring would stop the flick); width changes re-deal the columns.
     const widthChanged = window.innerWidth !== lastWidth;
     lastWidth = window.innerWidth;
-    if (S.view === "feed") { if (widthChanged) relayoutFeed(); }
-    else if (S.roll && S.roll.items.length) fitGrid();
+    // A phone's keyboard takes height, too: the cards keep their size while typing.
+    const typing = isTouch && document.activeElement === D.search;
+    if (S.view === "feed") { if (widthChanged) relayoutFeed(); } else if (widthChanged || !typing) fitGrid();
   }, 80));
+  phoneQuery.addEventListener("change", () => { while (layers.length && layers.some((l) => l.node.contains(D.filters))) closeLayer(topLayer()); });
   window.addEventListener("scroll", () => {
-    if (S.view !== "feed" || !F) return;
+    if (!F) return;
     F.scrolledAt = performance.now();
     feedTouched();
     maybeLoadMore();
@@ -2412,38 +2010,49 @@ function bindDom() {
   }, { passive: true });
   // Activity keeps the feed alive; media events don't bubble, so listen while capturing.
   for (const type of ["pointerdown", "keydown", "timeupdate"]) document.addEventListener(type, feedTouched, { capture: true, passive: true });
-  window.addEventListener("pagehide", () => saveFeed());
+  window.addEventListener("pagehide", () => { saveFeed(); commitRemoval(); });
   window.addEventListener("pageshow", (e) => { if (e.persisted) feedResume(); });
-  document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "hidden") { saveFeed(); return; }
-    if (document.visibilityState === "visible" && S.server) {
-      feedResume();
-      await refreshState();
-      if (S.view === "feed") renderChrome();
-      else if (linksStale()) await loadRoll(S.roll.index, { keepPage: true });
-      else if (!S.roll) render(); else renderChrome();
-    }
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { saveFeed(); commitRemoval(); return; }
+    feedResume();
+    poll();
   });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme(S.settings.theme));
+  window.addEventListener("online", poll);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
 }
 
 async function boot() {
-  const auth = await api("GET", "/api/auth").catch(() => null);
-  if (!auth) { D.app.hidden = false; showEmpty("offline"); return; }
-  if (auth.required && !auth.ok) { showLogin(); return; }
-  D.login.hidden = true;
+  try {
+    const auth = await api("GET", "/api/auth");
+    if (auth.required && !auth.ok) { showLogin(); return; }
+    S.server = await api("GET", "/api/state");
+  } catch {
+    D.app.hidden = false;
+    D.app.classList.add("bare"); // no controls that could not do anything
+    showEmpty("offline");
+    failures += 1;
+    schedulePoll();
+    return;
+  }
+  S.settings = { ...S.server.settings };
+  applyTheme();
+  applyDetails();
+  fillCardChoice();
+  D.app.classList.remove("bare");
   D.app.hidden = false;
-  const srv = await refreshState({ quiet: false });
-  if (!srv) return;
-  const st = S.settings;
-  S.filters = { query: S.filters.query || "", ignore_case: st.ignore_case !== false, video: st.filter_video !== false, audio: st.filter_audio !== false };
-  if (!S.filters.video && !S.filters.audio) S.filters.video = S.filters.audio = true;
-  syncFilterUI();
-  S.matched = null;
-  S.view = storeGet("view") === "feed" ? "feed" : "grid";
-  if (srv.rolls > 0) await loadRoll(srv.rolls - 1); else render();
-  if (S.view === "feed") startFeed({ boot: true });
-  refreshCount();
+  step = (history.state && history.state.layer) || 0;
+  const q = new URLSearchParams(location.search);
+  if (q.size) {
+    await readAddress();
+  } else {
+    const st = S.settings;
+    setFilters({ ignore_case: st.ignore_case !== false, video: st.filter_video !== false || st.filter_audio === false, audio: st.filter_audio !== false });
+    if (storeGet("view") === "feed") { S.view = "feed"; startFeed({ boot: true }); renderChrome(); }
+    else if (S.server.rolls) await loadRoll(-1);
+    else render();
+  }
+  if (q.has("settings")) openSettings();
+  schedulePoll();
 }
 
 if ("scrollRestoration" in history) history.scrollRestoration = "manual";
