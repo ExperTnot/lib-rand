@@ -1396,6 +1396,7 @@ function feedRunway() {
 function maybeLoadMore() {
   if (!F || !S.server) return;
   trimFeed();
+  closeGap();
   if (F.pending.length && F.waiting && feedRunway() < window.innerHeight * FEED_RUNWAY) placeReady();
   if (F.loading || F.failed || F.pending.length >= FEED_PENDING) return;
   if (F.placed.length && feedRunway() > window.innerHeight * (FEED_AHEAD - 1)) return;
@@ -1544,6 +1545,7 @@ function buildColumns() {
     F.cols.push(col);
   }
   F.h = F.cols.map(() => 0);
+  F.gapAbove = 0;
   measureColumns();
   F.anchorW = D.feed.clientWidth;
   // Fewer screens of images with more columns: each screen shows more cards.
@@ -1755,10 +1757,21 @@ function trimFeed() {
     }
     spacer.style.height = `${Math.max(0, heights[i])}px`;
   });
+  F.gapAbove = Math.max(0, Math.min(...heights));
   syncColumnHeights();
   F.els.forEach((node, j) => { node.dataset.index = j; });
   marked = null;
   setCurrent(S.current - FEED_TRIM);
+}
+
+/* Scrolled back up to where cards were let go: the oldest card left becomes the top. */
+function closeGap() {
+  const gap = F.gapAbove, y = window.scrollY;
+  if (y >= gap) return;
+  F.gapAbove = 0;
+  for (const spacer of $$(".feed-spacer", D.feed)) spacer.style.height = `${Math.max(0, parseFloat(spacer.style.height) - gap)}px`;
+  F.h = F.h.map((h) => h - gap);
+  window.scrollTo({ top: Math.max(0, y - gap) });
 }
 
 const isCard = (node) => node && node.classList.contains("card");
