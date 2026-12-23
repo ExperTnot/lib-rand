@@ -209,12 +209,6 @@ impl FeedOrder {
         &self.pool
     }
 
-    /// Continues the same shuffle over a changed pool.
-    pub fn set_pool(&mut self, pool: impl Into<Arc<[MediaItem]>>) {
-        self.pool = pool.into();
-        self.sorted = None;
-    }
-
     /// Up to `limit` items of `cycle` that come after the key `after` (from the start of
     /// the cycle when `None` or empty).
     pub fn page(&mut self, cycle: u64, after: Option<&str>, limit: usize) -> FeedPage {

@@ -183,10 +183,11 @@ function setOnline(online) {
   renderChrome();
 }
 
-/* Every second during a scan, else every 30; without a connection after 2, 4, 8, … seconds. */
+/* Every second during a scan, else every 30; without a connection after 2, 4, 8, … seconds.
+   Not while nobody sees the page: showing it asks at once. */
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (!D.login.hidden) return;
+  if (!D.login.hidden || document.hidden) return;
   const scanning = S.server && S.server.scan.running;
   pollTimer = setTimeout(poll, failures ? Math.min(30, 2 ** failures) * 1000 : scanning ? 1000 : 30000);
 }

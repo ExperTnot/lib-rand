@@ -1,5 +1,6 @@
 //! Search queries over titles and paths, and the filters they are part of.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::compat::is_space;
@@ -133,15 +134,15 @@ impl Filters {
         Ok(self.select(&items).cloned().collect())
     }
 
-    /// How many library items these filters let through.
-    pub fn count(&self, library: &Library) -> Result<u64, LibraryError> {
+    /// How many library items these filters let through; `counts` has all of them by kind.
+    pub fn count(
+        &self,
+        library: &Library,
+        counts: &BTreeMap<Kind, u64>,
+    ) -> Result<u64, LibraryError> {
         if self.parsed_query().is_empty() {
-            let counts = library.kind_counts()?;
-            return Ok(self
-                .kinds()
-                .iter()
-                .filter_map(|kind| counts.get(kind))
-                .sum());
+            let kinds = self.kinds();
+            return Ok(kinds.iter().filter_map(|kind| counts.get(kind)).sum());
         }
         Ok(self.select(&library.items()?).count() as u64)
     }

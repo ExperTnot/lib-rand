@@ -24,6 +24,7 @@ use crate::settings;
 
 pub async fn state(State(app): State<Arc<App>>) -> Reply {
     reply(move || {
+        let kinds = app.library.kind_counts()?;
         let folder = |path: &String| {
             json!({ "path": app.root.relative(path), "exists": Path::new(path).is_dir() })
         };
@@ -31,8 +32,8 @@ pub async fn state(State(app): State<Arc<App>>) -> Reply {
             "version": env!("CARGO_PKG_VERSION"),
             "settings": settings::all(&app.settings),
             "folders": app.folders().iter().map(folder).collect::<Vec<_>>(),
-            "total": app.library.total_count()?,
-            "kinds": app.library.kind_counts()?,
+            "total": kinds.values().sum::<u64>(),
+            "kinds": kinds,
             "rolls": app.history.lock().batches().len(),
             "scan": app.scanner.status(),
             "ffmpeg": app.thumbs.tools().0.is_some(),
@@ -95,8 +96,9 @@ impl From<FiltersBody> for Filters {
 pub async fn count(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply {
     let filters = Filters::from(filters);
     reply(move || {
-        let matched = filters.count(&app.library)?;
-        Ok(json!({ "matched": matched, "total": app.library.total_count()? }))
+        let kinds = app.library.kind_counts()?;
+        let matched = filters.count(&app.library, &kinds)?;
+        Ok(json!({ "matched": matched, "total": kinds.values().sum::<u64>() }))
     })
     .await
 }

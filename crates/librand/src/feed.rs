@@ -92,7 +92,9 @@ impl Deck {
             return;
         };
         feed.model.set_pool_len(pool.len());
-        feed.order.lock().set_pool(pool);
+        // Not changed in place: a page of the old one may be on its way.
+        let order = FeedOrder::new(pool, feed.model.seed());
+        feed.order = Arc::new(Mutex::new(order));
         feed.fetching = None; // a page of the old pool
         self.pump(cx);
         cx.notify();
@@ -205,7 +207,7 @@ impl Deck {
                 if feed.model.add_page(page, &ratios) {
                     feed.nothing = false;
                     this.pump(cx);
-                } else if !feed.order.lock().pool().is_empty() {
+                } else if feed.model.pool_len() > 0 {
                     this.fetch(cx); // the cycle ended exactly with the last page
                 } else if feed.model.count() == 0 {
                     feed.nothing = true;

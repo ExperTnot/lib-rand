@@ -1,7 +1,7 @@
 //! Players the user added, and the form for one of them on the page of the settings.
 
 use gpui_kit::{
-    AnyElement, App, Context, Entity, IntoElement, SharedString, Window,
+    AnyElement, App, Context, Entity, IntoElement, SharedString, Task, Window,
     base::input::{InputEvent, InputState},
     component::{h_flex, input::Input, v_flex},
     div,
@@ -33,6 +33,7 @@ pub(super) struct PlayerForm {
     program: Entity<InputState>,
     arguments: Entity<InputState>,
     missing: bool,
+    search: Option<Task<()>>,
     /// What was in the fields when it was opened.
     opened: [SharedString; 3],
     /// The settings were to be closed although something here is not stored yet.
@@ -112,8 +113,20 @@ impl SettingsPage {
                 if let (InputEvent::Change, Some(form)) = (event, &mut this.player) {
                     form.unsaved = false;
                     let program = form.program(cx);
-                    form.missing =
-                        !program.is_empty() && resolve_tool(&program, &program).is_none();
+                    let missing = cx.background_spawn(async move {
+                        !program.is_empty() && resolve_tool(&program, &program).is_none()
+                    });
+                    // Takes the place of the search before it.
+                    form.search = Some(cx.spawn(async move |this, cx| {
+                        let missing = missing.await;
+                        // Fails only when the dialog is gone.
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(form) = &mut this.player {
+                                form.missing = missing;
+                                cx.notify();
+                            }
+                        });
+                    }));
                     cx.notify();
                 }
             })
@@ -126,6 +139,7 @@ impl SettingsPage {
             program: field(cmd.first().cloned().unwrap_or_default(), EXAMPLE),
             arguments: field(join_args(cmd.get(1..).unwrap_or_default()), "--fullscreen"),
             missing: false,
+            search: None,
             opened: Default::default(),
             unsaved: false,
         };

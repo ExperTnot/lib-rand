@@ -79,7 +79,7 @@ impl Backend {
         Ok(Counts {
             total: kinds.values().sum(),
             videos: kinds.get(&Kind::Video).copied().unwrap_or_default(),
-            matched: filters.count(&self.library)?,
+            matched: filters.count(&self.library, &kinds)?,
         })
     }
 

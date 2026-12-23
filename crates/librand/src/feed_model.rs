@@ -148,6 +148,17 @@ impl FeedModel {
         &self.cursor
     }
 
+    #[must_use]
+    pub fn seed(&self) -> &str {
+        &self.seed
+    }
+
+    /// How many items there are to show.
+    #[must_use]
+    pub fn pool_len(&self) -> usize {
+        self.pool_len
+    }
+
     pub fn set_pool_len(&mut self, len: usize) {
         self.pool_len = len;
     }

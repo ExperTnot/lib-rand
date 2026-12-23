@@ -240,7 +240,12 @@ fn memory_and_database_agree() {
         (select("SO | a", true, true), 2),
         (select("SO | a", false, true), 1),
     ] {
-        assert_eq!(filters.count(&library).unwrap(), expected);
+        assert_eq!(
+            filters
+                .count(&library, &library.kind_counts().unwrap())
+                .unwrap(),
+            expected
+        );
         assert_eq!(filters.pool(&library).unwrap().len() as u64, expected);
     }
 }
@@ -627,7 +632,7 @@ fn feed_pages_by_key_and_survives_pool_changes() {
     assert_eq!(all.iter().collect::<HashSet<_>>().len(), 10);
     let gone = rest.items[0].1.id;
     let left: Vec<MediaItem> = (0..10).filter(|&id| id != gone).map(item).collect();
-    order.set_pool(left);
+    let mut order = FeedOrder::new(left, "seed");
     assert_eq!(
         ids(&order.page(0, Some(&cursor), 100).items),
         ids(&rest.items[1..])
