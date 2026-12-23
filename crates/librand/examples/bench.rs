@@ -44,6 +44,9 @@ enum What {
     Feed {
         #[arg(long, default_value_t = 30)]
         seconds: u64,
+        /// Pixels per scroll step; 700 is about a page
+        #[arg(long, default_value_t = 40)]
+        step: u16,
         #[command(flatten)]
         places: Args,
     },
@@ -124,7 +127,7 @@ fn report(what: &str, mut times: Vec<Duration>) {
     );
 }
 
-async fn scroll_feed(mut cx: AsyncApp, window: AnyWindowHandle, seconds: u64) -> Step {
+async fn scroll_feed(mut cx: AsyncApp, window: AnyWindowHandle, seconds: u64, step: u16) -> Step {
     pause(&cx, 2000).await;
     println!("memory at the start: {:.0} MB", memory());
     let (started, mut noted) = (Instant::now(), 0);
@@ -132,7 +135,7 @@ async fn scroll_feed(mut cx: AsyncApp, window: AnyWindowHandle, seconds: u64) ->
     while started.elapsed() < Duration::from_secs(seconds) {
         let frame = Instant::now();
         cx.update_window(window, |_, window, cx| {
-            let step = ScrollDelta::Pixels(point(px(0.0), px(-40.0)));
+            let step = ScrollDelta::Pixels(point(px(0.0), px(-f32::from(step))));
             window.scroll("feed", step, cx);
         })?;
         frames.push(frame.elapsed());
@@ -148,7 +151,7 @@ async fn scroll_feed(mut cx: AsyncApp, window: AnyWindowHandle, seconds: u64) ->
         noted = second;
         pause(&cx, 7).await;
     }
-    println!("scrolled {} pixels", frames.len() * 40);
+    println!("scrolled {} pixels", frames.len() * usize::from(step));
     // Each step draws two frames: before the event and after it.
     report("a scroll step", frames);
     Ok(())
@@ -201,11 +204,15 @@ fn main() -> Step {
             copies,
             places,
         } => fill(&media, copies, &places),
-        What::Feed { seconds, places } => {
+        What::Feed {
+            seconds,
+            step,
+            places,
+        } => {
             let backend = open(&places)?;
             backend.forget_feed();
             drive(backend, USUAL, move |cx, window| {
-                scroll_feed(cx, window, seconds)
+                scroll_feed(cx, window, seconds, step)
             });
             Ok(())
         }

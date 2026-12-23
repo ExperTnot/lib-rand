@@ -42,6 +42,9 @@ pub trait Arrangement {
     fn select(&mut self, index: Option<usize>);
 }
 
+/// How far beyond the view the feed builds cards, in views.
+const NEAR: f32 = 0.25;
+
 pub enum Content {
     Page(Page),
     Feed(Box<Feed>),
@@ -365,25 +368,35 @@ impl Deck {
             self.images.update(cx, |images, cx| images.keep(&live, cx));
             self.live = live;
         }
-        let drawn = shown.into_iter().map(|index| {
+        // The feed fetches pictures from further away than it builds cards. A roll is small.
+        let margin = area.size.height * NEAR;
+        let top = px(self.top() as f32);
+        let (from, to) = (top - margin, top + area.size.height + margin);
+        let is_feed = matches!(self.content, Content::Feed(_));
+        let too_far = |card: &Bounds<Pixels>| is_feed && (card.bottom() < from || card.top() > to);
+        let drawn = shown.into_iter().filter_map(|index| {
             let (item, bounds) = (cards.item(index), cards.bounds(index));
             let size = bounds.size.to_device_pixels(window.scale_factor());
             let target = Target::new(size, fit);
-            Card {
+            let (image, length) = self.images.update(cx, |images, cx| {
+                (images.show(item, target, cx), images.length(item, cx))
+            });
+            if too_far(&bounds) {
+                return None;
+            }
+            let card = Card {
                 index,
                 item,
                 roots: &self.roots,
                 bounds,
-                image: self
-                    .images
-                    .update(cx, |images, cx| images.show(item, target, cx)),
-                length: self.images.update(cx, |images, cx| images.length(item, cx)),
+                image,
+                length,
                 fit,
                 details: self.details,
                 selected: cards.selected() == Some(index),
                 gone: self.gone.get(&item.id).copied(),
-            }
-            .render(cx)
+            };
+            Some(card.render(cx))
         });
         let content = div()
             .relative()

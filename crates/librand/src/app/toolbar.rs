@@ -313,7 +313,9 @@ fn scan_line(cx: &App) -> impl IntoElement + use<> {
                 .bg(palette(cx).accent)
                 .with_animation(
                     "scan",
-                    Animation::new(Duration::from_millis(1600)).repeat(),
+                    Animation::new(Duration::from_millis(1600))
+                        .repeat()
+                        .with_max_fps(30.0),
                     |chunk, progress| chunk.left(relative(progress * 1.25 - 0.25)),
                 ),
         )
