@@ -17,12 +17,12 @@ that deprioritizes anything you have seen recently. Cross-platform
   filter chips. A counter shows how many items match; the ✕ button (or Esc)
   clears everything. The randomizer only rolls from media that matches.
 - **Dynamic thumbnail grid** — layouts of 1, 2, 4, 6, 9, 12, 16, 20, 30, 48
-  items per page, picked from the layout button or **View ▸ Layout**. Cards
-  keep a 16:9 shape and the roll is fitted to the window; in a tall window a
-  wide layout turns on its side (2×3 shows as 3 rows of 2) when that gives
-  bigger cards. Titles and folders sit on the thumbnail; file type and size
-  appear on hover (configurable in Settings ▸ Appearance) and the ⋯ button
-  opens the card menu. Keyboard: arrows move the selection, Enter plays,
+  items per page, picked from the layout button or **View ▸ Layout**. The
+  rows and columns follow the window: the app uses whichever arrangement gives
+  the biggest cards, and lets them stretch between 4:3 and 2:1 to fill the
+  space. Very small windows scroll. Titles and folders sit on the thumbnail;
+  file type and size appear on hover (configurable in Settings ▸ Appearance)
+  and the ⋯ button opens the card menu. Keyboard: arrows move the selection, Enter plays,
   Ctrl+C copies the path, the menu key opens the card menu.
 - **Feed** — **Layout ▸ Feed** shows an endless shuffle of everything that
   matches the search and filters, in columns that follow the window width.

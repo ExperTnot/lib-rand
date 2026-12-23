@@ -190,7 +190,7 @@ main {
 /* -------------------------------------------------------------------- cards */
 
 .card {
-  position: relative; aspect-ratio: 16 / 9; overflow: hidden;
+  position: relative; aspect-ratio: var(--card-ratio, 16 / 9); overflow: hidden;
   border-radius: var(--radius); background: var(--raised);
   cursor: pointer; outline: none;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;

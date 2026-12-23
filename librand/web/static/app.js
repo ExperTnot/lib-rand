@@ -54,7 +54,6 @@ function hydrateIcons(root) {
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-const TIMES = "×";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 function el(html) {
@@ -389,8 +388,6 @@ function resetFilters(quiet = false) {
 
 /* ================================================================= layout */
 
-const presetText = (r, c) => `${r}${TIMES}${c}`;
-
 /* The roll on screen keeps its own layout; the setting is the layout for new rolls. */
 function shownLayout() {
   if (S.roll) return { rows: S.roll.rows, cols: S.roll.cols };
@@ -399,22 +396,14 @@ function shownLayout() {
 function newRollLayout() { return { rows: S.settings.grid_rows || 2, cols: S.settings.grid_cols || 3 }; }
 const fixedMemory = () => S.settings.layout_memory === "creation";
 
-/* On a portrait phone a wide layout is turned on its side (2×3 shows as 3 rows of 2),
-   so cards stay large. Same presets, same item count. */
 function isPortraitPhone() {
   return window.innerWidth < 700 && window.innerHeight > window.innerWidth;
-}
-
-function displayGrid(layout = shownLayout()) {
-  const { rows, cols } = layout;
-  if (isPortraitPhone() && cols > rows) return { rows: cols, cols: rows };
-  return { rows, cols };
 }
 
 function layoutLabel() {
   if (S.view === "feed") return "Feed";
   const l = fixedMemory() ? newRollLayout() : shownLayout();
-  return presetText(l.rows, l.cols);
+  return String(l.rows * l.cols);
 }
 
 function openLayoutPicker(anchor) {
@@ -425,8 +414,7 @@ function openLayoutPicker(anchor) {
   if (!isPhone()) {
     popover(anchor, [
       ...presets.map(([r, c]) => ({
-        label: `${r} ${TIMES} ${c}`,
-        hint: String(r * c),
+        label: String(r * c),
         checked: grid && r === cur.rows && c === cur.cols,
         action: () => pickPreset(r, c),
       })),
@@ -435,19 +423,17 @@ function openLayoutPicker(anchor) {
     ]);
     return;
   }
-  const portrait = isPortraitPhone();
+  const room = gridRoom();
   const tiles = presets.map(([r, c]) => {
-    const shown = displayGrid({ rows: r, cols: c });
-    const cells = "<i></i>".repeat(r * c);
+    const n = r * c;
+    const fit = fitCards(room, n);
+    const rows = Math.min(fit.rows, 10); // more would not be visible in so small a picture
     const on = grid && r === cur.rows && c === cur.cols;
-    return `<button class="preset" type="button" data-r="${r}" data-c="${c}" aria-pressed="${on}" aria-label="${r} by ${c}">
-      <span class="mini" style="grid-template-columns:repeat(${shown.cols},1fr);grid-template-rows:repeat(${shown.rows},1fr)">${cells}</span>
-      <b>${presetText(r, c)}</b><small>${plural(r * c, "item")}</small></button>`;
+    return `<button class="preset" type="button" data-r="${r}" data-c="${c}" aria-pressed="${on}" aria-label="${plural(n, "item")}">
+      <span class="mini" style="gap:${rows > 6 ? 1 : 2}px;grid-template-columns:repeat(${fit.cols},1fr);grid-template-rows:repeat(${rows},1fr)">${"<i></i>".repeat(Math.min(n, rows * fit.cols))}</span>
+      <b>${n}</b></button>`;
   }).join("");
-  const notes = [
-    portrait ? "Wide layouts are shown on their side in portrait so the cards stay big." : "",
-    fixedMemory() ? "Fixed layouts: this applies to new rolls." : "",
-  ].filter(Boolean).map((t) => `<p class="note">${esc(t)}</p>`).join("");
+  const notes = fixedMemory() ? '<p class="note">Fixed layouts: this applies to new rolls.</p>' : "";
   const feedTile = `<button class="preset" type="button" data-feed-view aria-pressed="${!grid}" aria-label="Feed, endless scrolling">
       <span class="mini feed-mini">${icon("feed")}</span><b>Feed</b><small>endless</small></button>`;
   const s = sheet({ title: "Layout", body: `<div class="presets">${tiles}${feedTile}</div>${notes}`, focus: '.preset[aria-pressed="true"]' });
@@ -475,7 +461,7 @@ async function changeLayout(rows, cols) {
     render();
   }
   renderChrome();
-  if (fixed && S.roll) toast(`New rolls will use ${presetText(rows, cols)}.`, 2200);
+  if (fixed && S.roll) toast(`New rolls will show ${plural(rows * cols, "item")}.`, 2200);
   try {
     await api("POST", "/api/layout", { rows, cols, batch: S.roll ? S.roll.index : -1 });
   } catch (err) { fail(err); }
@@ -506,28 +492,48 @@ function syncBottomHeight() {
   document.documentElement.style.setProperty("--bottom-h", `${h}px`);
 }
 
-/* Size cards so the whole page fits the viewport, like the desktop grid. Cards are
-   16:9 with the title on the image, so a card is exactly width × 9/16 tall. */
+/* The space the grid may use, and the smallest card that is still usable in it. */
+function gridRoom() {
+  const cs = getComputedStyle(D.main);
+  return {
+    w: D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+    h: window.innerHeight - D.topbar.offsetHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom),
+    gap: parseFloat(getComputedStyle(D.grid).rowGap) || 6,
+    min: isPortraitPhone() ? 150 : 112,
+  };
+}
+
+/* The rows and columns that make `count` cards biggest. Cards may be anything from 4:3 to
+   2:1; a part-empty last row must make them 25% bigger. When not even the smallest card
+   fits, the grid fills the width and scrolls. Same rule as layout.rs in librand-core. */
+function fitCards({ w, h, gap, min }, count) {
+  const cell = (room, n) => (room - gap * (n - 1)) / n;
+  const maxCols = Math.min(count, Math.max(1, Math.floor((w + gap) / (min + gap))));
+  let best = null;
+  for (let cols = 1; cols <= maxCols; cols++) {
+    const rows = Math.ceil(count / cols);
+    const cw = cell(w, cols), ch = cell(h, rows);
+    const cardW = Math.min(cw, ch * 2), cardH = Math.min(ch, cw * 3 / 4);
+    if (cardW < min) continue;
+    const score = cardW * cardH * (count % cols ? 1 : 1.25);
+    if (!best || score > best.score) best = { score, cols, rows, cardW, cardH };
+  }
+  if (best) return best;
+  // A single row that is too flat for its cards stays as small as allowed.
+  const cardW = maxCols === count ? Math.min(min, cell(w, maxCols)) : cell(w, maxCols);
+  return { cols: maxCols, rows: Math.ceil(count / maxCols), cardW, cardH: cardW * 9 / 16 };
+}
+
+/* Size cards so the whole page fits the viewport. A short last page keeps the card size. */
 function fitGrid() {
   if (S.view === "feed") return;
-  const { rows, cols } = displayGrid();
-  const cs = getComputedStyle(D.main);
-  const mainW = D.main.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-  const gap = parseFloat(getComputedStyle(D.grid).rowGap) || 6;
-  const minCard = isPortraitPhone() ? 150 : 112;
-  const fitCols = Math.max(1, Math.min(cols, Math.floor((mainW + gap) / (minCard + gap))));
-  S.cols = fitCols;
-  D.grid.style.setProperty("--cols", fitCols);
-  if (fitCols < cols) { D.grid.style.setProperty("--grid-width", "100%"); return; }
-  const count = Math.min(pageItems().length || rows * cols, rows * cols);
-  const shownRows = Math.max(1, Math.ceil(count / cols));
-  const availH = window.innerHeight - D.topbar.offsetHeight
-    - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
-  const byWidth = (mainW - gap * (cols - 1)) / cols;
-  const byHeight = ((availH - gap * (shownRows - 1)) / shownRows) * 16 / 9;
-  const cardW = Math.max(minCard, Math.min(byWidth, byHeight));
-  const total = Math.min(mainW, cardW * cols + gap * (cols - 1));
-  D.grid.style.setProperty("--grid-width", `${Math.floor(total)}px`);
+  const room = gridRoom();
+  const count = Math.max(1, Math.min(capacity(), S.roll ? S.roll.items.length : capacity()));
+  const { cols, cardW, cardH } = fitCards(room, count);
+  S.cols = cols;
+  D.grid.style.setProperty("--cols", cols);
+  D.grid.style.setProperty("--card-ratio", cardW / cardH);
+  D.grid.style.setProperty("--grid-width", `${Math.floor(cardW * cols + room.gap * (cols - 1))}px`);
 }
 
 function cardHTML(item, index) {
@@ -680,10 +686,7 @@ function renderChrome() {
 
   bind("layout-text", (n) => { n.textContent = layoutLabel(); });
   bind("layout-btn", (b) => {
-    const shown = displayGrid();
-    const l = shownLayout();
-    const flipped = shown.rows !== l.rows;
-    b.title = `Layout${fixedMemory() ? " for new rolls" : ""}${flipped ? ` (shown as ${presetText(shown.rows, shown.cols)} in portrait)` : ""}`;
+    b.title = `Items per page${fixedMemory() ? " for new rolls" : ""}`;
     b.setAttribute("aria-label", `Layout ${layoutLabel()}`);
   });
 
@@ -781,7 +784,7 @@ function rollInfoHTML() {
       <dt>Match case</dt><dd>${i.ignore_case === false ? "On" : "Off"}</dd>
       <dt>Types</dt><dd>${esc(types || "—")}</dd>
       <dt>Randomness</dt><dd>${esc(i.randomness || "—")}</dd>
-      <dt>Layout</dt><dd>${esc(i.layout || presetText(S.roll.rows, S.roll.cols))}</dd>
+      <dt>Per page</dt><dd>${S.roll.rows * S.roll.cols}</dd>
       <dt>Pool</dt><dd>${i.pool_size != null ? `${fmtNum(i.pool_size)} matching items` : "—"}</dd>
       <dt>Rolled</dt><dd>${esc(i.rolled || "—")}</dd>
       ${S.roll.missing ? `<dt>Missing</dt><dd>${S.roll.missing} no longer in the library</dd>` : ""}
