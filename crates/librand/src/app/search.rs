@@ -6,7 +6,6 @@ use gpui_kit::{App, Context, Window};
 use librand_core::{Filters, Kind};
 
 use super::{MainWindow, View, feed_memory::Start, logged};
-use crate::feed_model::filters_key;
 
 /// Typing has to pause this long before the search runs.
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -39,8 +38,9 @@ impl MainWindow {
     pub(super) fn filters_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tasks.debounce = None;
         self.recount(cx);
-        let key = filters_key(&self.filters(cx));
-        if self.view == View::Feed && self.feed_key.as_ref().is_some_and(|shown| *shown != key) {
+        let filters = self.filters(cx);
+        let shown = self.feed_filters.as_ref();
+        if self.view == View::Feed && shown.is_some_and(|shown| *shown != filters) {
             tracing::info!("The filters changed: starting a new feed");
             self.start_feed(Start::Fresh, window, cx);
         }

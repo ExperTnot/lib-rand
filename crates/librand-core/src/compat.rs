@@ -49,7 +49,7 @@ fn trim_zeros(text: &str) -> &str {
 /// `value` rounded to four decimals.
 #[must_use]
 pub fn round4(value: f64) -> f64 {
-    format!("{value:.4}").parse().unwrap_or(value)
+    (value * 1e4).round() / 1e4
 }
 
 /// Lower-case hex digits, as keys and tokens are written.
@@ -277,97 +277,4 @@ fn numeric(value: &Value) -> (Option<f64>, Option<i128>) {
         .filter(|f| f.fract() == 0.0)
         .and_then(|f| format!("{f:.0}").parse().ok());
     (float, exact.or(whole))
-}
-
-/// How [`to_json`] lays out a document.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum JsonStyle {
-    /// Two-space indentation, non-ASCII text as is (`settings.json`).
-    Pretty,
-    /// One line, non-ASCII text escaped (`history.json`).
-    Ascii,
-}
-
-/// Serialises `value` exactly as the Python releases wrote it.
-#[must_use]
-pub fn to_json(value: &Value, style: JsonStyle) -> String {
-    let mut out = String::new();
-    write_value(&mut out, value, style, 0);
-    out
-}
-
-fn write_value(out: &mut String, value: &Value, style: JsonStyle, depth: usize) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(flag) => out.push_str(if *flag { "true" } else { "false" }),
-        Value::Number(number) => match number.as_f64().filter(|_| number.is_f64()) {
-            Some(float) => out.push_str(&float_repr(float)),
-            None => out.push_str(&number.to_string()),
-        },
-        Value::String(text) => write_text(out, text, style),
-        Value::Array(items) => {
-            out.push('[');
-            for (i, item) in items.iter().enumerate() {
-                write_break(out, style, depth + 1, i);
-                write_value(out, item, style, depth + 1);
-            }
-            write_end(out, style, depth, items.len());
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            for (i, (key, item)) in map.iter().enumerate() {
-                write_break(out, style, depth + 1, i);
-                write_text(out, key, style);
-                out.push_str(": ");
-                write_value(out, item, style, depth + 1);
-            }
-            write_end(out, style, depth, map.len());
-            out.push('}');
-        }
-    }
-}
-
-fn write_break(out: &mut String, style: JsonStyle, depth: usize, index: usize) {
-    match style {
-        JsonStyle::Pretty => {
-            out.push_str(if index > 0 { ",\n" } else { "\n" });
-            out.push_str(&"  ".repeat(depth));
-        }
-        JsonStyle::Ascii if index > 0 => out.push_str(", "),
-        JsonStyle::Ascii => {}
-    }
-}
-
-fn write_end(out: &mut String, style: JsonStyle, depth: usize, count: usize) {
-    if style == JsonStyle::Pretty && count > 0 {
-        out.push('\n');
-        out.push_str(&"  ".repeat(depth));
-    }
-}
-
-fn write_text(out: &mut String, text: &str, style: JsonStyle) {
-    out.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ' '..='~' => out.push(c),
-            '\0'..='\x1f' => push_escaped(out, c),
-            _ if style == JsonStyle::Ascii => push_escaped(out, c),
-            _ => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-fn push_escaped(out: &mut String, c: char) {
-    for unit in c.encode_utf16(&mut [0; 2]) {
-        out.push_str(&format!("\\u{unit:04x}"));
-    }
 }

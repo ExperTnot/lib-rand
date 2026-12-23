@@ -158,7 +158,7 @@ impl MainWindow {
         match view {
             View::Feed => self.start_feed(Start::Remembered, window, cx),
             View::Grid => {
-                self.feed_key = None;
+                self.feed_filters = None;
                 self.render_roll(cx);
             }
         }

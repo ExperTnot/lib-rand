@@ -13,10 +13,11 @@ use std::{
 use gpui_kit::{Bounds, Pixels, point, px};
 use librand_core::{
     FeedPage, Filters, Kind, MediaItem,
-    compat::{JsonStyle, is_truthy, round4, to_float, to_int, to_json},
+    compat::{round4, to_float, to_int},
     layout::{FEED_MAX_SHARE, GAP, Masonry, feed_columns},
 };
-use serde_json::{Map, Value, json};
+use serde::Deserialize as _;
+use serde_json::{Value, json};
 
 use crate::{
     actions::Direction,
@@ -438,13 +439,7 @@ impl FeedModel {
                 None => json!(-1),
             },
             "anchor_delta": anchor.map_or(0.0, |anchor| (anchor.delta * 10.0).round() / 10.0),
-            "key": filters_key(filters),
-            "filters": {
-                "query": filters.query,
-                "ignore_case": filters.ignore_case,
-                "audio": filters.audio,
-                "video": filters.video,
-            },
+            "filters": filters,
             "savedAt": last_active,
         }))
     }
@@ -555,18 +550,6 @@ impl Arrangement for FeedModel {
     }
 }
 
-/// The filters a feed was made for, as text; the format of the Python releases.
-#[must_use]
-pub fn filters_key(filters: &Filters) -> String {
-    let key = json!([
-        filters.query,
-        filters.ignore_case,
-        filters.video,
-        filters.audio
-    ]);
-    to_json(&key, JsonStyle::Ascii)
-}
-
 #[derive(Debug, Clone, PartialEq)]
 struct SavedCard {
     id: i64,
@@ -579,8 +562,7 @@ struct SavedCard {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SavedFeed {
     pub seed: String,
-    pub filters_key: String,
-    pub filters: Option<Filters>,
+    pub filters: Filters,
     cursor: Cursor,
     cards: Vec<SavedCard>,
     /// Position of the card at the top of the view in `cards`, and its distance from it.
@@ -618,8 +600,7 @@ impl SavedFeed {
             .map(|at| (at, to_float(field("anchor_delta")).unwrap_or_default()));
         Some(Self {
             seed: field("seed").as_str()?.to_owned(),
-            filters_key: field("key").as_str()?.to_owned(),
-            filters: field("filters").as_object().map(parse_filters),
+            filters: Filters::deserialize(field("filters")).ok()?,
             cursor: Cursor {
                 cycle: whole(field("cycle")).unwrap_or_default(),
                 after: field("after").as_str().map(str::to_owned),
@@ -632,17 +613,6 @@ impl SavedFeed {
     #[must_use]
     pub fn ids(&self) -> Vec<i64> {
         self.cards.iter().map(|card| card.id).collect()
-    }
-}
-
-fn parse_filters(saved: &Map<String, Value>) -> Filters {
-    let flag = |key: &str| saved.get(key).is_some_and(is_truthy);
-    let query = saved.get("query").and_then(Value::as_str);
-    Filters {
-        query: query.unwrap_or_default().to_owned(),
-        ignore_case: flag("ignore_case"),
-        audio: flag("audio"),
-        video: flag("video"),
     }
 }
 
@@ -820,12 +790,11 @@ mod tests {
         let anchor = feed.anchor(16000.0).unwrap();
         let top_item = feed.entries[anchor.index].item.id;
         let saved = feed.snapshot(16000.0, &filters, 1000.0).unwrap();
-        assert_eq!(saved["key"], r#"["\u00e4", true, true, true]"#);
         assert_eq!(saved["recent"].as_array().unwrap().len(), KEEP);
 
         assert!(SavedFeed::parse(&saved, 1001.0 + IDLE).is_none(), "too old");
         let saved = SavedFeed::parse(&saved, 1100.0).unwrap();
-        assert_eq!(saved.filters, Some(filters));
+        assert_eq!(saved.filters, filters);
         // One of the cards is gone in the meantime.
         let missing = saved.cards[3].id;
         let items = saved.ids().into_iter().filter(|id| *id != missing);

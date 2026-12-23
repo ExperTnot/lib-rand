@@ -7,12 +7,7 @@ use anyhow::Context as _;
 use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
 use librand_core::{
     Batch, Filters, History, Kind, Library, LibraryError, MediaItem, Roll, SettingsStore,
-    StoreError, ThumbOptions, Thumbnails,
-    compat::{JsonStyle, to_json},
-    media::Tool,
-    roll,
-    store::atomic_write,
-    unix_now,
+    StoreError, ThumbOptions, Thumbnails, media::Tool, roll, store::write_json, unix_now,
 };
 use parking_lot::Mutex;
 use serde_json::Value;
@@ -123,8 +118,7 @@ impl Backend {
     }
 
     pub fn save_feed(&self, feed: &Value) {
-        let text = to_json(feed, JsonStyle::Pretty);
-        if let Err(error) = atomic_write(&self.paths.feed(), text.as_bytes()) {
+        if let Err(error) = write_json(&self.paths.feed(), feed) {
             tracing::warn!(%error, "Could not save the feed position");
         }
     }

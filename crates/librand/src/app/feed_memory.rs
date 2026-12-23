@@ -7,10 +7,7 @@ use librand_core::{Filters, MediaItem, unix_now};
 use rand::RngExt as _;
 
 use super::{MainWindow, View, logged};
-use crate::{
-    backend::Backend,
-    feed_model::{SavedFeed, filters_key},
-};
+use crate::{backend::Backend, feed_model::SavedFeed};
 
 /// Changes of the feed are written down after this time.
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -41,15 +38,14 @@ fn prepare(backend: &Backend, start: Start, mut filters: Filters) -> Prepared {
             .and_then(|saved| SavedFeed::parse(&saved, unix_now())),
     };
     if start == Start::Boot
-        && let Some(then) = saved.as_ref().and_then(|saved| saved.filters.as_ref())
+        && let Some(then) = saved.as_ref().map(|saved| &saved.filters)
         && (then.video, then.audio, then.ignore_case)
             == (filters.video, filters.audio, filters.ignore_case)
     {
         filters.query.clone_from(&then.query);
     }
-    let key = filters_key(&filters);
     let restore = saved
-        .filter(|saved| saved.filters_key == key)
+        .filter(|saved| saved.filters == filters)
         .and_then(|saved| {
             let items = backend.library.items_by_ids(&saved.ids());
             let items = logged("read the items of the feed", items)?;
@@ -72,7 +68,7 @@ impl MainWindow {
         self.tasks.save_feed = None;
         self.last_active = unix_now();
         let filters = self.filters(cx);
-        self.feed_key = Some(filters_key(&filters));
+        self.feed_filters = Some(filters.clone());
         let backend = Arc::clone(&self.backend);
         let prepared = self.jobs.run(move || prepare(&backend, start, filters));
         self.tasks.feed = Some(cx.spawn_in(window, async move |this, cx| {
@@ -86,7 +82,7 @@ impl MainWindow {
                     pool,
                     restore,
                 } = prepared;
-                this.feed_key = Some(filters_key(&filters));
+                this.feed_filters = Some(filters.clone());
                 if start == Start::Boot {
                     this.bring_back_query(&filters.query, window, cx);
                 }
@@ -123,7 +119,7 @@ impl MainWindow {
         self.tasks.save_feed = None;
         let filters = self.filters(cx);
         // A feed for other filters is about to be replaced.
-        if self.view != View::Feed || self.feed_key != Some(filters_key(&filters)) {
+        if self.view != View::Feed || self.feed_filters.as_ref() != Some(&filters) {
             return;
         }
         let snapshot = self.deck.read(cx).snapshot(&filters, self.last_active);

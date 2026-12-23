@@ -4220,6 +4220,7 @@ dependencies = [
  "parking_lot",
  "rand 0.10.5",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "tempfile",
  "tracing",

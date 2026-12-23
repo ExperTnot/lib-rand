@@ -1,6 +1,6 @@
 //! The endless feed.
 
-use std::time::Duration;
+use std::{fs, time::Duration};
 
 use gpui_kit::{ScrollDelta, TestAppContext, point, px, test::TestWindowExt as _};
 use serde_json::json;
@@ -60,6 +60,40 @@ fn the_feed_comes_back_where_it_was(cx: &mut TestAppContext) {
     ui.press("ctrl-r");
     ui.wait(Duration::from_secs(1));
     assert_ne!(ui.cards(), shown);
+}
+
+/// Version 0.2.0 stored the filters twice, and its keys came from another hash.
+#[gpui_kit::test]
+fn a_feed_of_an_older_version_goes_on(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    ui.press("ctrl-f");
+    ui.type_text("clip");
+    to_feed(&mut ui);
+    for _ in 0..5 {
+        scroll(&mut ui, 500.0);
+    }
+    ui.wait(Duration::from_secs(2));
+    let shown = ui.cards();
+    ui.close();
+    let mut saved = Home::json(&home.paths().feed());
+    saved["key"] = json!(r#"["clip", true, true, true]"#);
+    saved["after"] = json!("7f3c91d0a55e2b18");
+    for card in saved["recent"].as_array_mut().unwrap() {
+        card["k"] = json!("7f3c91d0a55e2b18");
+    }
+    fs::write(home.paths().feed(), saved.to_string()).unwrap();
+
+    let mut ui = home.open(cx);
+    ui.wait(Duration::from_secs(1));
+    assert_eq!(ui.query(), "clip");
+    assert_eq!(ui.cards(), shown);
+    for _ in 0..20 {
+        scroll(&mut ui, 600.0);
+    }
+    assert!(!ui.cards().is_empty());
+    assert_ne!(ui.cards(), shown);
+    assert!(ui.cards().iter().all(|title| title.starts_with("Clip")));
 }
 
 #[gpui_kit::test]

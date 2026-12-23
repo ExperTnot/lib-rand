@@ -8,7 +8,7 @@ use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 
-use crate::compat::{JsonStyle, is_truthy, same_value, to_float, to_int, to_json};
+use crate::compat::{is_truthy, same_value, to_float, to_int};
 use crate::constants::{GRID_PRESETS, MAX_HISTORY_BATCHES, default_settings};
 
 const MAX_SHOWN: usize = 200;
@@ -33,6 +33,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> io::Result<()> {
     file.write_all(data)?;
     file.persist(path)?;
     Ok(())
+}
+
+/// Like [`atomic_write`], with `value` as JSON that people can read.
+pub fn write_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    atomic_write(path, &serde_json::to_vec_pretty(value)?)
 }
 
 fn load_json(path: &Path) -> Option<Value> {
@@ -89,8 +94,7 @@ impl SettingsStore {
     }
 
     fn write(&self, values: &Values<'_>) {
-        let text = to_json(&json!(**values), JsonStyle::Pretty);
-        if let Err(error) = atomic_write(&self.path, text.as_bytes()) {
+        if let Err(error) = write_json(&self.path, &**values) {
             tracing::warn!(path = %self.path.display(), %error, "could not save settings");
         }
     }
@@ -250,7 +254,7 @@ fn path_text(value: &Value) -> String {
         Value::Null => "None".to_owned(),
         Value::Bool(true) => "True".to_owned(),
         Value::Bool(false) => "False".to_owned(),
-        other => to_json(other, JsonStyle::Pretty),
+        other => other.to_string(),
     }
 }
 
@@ -312,9 +316,11 @@ impl History {
     }
 
     fn save(&self) -> Result<(), StoreError> {
+        // On one line, as it may be long.
         let data = json!({ "version": 2, "batches": self.batches });
-        let text = to_json(&data, JsonStyle::Ascii);
-        atomic_write(&self.path, text.as_bytes()).map_err(|source| StoreError {
+        let written = serde_json::to_vec(&data).map_err(io::Error::from);
+        let written = written.and_then(|text| atomic_write(&self.path, &text));
+        written.map_err(|source| StoreError {
             path: self.path.clone(),
             source,
         })

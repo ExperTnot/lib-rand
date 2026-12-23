@@ -24,7 +24,7 @@ use gpui_kit::{
     prelude::*,
     px,
 };
-use librand_core::{Batch, Scanner, unix_now};
+use librand_core::{Batch, Filters, Scanner, unix_now};
 use librand_shell::Player;
 
 use crate::{
@@ -92,7 +92,7 @@ pub struct MainWindow {
     tools: Option<(Option<PathBuf>, Option<PathBuf>)>,
 
     /// The filters the shown feed was made for.
-    feed_key: Option<String>,
+    feed_filters: Option<Filters>,
     last_active: f64,
 
     tasks: Tasks,
@@ -170,7 +170,7 @@ impl MainWindow {
             scan: None,
             detected: Vec::new(),
             tools: None,
-            feed_key: None,
+            feed_filters: None,
             last_active: unix_now(),
             tasks: Tasks::default(),
             _subscriptions: subscriptions,
