@@ -9,7 +9,7 @@ use rust_embed::Embed;
 use crate::error::ApiError;
 
 #[derive(Embed)]
-#[folder = "../../librand/web/static"]
+#[folder = "static"]
 struct Assets;
 
 pub async fn index(headers: HeaderMap) -> Response {
