@@ -18,7 +18,7 @@ ENV LIBRAND_CONFIG=/config \
     PGID=568 \
     PATH=/bin
 # Static ffmpeg build (ffprobe is not needed: durations are read from ffmpeg itself).
-COPY --from=mwader/static-ffmpeg:7.1 /ffmpeg /bin/
+COPY --from=mwader/static-ffmpeg:9.1-1 /ffmpeg /bin/
 COPY --from=build /librand-web /bin/
 
 EXPOSE 8765
