@@ -18,7 +18,7 @@ is not needed. The container has to be a drop-in upgrade over the Python one, on
 | Web page redesign | Done, checked in headless Edge only |
 | Desktop app | Works, code simplified, **still has the old design** |
 | Desktop redesign | In work: approved and planned |
-| Server's contract tests in Rust | In work; the Python ones were removed with the Python version |
+| Server's contract tests in Rust | Done, in `crates/librand-server/src/tests` |
 | Switch from Python to Rust | Happens when `rust-port` is merged into `main` |
 
 Last checks of `685f461`, the code this file was added to:
@@ -62,16 +62,15 @@ redesign."
 ## To do, in order
 
 1. **Desktop redesign:** [handoff/desktop-redesign.md](handoff/desktop-redesign.md).
-2. Contract tests of the server in Rust, in `crates/librand-server/tests`.
-3. Final check of everything on Windows and Linux. If the server or the core changed, also the upgrade in
+2. Final check of everything on Windows and Linux. If the server or the core changed, also the upgrade in
    Docker: Python image, Rust image, Python image on the same `/config`. The script for it is in the
    history: `git show 77d0dfd:handoff/upgrade_test.py`.
-4. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
+3. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
    Copy > File.
-5. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
+4. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
    phone or tablet (VLC and Infuse links, on-screen keyboard), in Firefox and in Safari.
-6. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
-7. Later: ffmpeg 7.1 to 9.1 in the image.
+5. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
+6. Later: ffmpeg 7.1 to 9.1 in the image.
 
 ## Decisions already made
 

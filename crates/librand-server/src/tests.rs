@@ -219,7 +219,11 @@ async fn a_session_with_the_page() {
         let next = json!({"rows": 3, "cols": 4, "batch": batch});
         let answer = rig.post("/api/layout", next).await.json();
         assert_eq!(answer, json!({"ok": true, "memory": "creation"}));
-        assert_eq!(rig.get("/api/history/0").await.json(), roll);
+        // Not all of it: the links have the time in them.
+        let same = rig.get("/api/history/0").await.json();
+        for part in ["rows", "cols", "info"] {
+            assert_eq!(same[part], roll[part]);
+        }
     }
     assert_eq!(
         rig.get("/api/state").await.json()["settings"]["grid_rows"],

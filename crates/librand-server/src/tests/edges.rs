@@ -638,3 +638,20 @@ async fn clearing_and_retrying_thumbnails() {
     assert_eq!(thumb.body, jpeg());
     assert_eq!(thumb.header("cache-control"), "private, max-age=604800");
 }
+
+#[tokio::test]
+async fn a_rescan_starts_when_its_time_has_come() {
+    let rig = rig("", no_thumbs());
+    let later = |seconds: f64| rig.app.scanner.status().last_finished.unwrap() + seconds;
+    rig.change(json!({"rescan_interval_sec": 900})).await;
+    assert!(!rig.app.rescan_if_due(f64::MAX), "there is no folder");
+    rig.add("shows").await;
+    fs::remove_file(rig.dir.path().join("media/shows/ep 01.mp4")).unwrap();
+    assert!(!rig.app.rescan_if_due(later(899.0)));
+    assert_eq!(rig.state().await["total"], 2);
+    assert!(rig.app.rescan_if_due(later(901.0)));
+    rig.idle_scanner().await;
+    assert_eq!(rig.state().await["total"], 1);
+    rig.change(json!({"rescan_interval_sec": 0})).await;
+    assert!(!rig.app.rescan_if_due(later(1e9)), "switched off");
+}

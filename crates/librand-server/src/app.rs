@@ -117,16 +117,22 @@ impl App {
                 // The allocator only hands freed memory back while it is being used.
                 mimalloc::collect(true);
             }
-            let interval = self.settings.int_or("rescan_interval_sec", 0);
-            if interval <= 0 || self.folders().is_empty() || self.scanner.running() {
-                continue;
-            }
-            let last = self.scanner.status().last_finished.unwrap_or(self.started);
-            if unix_now() - last >= interval as f64 {
-                tracing::info!(interval, "automatic rescan");
-                self.scanner.start();
-            }
+            self.rescan_if_due(unix_now());
         }
+    }
+
+    /// Whether a scan was started.
+    pub fn rescan_if_due(&self, now: f64) -> bool {
+        let interval = self.settings.int_or("rescan_interval_sec", 0);
+        if interval <= 0 || self.folders().is_empty() || self.scanner.running() {
+            return false;
+        }
+        let last = self.scanner.status().last_finished.unwrap_or(self.started);
+        if now - last < interval as f64 {
+            return false;
+        }
+        tracing::info!(interval, "automatic rescan");
+        self.scanner.start()
     }
 
     /// Ends background work. Requests that wait for a thumbnail are answered at once; a
