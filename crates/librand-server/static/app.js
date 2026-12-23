@@ -1767,7 +1767,7 @@ function trimFeed() {
 /* Scrolled back up to where cards were let go: the oldest card left becomes the top. */
 function closeGap() {
   const gap = F.gapAbove, y = window.scrollY;
-  if (y >= gap) return;
+  if (!gap || y >= gap) return; // y is negative while an iPhone bounces at the top
   F.gapAbove = 0;
   for (const spacer of $$(".feed-spacer", D.feed)) spacer.style.height = `${Math.max(0, parseFloat(spacer.style.height) - gap)}px`;
   F.h = F.h.map((h) => h - gap);
