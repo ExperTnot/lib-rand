@@ -23,7 +23,7 @@ use gpui_kit::{
     px,
 };
 use librand_core::{
-    ThumbError, Thumbnails,
+    Thumbnails,
     compat::{same_value, to_float},
     constants::{RESCAN_INTERVALS, THUMB_QUALITY},
     thumbs::ThumbStats,
@@ -191,7 +191,7 @@ impl SettingsPage {
             player: None,
             stored: None,
         };
-        this.count_thumbnails(|_| Ok(()), cx);
+        this.count_thumbnails(cx);
         this
     }
 
@@ -259,17 +259,23 @@ impl SettingsPage {
         }))
     }
 
-    /// Does something with the stored thumbnails, then counts them.
-    fn count_thumbnails(
-        &self,
-        first: impl FnOnce(&Thumbnails) -> Result<(), ThumbError> + Send + 'static,
-        cx: &mut Context<Self>,
-    ) {
+    fn delete_thumbnails(&self, cx: &mut Context<Self>) {
+        let (thumbs, main) = (Arc::clone(&self.thumbs), self.main.downgrade());
+        let deleted = cx.background_spawn(async move { thumbs.clear() });
+        cx.spawn(async move |this, cx| {
+            logged("delete the thumbnails", deleted.await);
+            // Also when some are left, and when the settings are closed by now.
+            let _ = main.update(cx, |main, cx| {
+                main.images.update(cx, |images, cx| images.clear(cx));
+            });
+            let _ = this.update(cx, |this, cx| this.count_thumbnails(cx));
+        })
+        .detach();
+    }
+
+    fn count_thumbnails(&self, cx: &mut Context<Self>) {
         let thumbs = Arc::clone(&self.thumbs);
-        let stats = cx.background_spawn(async move {
-            first(&thumbs)?;
-            thumbs.stats()
-        });
+        let stats = cx.background_spawn(async move { thumbs.stats() });
         cx.spawn(async move |this, cx| {
             let stats = logged("count the thumbnails", stats.await);
             // Fails only when the dialog is gone.
@@ -555,12 +561,7 @@ impl SettingsPage {
         let some = self.stored.as_ref().is_some_and(|stats| stats.count > 0);
         let delete = ui::push("delete-thumbnails", "Delete", some.into(), cx)
             .accessibility_label("Delete the stored thumbnails")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.count_thumbnails(|thumbs| thumbs.clear().map(|_| ()), cx);
-                this.main.update(cx, |main, cx| {
-                    main.images.update(cx, |images, cx| images.clear(cx));
-                });
-            }));
+            .on_click(cx.listener(|this, _, _, cx| this.delete_thumbnails(cx)));
         let used = used.map(|used| {
             help(used.clone(), cx)
                 .id("stored-thumbnails")

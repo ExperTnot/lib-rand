@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::{MainWindow, logged};
 use crate::{
+    backend::Backend,
     card::Details,
     format::Roots,
     theme::{self, ThemeChoice},
@@ -40,13 +41,15 @@ impl MainWindow {
                 "rescan_interval_sec" => self.schedule_rescans(cx),
                 "ffmpeg_path" | "ffprobe_path" | "native_video_thumbs" => {
                     // Files that failed before may work now.
-                    self.post(|backend| {
-                        logged("forget failed thumbnails", backend.thumbs.clear_failures());
-                    });
-                    self.images.update(cx, |images, cx| images.clear(cx));
+                    self.reload_pictures_after(
+                        |backend| {
+                            logged("forget failed thumbnails", backend.thumbs.clear_failures());
+                        },
+                        cx,
+                    );
                     self.find_tools(cx);
                 }
-                "thumb_width" => self.images.update(cx, |images, cx| images.clear(cx)),
+                "thumb_width" => self.reload_pictures_after(|_| {}, cx),
                 "paths" => {
                     let roots = Roots::new(&self.prefs.texts("paths"));
                     self.deck.update(cx, |deck, cx| deck.set_roots(roots, cx));
@@ -56,6 +59,27 @@ impl MainWindow {
             }
         }
         cx.notify();
+    }
+
+    /// Loads the pictures anew once `job` and the changes of settings before it are done.
+    /// Any earlier, they would come back as they were.
+    pub(super) fn reload_pictures_after(
+        &self,
+        job: impl FnOnce(&Backend) + Send + 'static,
+        cx: &Context<Self>,
+    ) {
+        let reload = |this: &mut Self, (), cx: &mut Context<Self>| {
+            this.images.update(cx, |images, cx| images.clear(cx));
+        };
+        self.ask(
+            |backend| {
+                job(backend);
+                Some(())
+            },
+            reload,
+            cx,
+        )
+        .detach();
     }
 
     pub(super) fn open_folder(&self, folder: &Path, cx: &mut Context<Self>) {

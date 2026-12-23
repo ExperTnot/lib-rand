@@ -1,8 +1,12 @@
 //! The settings and the other dialogs.
 
-use std::{fs, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{
+    TestAppContext,
+    test::{TestQueryExt as _, TestWindowExt as _},
+};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 
 use crate::support::{Home, Ui};
@@ -164,6 +168,54 @@ fn stored_thumbnails_are_counted_and_deleted(cx: &mut TestAppContext) {
     ui.click("delete-thumbnails");
     assert_eq!(ui.label("stored-thumbnails"), "0 files, 0 B");
     assert_eq!(fs::read_dir(thumbs).unwrap().count(), 0);
+}
+
+#[gpui_kit::test(iterations = 5)]
+fn a_new_quality_reaches_every_picture(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    home.set(json!({ "thumb_width": 256 }));
+    let made = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&made);
+    let mut ui = home.open_with(
+        move |item, _, width| {
+            seen.lock().push((item.title.clone(), width));
+            false
+        },
+        cx,
+    );
+    ui.resize(1180.0, 1600.0);
+    ui.press("ctrl-r");
+    let wait = |ui: &mut Ui<'_>, width| {
+        for _ in 0..200 {
+            ui.settle();
+            let mut titles: Vec<_> = made
+                .lock()
+                .iter()
+                .filter(|made| made.1 == width)
+                .cloned()
+                .collect();
+            titles.sort();
+            titles.dedup();
+            if titles.len() == 9 {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    };
+    assert!(wait(&mut ui, 256));
+    ui.press("ctrl-,");
+    ui.click("thumb_width");
+    // The cards are drawn before the setting is stored.
+    ui.update(|window, cx| {
+        let choice = window
+            .find_by_label("Extra large (768 px)")
+            .bounds()
+            .center();
+        window.drag(choice, choice, cx);
+        window.render_frame(cx);
+    });
+    assert!(wait(&mut ui, 768), "{:?}", made.lock());
 }
 
 #[gpui_kit::test]

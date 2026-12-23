@@ -1132,8 +1132,8 @@ function select(label, key, options, after) {
   node.value = String(options.some(([v]) => v === S.settings[key]) ? S.settings[key] : options[0][0]);
   node.addEventListener("change", () => {
     const [value] = options.find(([v]) => String(v) === node.value);
-    saveSettings({ [key]: value });
-    if (after) after();
+    const saved = saveSettings({ [key]: value });
+    if (after) after(saved);
   });
   return node;
 }
@@ -1212,7 +1212,11 @@ function drawSettings() {
     const note = { working: "Working on it…", done: "All are made", "disk full": "Paused: the disk is almost full", error: "Stopped after an error. The server's log has the details." }[cache.prepare];
     if (note && S.settings.thumb_prepare) $("small", prepare).textContent = note;
   }).catch(fail);
-  const redrawCards = () => { if (S.view === "grid" && S.roll) renderRoll(); };
+  const redrawCards = async (saved) => {
+    // Before that the server would send the old thumbnails.
+    await saved;
+    if (S.view === "grid" && S.roll) renderRoll();
+  };
 
   const logout = srv.auth && button("Log out");
   if (logout) logout.addEventListener("click", async () => { await api("POST", "/api/logout").catch(() => {}); location.assign(location.pathname); });
