@@ -71,7 +71,7 @@ def test_unknown_routes(srv, path):
     ("POST", "/api/state"), ("GET", "/api/settings"), ("GET", "/api/roll"),
     ("GET", "/api/login"), ("GET", "/api/feed"), ("PUT", "/api/scan"),
     ("POST", "/api/browse"), ("GET", "/api/media/1"), ("DELETE", "/api/folders"),
-    ("POST", "/api/media/1/thumb"), ("POST", "/api/media/1/file/x"), ("GET", "/api/history"),
+    ("POST", "/api/media/1/thumb"), ("POST", "/api/media/1/file/x"), ("PUT", "/api/history"),
     ("POST", "/"), ("POST", "/static/app.js"),
 ])
 def test_wrong_methods(srv, method, path):

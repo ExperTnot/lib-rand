@@ -206,6 +206,32 @@ async fn a_session_with_the_page() {
 }
 
 #[tokio::test]
+async fn past_rolls_newest_first() {
+    let rig = rig("", no_thumbs());
+    let empty = rig.get("/api/history").await.json();
+    assert_eq!(empty, json!({"rolls": []}));
+    rig.add("shows").await;
+    rig.post("/api/roll", json!({})).await.json();
+    let search = json!({"query": "EP 01", "ignore_case": false, "audio": false});
+    assert_eq!(
+        rig.post("/api/roll", search).await.status,
+        StatusCode::CONFLICT
+    );
+    let search = json!({"query": "ep 01", "ignore_case": false, "audio": false});
+    rig.post("/api/roll", search).await.json();
+
+    let list = rig.get("/api/history").await.json();
+    let newest = rig.get("/api/history/-1").await.json();
+    assert_eq!(
+        list["rolls"][0],
+        json!({"index": 1, "rolled": newest["info"]["rolled"], "query": "ep 01",
+               "ignore_case": false, "video": true, "audio": false, "items": 1})
+    );
+    assert_eq!(list["rolls"][1]["index"], 0);
+    assert_eq!(list["rolls"][1]["items"], 2);
+}
+
+#[tokio::test]
 async fn stored_paths_are_plain() {
     let rig = rig("", no_thumbs());
     rig.add("shows").await;

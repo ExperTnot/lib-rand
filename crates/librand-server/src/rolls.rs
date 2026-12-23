@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use librand_core::{Filters, MediaItem, roll as rolling, unix_now};
+use librand_core::{Batch, Filters, MediaItem, roll as rolling, unix_now};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -90,6 +90,28 @@ pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) ->
             // How many of its files left the library.
             "missing": batch.paths.len() - items.len(),
         }))
+    })
+    .await
+}
+
+/// All stored rolls without their items, the newest first; read-only. What an old roll
+/// does not know is null.
+pub async fn past_rolls(State(app): State<Arc<App>>) -> Reply {
+    reply(move || {
+        let history = app.history.lock();
+        let rolls = history.batches().iter().enumerate().rev();
+        let rolls = rolls.map(|(index, Batch { paths, info, .. })| {
+            json!({
+                "index": index,
+                "rolled": info.get("rolled"),
+                "query": info.get("query"),
+                "ignore_case": info.get("ignore_case"),
+                "video": info.get("video"),
+                "audio": info.get("audio"),
+                "items": paths.len(),
+            })
+        });
+        Ok(json!({ "rolls": rolls.collect::<Vec<_>>() }))
     })
     .await
 }

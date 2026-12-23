@@ -133,6 +133,36 @@ def test_history_indexes(c):
     assert ok(c.get("/api/state"))["rolls"] == 0
 
 
+def past_rolls(client):
+    answer = client.get("/api/history")
+    if answer.status_code == 405:
+        pytest.skip("this server has no list of past rolls")
+    return ok(answer)["rolls"]
+
+
+def test_list_of_past_rolls(c):
+    assert past_rolls(c) == []
+    first = roll(c, query="ep", ignore_case=False, audio=False)
+    second = roll(c, query="TRACK")
+    before = ok(c.get("/api/state"))
+    assert past_rolls(c) == [
+        {"index": 1, "rolled": second["info"]["rolled"], "query": "TRACK",
+         "ignore_case": True, "video": True, "audio": True, "items": 1},
+        {"index": 0, "rolled": first["info"]["rolled"], "query": "ep",
+         "ignore_case": False, "video": True, "audio": False, "items": 2},
+    ]
+    assert ok(c.get("/api/state")) == before
+
+
+def test_list_of_old_rolls(seeded):
+    """What the entry does not know is null; its missing file still counts."""
+    wait_scan(seeded.http)
+    rolls = past_rolls(seeded.http)
+    assert [r["index"] for r in rolls] == list(range(499, -1, -1))
+    assert rolls[-1] == {"index": 0, "rolled": None, "query": "ä", "ignore_case": None,
+                         "video": None, "audio": None, "items": 2}
+
+
 def test_history_file(srv, c, media):
     roll(c, query="track")
     stored = json.loads((srv.config / "history.json").read_text("utf-8"))
