@@ -53,12 +53,22 @@ impl Query {
 
     #[must_use]
     pub fn matches(&self, title: &str, path: &str) -> bool {
+        self.matches_in(&mut String::new(), title, path)
+    }
+
+    /// [`Query::matches`] for many items, with one `hay` for all of them.
+    fn matches_in(&self, hay: &mut String, title: &str, path: &str) -> bool {
         if self.groups.is_empty() {
             return true;
         }
-        let mut hay = format!("{title} {path}");
+        hay.clear();
+        hay.extend([title, " ", path]);
         if self.case == Case::Ignore {
-            hay = hay.to_lowercase();
+            if hay.is_ascii() {
+                hay.make_ascii_lowercase();
+            } else {
+                *hay = hay.to_lowercase();
+            }
         }
         self.groups
             .iter()
@@ -108,8 +118,9 @@ impl Filters {
     /// The `items` these filters let through.
     pub fn select<'a>(&self, items: &'a [MediaItem]) -> impl Iterator<Item = &'a MediaItem> {
         let (kinds, query) = (self.kinds(), self.parsed_query());
+        let mut hay = String::new();
         items.iter().filter(move |item| {
-            kinds.contains(&item.kind) && query.matches(&item.title, &item.path)
+            kinds.contains(&item.kind) && query.matches_in(&mut hay, &item.title, &item.path)
         })
     }
 
