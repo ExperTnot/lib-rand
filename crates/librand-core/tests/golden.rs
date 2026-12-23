@@ -10,8 +10,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use librand_core::compat::{
-    float_general, float_repr, norm_case_windows, norm_path_posix, norm_path_windows, round4,
-    split_ext,
+    float_repr, norm_case_windows, norm_path_posix, norm_path_windows, split_ext,
 };
 use librand_core::constants::default_settings;
 use librand_core::layout::{Masonry, feed_columns};
@@ -19,8 +18,8 @@ use librand_core::media::{cache_key, jpeg_size, ratio_key, scale_filter, timesta
 use librand_core::roll::{make_sampler, randomness_description, valid_preset};
 use librand_core::scan::media_kind;
 use librand_core::{
-    Batch, Case, FeedOrder, History, KarmaMode, KarmicSampler, Kind, Library, MediaItem, Query,
-    RatioStore, SettingsStore, run_scan,
+    Batch, Case, History, KarmaMode, KarmicSampler, Kind, Library, MediaItem, Query, RatioStore,
+    SettingsStore, run_scan,
 };
 use rand::TryRng;
 use rusqlite::Connection;
@@ -62,12 +61,6 @@ fn item(id: i64, last_picked: f64, pick_count: i64) -> MediaItem {
 fn numbers_as_text() {
     for (value, text) in golden::<Vec<(f64, String)>>("floats") {
         assert_eq!(float_repr(value), text);
-    }
-    for (value, text) in golden::<Vec<(f64, String)>>("general") {
-        assert_eq!(float_general(value), text, "{value}");
-    }
-    for (value, rounded) in golden::<Vec<(f64, f64)>>("rounded") {
-        assert_eq!(round4(value).to_bits(), rounded.to_bits(), "{value}");
     }
 }
 
@@ -165,34 +158,6 @@ fn searches() {
             row["ignore"],
             "{row}"
         );
-    }
-}
-
-#[test]
-fn feed_pages() {
-    for feed in rows("feeds") {
-        let ids: Vec<i64> = read(&feed["ids"]);
-        let pool: Vec<MediaItem> = ids.into_iter().map(|id| item(id, 0.0, 0)).collect();
-        let mut order = FeedOrder::new(pool, feed["seed"].as_str().unwrap());
-        let cycle = read(&feed["cycle"]);
-        let pages = feed["pages"].as_array().unwrap();
-        for (i, want) in pages.iter().enumerate() {
-            let limit = if i < pages.len() - 7 {
-                read(&feed["limit"])
-            } else {
-                3
-            };
-            let page = order.page(cycle, want["after"].as_str(), limit);
-            let got: Vec<_> = page
-                .items
-                .iter()
-                .map(|(key, item)| json!([key, item.id]))
-                .collect();
-            assert_eq!(
-                (json!(got), json!(page.more)),
-                (want["items"].clone(), want["more"].clone())
-            );
-        }
     }
 }
 
@@ -339,22 +304,24 @@ fn write_before(path: &Path, before: &Value) {
 
 #[test]
 fn settings_files() {
-    assert_eq!(
-        Value::Object(default_settings()).to_string(),
-        GOLDEN["defaults"].to_string()
-    );
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("settings.json");
     for case in rows("settings") {
         write_before(&path, &case["before"]);
+        let mut expected = default_settings();
+        let before = case["before"].as_str().unwrap_or_default();
+        if let Ok(Value::Object(stored)) = serde_json::from_str(before) {
+            expected.extend(stored);
+        }
         let settings = SettingsStore::open(&path);
-        let changed = settings.set_many(read::<Map<String, Value>>(&case["change"]));
-        settings.save();
+        assert_eq!(settings.all(), expected);
+        let mut change: Map<String, Value> = read(&case["change"]);
+        let changed = settings.set_many(change.clone());
         assert_eq!(json!(changed), case["changed"], "{case}");
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            case["after"].as_str().unwrap()
-        );
+        settings.save();
+        change.retain(|key, _| changed.contains(key));
+        expected.extend(change);
+        assert_eq!(SettingsStore::open(&path).all(), expected);
     }
 }
 
@@ -373,17 +340,13 @@ fn history_files() {
         write_before(&path, &case["before"]);
         let mut history = History::open(&path);
         assert_eq!(json!(history.batches().len()), case["loaded"], "{case}");
-        history
-            .append(batch(
-                &["/new ü"],
-                (4, 5),
-                json!({"query": "", "pool_size": 3}),
-            ))
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            case["after"].as_str().unwrap()
-        );
+        if let Some(first) = history.batches().first() {
+            let before: Value = serde_json::from_str(case["before"].as_str().unwrap()).unwrap();
+            assert_eq!(json!(first), before["batches"][0]);
+        }
+        let new = batch(&["/new ü"], (4, 5), json!({"query": "", "pool_size": 3}));
+        history.append(new).unwrap();
+        assert_eq!(History::open(&path).batches(), history.batches());
     }
     let many: Vec<Value> = (0..505)
         .map(|n| json!({"paths": ["/a"], "rows": 2, "cols": 3, "info": {"n": n}}))

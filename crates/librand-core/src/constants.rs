@@ -56,7 +56,6 @@ pub fn default_settings() -> Map<String, Value> {
         "filter_video": true,
         "grid_rows": 2,
         "grid_cols": 3,
-        "layout_memory": "sticky",
         "karma_mode": "pool",
         "half_life_hours": 6.0,
         "pool_window_value": 20,
