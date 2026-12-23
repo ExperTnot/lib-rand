@@ -98,26 +98,6 @@ impl Deck {
         cx.notify();
     }
 
-    /// Takes an item out of the feed, wherever it was shown.
-    pub fn remove(&mut self, id: i64, cx: &mut Context<Self>) {
-        let top = self.top();
-        let Some(feed) = self.feed_mut() else {
-            return;
-        };
-        feed.fetching = None;
-        {
-            let mut order = feed.order.lock();
-            let others = order.pool().iter().filter(|item| item.id != id);
-            let pool: Arc<[_]> = others.cloned().collect();
-            order.set_pool(pool);
-        }
-        let top = feed.model.remove(id, top);
-        self.set_top(top);
-        self.pump(cx);
-        cx.emit(DeckEvent::FeedMoved);
-        cx.notify();
-    }
-
     /// The feed as it is remembered across restarts.
     #[must_use]
     pub fn snapshot(&self, filters: &Filters, last_active: f64) -> Option<Value> {

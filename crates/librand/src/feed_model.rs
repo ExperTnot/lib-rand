@@ -182,26 +182,19 @@ impl FeedModel {
         {
             return false;
         }
-        self.place_again(|_| true);
+        self.place_again();
         true
     }
 
-    /// Lays out the cards that `keep` wants from scratch.
-    fn place_again(&mut self, keep: impl Fn(&Entry) -> bool) {
+    /// Lays out the cards from scratch.
+    fn place_again(&mut self) {
         let entries = std::mem::take(&mut self.entries);
         self.reset_columns();
         for mut entry in entries {
-            if keep(&entry) {
-                let placed = self.masonry.place(entry.ratio);
-                (entry.col, entry.y, entry.h) = (placed.col, placed.y, placed.height);
-                self.push(entry);
-            }
+            let placed = self.masonry.place(entry.ratio);
+            (entry.col, entry.y, entry.h) = (placed.col, placed.y, placed.height);
+            self.push(entry);
         }
-        let from = self.entries.len().saturating_sub(RECENT);
-        self.recent = self.entries[from..]
-            .iter()
-            .map(|entry| entry.item.id)
-            .collect();
     }
 
     fn push(&mut self, entry: Entry) {
@@ -393,30 +386,6 @@ impl FeedModel {
         }
         self.selected = self.selected.and_then(|index| index.checked_sub(cut));
         Some(top - offset)
-    }
-
-    /// Takes an item out everywhere. The selection (or the card after it) and the card at
-    /// the top stay; returns the new scroll position.
-    pub fn remove(&mut self, id: i64, top: f64) -> f64 {
-        self.pool_len = self.pool_len.saturating_sub(1);
-        self.pending.retain(|card| card.item.id != id);
-        let gone = |entry: &Entry| entry.item.id == id;
-        if !self.entries.iter().any(gone) {
-            return top;
-        }
-        let shifted = |index: usize| {
-            let before = &self.entries[..index];
-            before.iter().filter(|entry| !gone(entry)).count()
-        };
-        let anchor = self.anchor(top).map(|anchor| Anchor {
-            index: shifted(anchor.index),
-            ..anchor
-        });
-        let selected = self.selected.map(shifted);
-        self.place_again(|entry| !gone(entry));
-        let last = self.entries.len().checked_sub(1);
-        self.selected = selected.zip(last).map(|(index, last)| index.min(last));
-        anchor.map_or(top, |anchor| self.top_for(anchor))
     }
 
     // ---- memory
@@ -815,22 +784,6 @@ mod tests {
         assert!((after.delta - anchor.delta).abs() < 1e-6);
         assert_eq!(feed.selected(), Some(KEEP_ABOVE));
         assert!(feed.trim(new_top).is_none());
-    }
-
-    #[test]
-    fn a_removed_item_leaves_the_feed() {
-        let (mut feed, _) = filled(60, 3000.0);
-        let anchor = feed.anchor(1500.0).unwrap();
-        let top_item = feed.entries[anchor.index].item.id;
-        let gone = feed.entries[0].item.id;
-        feed.select(Some(0));
-        let next = feed.entries[1].item.id;
-        let top = feed.remove(gone, 1500.0);
-        assert!(!ids(&feed).contains(&gone));
-        let selected = feed.selected().unwrap();
-        assert_eq!(feed.entries[selected].item.id, next);
-        let anchor = feed.anchor(top).unwrap();
-        assert_eq!(feed.entries[anchor.index].item.id, top_item);
     }
 
     #[test]

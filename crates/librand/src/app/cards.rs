@@ -1,10 +1,10 @@
 //! What can be done with a card: play, open with, show, copy, drag, remove.
 
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
 
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, FontWeight, IntoElement, Pixels,
-    Point, SharedString, Window, anchored,
+    Point, SharedString, Task, Window, anchored,
     component::menu::{PopupMenu, PopupMenuItem},
     deferred, div,
     prelude::*,
@@ -14,13 +14,22 @@ use librand_core::MediaItem;
 use librand_shell::Player;
 
 use super::{
-    MainWindow, logged,
+    MainWindow, View, logged,
     menus::{OpenMenu, Place, entry},
 };
-use crate::{actions::CopyPath, deck::DeckEvent};
+use crate::{actions::CopyPath, card::Gone, deck::DeckEvent};
 
 /// Above other content, below dialogs.
 const MENU_LAYER: usize = 1;
+/// How long a removed item can be brought back.
+const UNDO: Duration = Duration::from_secs(10);
+
+/// An item that was removed here, but that the library still has.
+pub(super) struct Removal {
+    id: i64,
+    path: Arc<str>,
+    _timer: Task<()>,
+}
 
 impl MainWindow {
     pub(super) fn on_deck(
@@ -34,6 +43,7 @@ impl MainWindow {
             DeckEvent::Menu(item, at) => self.open_card_menu(item.clone(), *at, window, cx),
             DeckEvent::CopyPath(item) => self.copy_text(&item.path, "Path copied.", cx),
             DeckEvent::Drag(item) => drag(item, window, cx),
+            DeckEvent::Undo => self.undo_removal(cx),
             DeckEvent::FeedMoved => self.save_feed_soon(cx),
         }
     }
@@ -109,7 +119,7 @@ impl MainWindow {
                 .submenu("Copy", window, cx, copy)
                 .separator()
                 .item(entry("Remove from library", &this, move |this, _, cx| {
-                    this.remove_from_library(&gone, cx);
+                    this.remove(&gone, cx);
                 }))
         });
         self.show_menu(menu, Place::Pointer(at), window, cx);
@@ -241,17 +251,56 @@ impl MainWindow {
 
     // ---- removing
 
-    fn remove_from_library(&mut self, item: &MediaItem, cx: &mut Context<Self>) {
+    fn remove(&mut self, item: &MediaItem, cx: &mut Context<Self>) {
         tracing::info!(path = %item.path, "Removing from the library");
-        let path = Arc::clone(&item.path);
-        self.post(move |backend| {
-            logged("remove an item", backend.library.remove_paths(&[path]));
+        self.commit_removal(cx);
+        let timer = cx.background_executor().timer(UNDO);
+        self.removal = Some(Removal {
+            id: item.id,
+            path: Arc::clone(&item.path),
+            _timer: cx.spawn(async move |this, cx| {
+                timer.await;
+                // Fails only when the window is gone.
+                let _ = this.update(cx, |this, cx| this.commit_removal(cx));
+            }),
         });
-        self.deck.update(cx, |deck, cx| deck.remove(item.id, cx));
-        self.render_roll(cx);
-        self.recount(cx);
-        let done = "Removed from the library index. Rescan (F5) to bring it back.";
-        self.show_toast(done, 5000, cx);
+        self.mark_gone(item.id, Some(Gone::Undoable), cx);
+    }
+
+    fn undo_removal(&mut self, cx: &mut Context<Self>) {
+        if let Some(removal) = self.removal.take() {
+            tracing::info!(path = %removal.path, "Not removed after all");
+            self.mark_gone(removal.id, None, cx);
+        }
+    }
+
+    /// Tells the library about a removed item. From now on it cannot be brought back.
+    pub(super) fn commit_removal(&mut self, cx: &mut Context<Self>) {
+        let Some(Removal { id, path, .. }) = self.removal.take() else {
+            return;
+        };
+        self.mark_gone(id, Some(Gone::Final), cx);
+        self.ask(
+            move |backend| Some(logged("remove", backend.library.remove_paths(&[path]))),
+            move |this, removed, cx| {
+                if removed.is_none() {
+                    this.mark_gone(id, None, cx);
+                    this.show_toast("Could not remove it. See the log for details.", 6000, cx);
+                    return;
+                }
+                this.recount(cx);
+                if this.view == View::Feed {
+                    this.refresh_feed_pool(cx);
+                }
+            },
+            cx,
+        )
+        .detach();
+    }
+
+    fn mark_gone(&self, id: i64, gone: Option<Gone>, cx: &mut Context<Self>) {
+        self.deck
+            .update(cx, |deck, cx| deck.mark_gone(id, gone, cx));
     }
 }
 

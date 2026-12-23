@@ -35,6 +35,7 @@ impl MainWindow {
     // ---- rolling
 
     pub(super) fn roll(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_removal(cx);
         if self.view == View::Feed {
             tracing::info!("Shuffling the feed");
             self.start_feed(Start::Fresh, window, cx);

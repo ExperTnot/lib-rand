@@ -62,6 +62,7 @@ impl MainWindow {
             tracing::info!("A scan is running already");
             return;
         }
+        self.commit_removal(cx);
         self.scan = Some(STARTING.into());
         // After the settings are written, because the scanner reads the folders there.
         let scanner = Arc::clone(&self.scanner);

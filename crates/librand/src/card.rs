@@ -6,18 +6,20 @@ use std::sync::Arc;
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, ElementId, FontWeight, MouseButton, MouseDownEvent,
     MouseUpEvent, ObjectFit, Pixels, RenderImage, Role, SharedString, TestSupportExt as _, black,
-    component::h_flex, div, img, linear_color_stop, linear_gradient, point, prelude::*, px,
-    relative, rgba, white,
+    component::{h_flex, v_flex},
+    div, img, linear_color_stop, linear_gradient, point,
+    prelude::*,
+    px, relative, rgba, white,
 };
 use librand_core::{Kind, MediaItem};
 
 use crate::{
-    deck::Deck,
+    deck::{Deck, DeckEvent},
     format::{Roots, extension, file_size},
     icons::Icon,
     images::Fit,
     theme::palette,
-    ui,
+    ui::{self, Usable},
 };
 
 const RADIUS: f32 = 8.0;
@@ -48,6 +50,14 @@ impl Details {
     }
 }
 
+/// An item that was removed from the library while its card is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Gone {
+    /// Only here so far: it can be brought back.
+    Undoable,
+    Final,
+}
+
 pub struct Card<'a> {
     pub index: usize,
     pub item: &'a MediaItem,
@@ -58,12 +68,39 @@ pub struct Card<'a> {
     pub fit: Fit,
     pub details: Details,
     pub selected: bool,
+    pub gone: Option<Gone>,
 }
 
 /// The id of a card, for tests.
 #[must_use]
 pub fn card_id(index: usize) -> ElementId {
     ("card", index).into()
+}
+
+/// What a card shows once its item was removed.
+fn removed(gone: Gone, cx: &Context<Deck>) -> impl IntoElement + use<> {
+    let p = palette(cx);
+    let undo = (gone == Gone::Undoable).then(|| {
+        ui::push("undo", "Undo", Usable::Yes, cx)
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(DeckEvent::Undo)))
+    });
+    v_flex()
+        .absolute()
+        .inset_0()
+        .rounded(px(RADIUS))
+        .bg(p.card)
+        .overflow_hidden()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .p(px(4.0))
+        .child(
+            div()
+                .text_center()
+                .text_color(p.muted)
+                .child("Removed from the library"),
+        )
+        .children(undo)
 }
 
 impl Card<'_> {
@@ -81,7 +118,10 @@ impl Card<'_> {
             .id(card_id(index))
             .test_support()
             .role(Role::ListBoxOption)
-            .aria_label(SharedString::from(Arc::clone(&item.title)))
+            .aria_label(match self.gone {
+                None => SharedString::from(Arc::clone(&item.title)),
+                Some(_) => format!("{}, removed from the library", item.title).into(),
+            })
             .aria_selected(selected)
             .group(group.clone())
             .absolute()
@@ -100,10 +140,14 @@ impl Card<'_> {
                 card.child(ring(3.0).bg(p.accent_soft))
                     .child(ring(2.0).bg(p.accent))
             })
-            .child(self.picture(cx))
-            .child(self.text(cx))
-            .children(self.badge(&group))
-            .child(self.more_button(&group, cx))
+            .map(|card| match self.gone {
+                Some(gone) => card.child(removed(gone, cx)),
+                None => card
+                    .child(self.picture(cx))
+                    .child(self.text(cx))
+                    .children(self.badge(&group))
+                    .child(self.more_button(&group, cx)),
+            })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |deck, event, window, cx| deck.press(index, event, window, cx)),

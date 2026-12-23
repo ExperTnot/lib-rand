@@ -1,9 +1,13 @@
 //! Rolling, the history and the number of cards.
 
+use std::time::Duration;
+
 use gpui_kit::{Role, TestAppContext, test::TestQueryExt as _};
 use serde_json::json;
 
 use crate::support::{Home, SONGS, TOTAL, Ui};
+
+const UNDO: Duration = Duration::from_secs(10);
 
 #[gpui_kit::test]
 fn a_roll_shows_cards_and_is_remembered(cx: &mut TestAppContext) {
@@ -150,23 +154,71 @@ fn a_roll_does_not_wait_for_thumbnails(cx: &mut TestAppContext) {
     drop(go_on);
 }
 
+fn removed(title: &str) -> String {
+    format!("{title}, removed from the library")
+}
+
+/// Selects a card and removes its item with the keyboard.
+fn remove(ui: &mut Ui<'_>, keys: &str) {
+    ui.press(keys);
+    ui.press("shift-f10");
+    ui.click_label("Remove from library");
+}
+
 #[gpui_kit::test]
-fn a_removed_item_leaves_the_roll_and_the_library(cx: &mut TestAppContext) {
+fn a_removed_item_can_come_back(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     ui.press("ctrl-r");
     let before = ui.cards();
-    ui.press("home");
-    assert_eq!(ui.selected().as_ref(), Some(&before[0]));
-    ui.press("shift-f10");
-    ui.click_label("Remove from library");
-    assert_eq!(ui.cards(), before[1..]);
-    assert_eq!(
-        ui.toast().unwrap(),
-        "Removed from the library index. Rescan (F5) to bring it back."
-    );
+    let mut after = before.clone();
+    after[0] = removed(&before[0]);
+
+    // With Enter, and with the button in the card.
+    remove(&mut ui, "home");
+    assert_eq!(ui.cards(), after);
+    ui.press("ctrl-c shift-f10");
+    assert!(ui.toast().is_none() && !ui.has_label("Copy"));
+    ui.press("enter");
+    assert_eq!(ui.cards(), before);
+    remove(&mut ui, "home");
+    ui.click("undo");
+    assert_eq!(ui.cards(), before);
+    ui.wait(UNDO);
+    assert_eq!(home.library().total_count().unwrap(), TOTAL);
+}
+
+#[gpui_kit::test]
+fn a_removed_item_leaves_the_library_in_the_end(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    let left = |home: &Home| home.library().total_count().unwrap();
+    ui.press("ctrl-r");
+    let before = ui.cards();
+
+    // After some time,
+    remove(&mut ui, "home");
+    assert_eq!(left(&home), TOTAL);
+    ui.wait(UNDO);
+    assert_eq!(left(&home), TOTAL - 1);
     assert_eq!(ui.label("count"), "39 items");
-    assert_eq!(home.library().total_count().unwrap(), TOTAL - 1);
+    assert!(!ui.has("undo"));
+    assert_eq!(ui.cards()[0], removed(&before[0]));
+
+    // with the next one,
+    remove(&mut ui, "end");
+    remove(&mut ui, "left");
+    assert_eq!(left(&home), TOTAL - 2);
+    // with the next roll,
+    ui.press("ctrl-r");
+    assert_eq!(left(&home), TOTAL - 3);
+    assert!(ui.cards().iter().all(|title| !before[7..].contains(title)));
+    ui.press("alt-left");
+    assert_eq!(ui.cards(), before[1..7]);
+    // and when the window closes.
+    remove(&mut ui, "home");
+    ui.close();
+    assert_eq!(left(&home), TOTAL - 4);
 }
 
 #[gpui_kit::test]

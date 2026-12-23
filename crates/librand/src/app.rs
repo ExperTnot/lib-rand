@@ -76,6 +76,7 @@ pub struct MainWindow {
     /// The rolls, oldest first, and the one that is shown.
     batches: Vec<Batch>,
     batch: usize,
+    removal: Option<cards::Removal>,
 
     /// `None` until the library was counted.
     counts: Option<Counts>,
@@ -155,6 +156,7 @@ impl MainWindow {
             toast: cx.new(|_| Toast::default()),
             view,
             open_menu: None,
+            removal: None,
             batch: batches.len().saturating_sub(1),
             batches,
             counts: None,
@@ -247,6 +249,7 @@ impl MainWindow {
     /// Writes down what the next start needs, then ends the app. The window can be closed
     /// at once.
     pub fn shut_down(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.commit_removal(cx);
         self.save_feed(cx);
         self.prefs
             .set("win_bounds", bounds::to_setting(window.window_bounds()));

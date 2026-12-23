@@ -1,7 +1,7 @@
 //! The view of the cards: it scrolls, selects, draws and passes on what the user does with
 //! them. Where the cards are is up to an [`Arrangement`]: a roll or the feed.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
     AnyElement, Bounds, Context, Entity, EventEmitter, FocusHandle, IntoElement, MouseButton,
@@ -12,7 +12,7 @@ use librand_core::MediaItem;
 
 use crate::{
     actions::{CARDS, CopyPath, Direction, Play, Select, SelectFirst, SelectLast, ShowMenu},
-    card::{Card, Details},
+    card::{Card, Details, Gone},
     feed::Feed,
     format::Roots,
     grid::Page,
@@ -70,6 +70,8 @@ pub enum DeckEvent {
     /// Show the menu of a card at this place of the window.
     Menu(MediaItem, Point<Pixels>),
     CopyPath(MediaItem),
+    /// Bring the removed item back.
+    Undo,
     /// The pointer drags the card.
     Drag(MediaItem),
     /// The feed was scrolled or got more cards: remember it soon.
@@ -87,6 +89,8 @@ pub struct Deck {
     pub(crate) area: Bounds<Pixels>,
     /// Items whose thumbnails were wanted by the last frame.
     live: HashSet<i64>,
+    /// Items that were removed; their cards keep their places.
+    gone: HashMap<i64, Gone>,
     /// The card under the pressed button of the mouse, and where that was pressed.
     pressed: Option<(MediaItem, Point<Pixels>)>,
 }
@@ -114,6 +118,7 @@ impl Deck {
             details,
             area: Bounds::default(),
             live: HashSet::new(),
+            gone: HashMap::new(),
             pressed: None,
         }
     }
@@ -141,6 +146,7 @@ impl Deck {
 
     pub(crate) fn show(&mut self, content: Content, cx: &mut Context<Self>) {
         self.content = content;
+        self.gone.retain(|_, gone| *gone == Gone::Undoable);
         self.set_top(0.0);
         self.images.update(cx, |images, cx| {
             images.stop_measuring();
@@ -176,10 +182,21 @@ impl Deck {
         cx.notify();
     }
 
-    /// How many cards there are.
+    /// How many of the cards are still in the library.
     #[must_use]
     pub fn count(&self) -> usize {
-        self.content.cards().count()
+        let cards = self.content.cards();
+        let gone = |index: &usize| self.gone.get(&cards.item(*index).id) == Some(&Gone::Final);
+        (0..cards.count()).filter(|index| !gone(index)).count()
+    }
+
+    /// Shows that an item was removed, or that it is back.
+    pub fn mark_gone(&mut self, id: i64, gone: Option<Gone>, cx: &mut Context<Self>) {
+        match gone {
+            Some(gone) => self.gone.insert(id, gone),
+            None => self.gone.remove(&id),
+        };
+        cx.notify();
     }
 
     // ---- selection
@@ -221,10 +238,24 @@ impl Deck {
         self.select(next, cx);
     }
 
+    /// Passes on what to do with the selected card, unless its item was removed.
     fn emit_selected(&self, event: impl FnOnce(MediaItem) -> DeckEvent, cx: &mut Context<Self>) {
         let cards = self.content.cards();
-        if let Some(index) = cards.selected() {
-            cx.emit(event(cards.item(index).clone()));
+        if let Some(item) = cards.selected().map(|index| cards.item(index))
+            && !self.gone.contains_key(&item.id)
+        {
+            cx.emit(event(item.clone()));
+        }
+    }
+
+    /// Plays the selected card, or brings its item back.
+    fn play_selected(&self, cx: &mut Context<Self>) {
+        let cards = self.content.cards();
+        let id = cards.selected().map(|index| cards.item(index).id);
+        if id.and_then(|id| self.gone.get(&id)) == Some(&Gone::Undoable) {
+            cx.emit(DeckEvent::Undo);
+        } else {
+            self.emit_selected(DeckEvent::Play, cx);
         }
     }
 
@@ -239,7 +270,7 @@ impl Deck {
 
     // ---- pointer
 
-    /// Selects a card that the pointer is on. `None` when it is gone since the last frame.
+    /// Selects a card that the pointer is on. `None` when its item was removed.
     fn pick(&mut self, index: usize, cx: &mut Context<Self>) -> Option<MediaItem> {
         let cards = self.content.cards_mut();
         if index >= cards.count() {
@@ -247,7 +278,8 @@ impl Deck {
         }
         cards.select(Some(index));
         cx.notify();
-        Some(cards.item(index).clone())
+        let item = cards.item(index).clone();
+        (!self.gone.contains_key(&item.id)).then_some(item)
     }
 
     pub fn press(
@@ -257,6 +289,7 @@ impl Deck {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window.focus(&self.focus, cx);
         let Some(item) = self.pick(index, cx) else {
             return;
         };
@@ -264,7 +297,6 @@ impl Deck {
             cx.emit(DeckEvent::Play(item));
         } else {
             self.pressed = Some((item, event.position));
-            window.focus(&self.focus, cx);
         }
     }
 
@@ -332,6 +364,7 @@ impl Deck {
                 fit,
                 details: self.details,
                 selected: cards.selected() == Some(index),
+                gone: self.gone.get(&item.id).copied(),
             }
             .render(cx)
         });
@@ -381,7 +414,7 @@ impl Render for Deck {
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| {
                 this.select(this.content.cards().count().saturating_sub(1), cx);
             }))
-            .on_action(cx.listener(|this, _: &Play, _, cx| this.emit_selected(DeckEvent::Play, cx)))
+            .on_action(cx.listener(|this, _: &Play, _, cx| this.play_selected(cx)))
             .on_action(cx.listener(|this, _: &CopyPath, _, cx| {
                 this.emit_selected(DeckEvent::CopyPath, cx);
             }))

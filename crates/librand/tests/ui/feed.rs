@@ -86,7 +86,7 @@ fn a_search_makes_a_new_feed(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_removed_card_leaves_the_feed(cx: &mut TestAppContext) {
+fn a_removed_card_keeps_its_place_in_the_feed(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
     to_feed(&mut ui);
@@ -94,5 +94,16 @@ fn a_removed_card_leaves_the_feed(cx: &mut TestAppContext) {
     let gone = ui.selected().unwrap();
     ui.press("shift-f10");
     ui.click_label("Remove from library");
-    assert!(!ui.cards().contains(&gone));
+    let note = format!("{gone}, removed from the library");
+    assert!(ui.cards().contains(&note));
+    ui.click("undo");
+    assert!(ui.cards().contains(&gone));
+    ui.press("shift-f10");
+    ui.click_label("Remove from library");
+    ui.wait(Duration::from_secs(10));
+    assert!(ui.cards().contains(&note));
+    assert_eq!(ui.label("count"), "39 items");
+    ui.press("ctrl-r");
+    ui.wait(Duration::from_secs(1));
+    assert!(!ui.cards().contains(&note));
 }
