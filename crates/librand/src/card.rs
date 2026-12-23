@@ -6,14 +6,14 @@ use std::sync::Arc;
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, ElementId, FontWeight, MouseButton, MouseDownEvent,
     MouseUpEvent, ObjectFit, Pixels, RenderImage, Role, SharedString, TestSupportExt as _, black,
-    component::h_flex, div, hsla, img, linear_color_stop, linear_gradient, point, prelude::*, px,
+    component::h_flex, div, img, linear_color_stop, linear_gradient, point, prelude::*, px,
     relative, rgba, white,
 };
 use librand_core::{Kind, MediaItem};
 
 use crate::{
     deck::Deck,
-    format::{Roots, card_meta, extension, file_size, path_hue},
+    format::{Roots, extension, file_size},
     icons::Icon,
     images::Fit,
     theme::palette,
@@ -77,12 +77,6 @@ impl Card<'_> {
             ..
         } = self;
         let group = SharedString::from(format!("card-{index}"));
-        let tooltip = SharedString::from(format!(
-            "{}\n{}\n{}\nDouble-click to play · drag into a player",
-            item.title,
-            item.path,
-            card_meta(item)
-        ));
         let card = div()
             .id(card_id(index))
             .test_support()
@@ -107,7 +101,7 @@ impl Card<'_> {
                     .child(ring(2.0).bg(p.accent))
             })
             .child(self.picture(cx))
-            .child(self.text())
+            .child(self.text(cx))
             .children(self.badge(&group))
             .child(self.more_button(&group, cx))
             .on_mouse_down(
@@ -120,7 +114,7 @@ impl Card<'_> {
                     deck.open_menu(index, event.position, cx);
                 }),
             )
-            .tooltip(ui::tooltip_text(tooltip));
+            .tooltip(ui::tooltip_text(SharedString::from(Arc::clone(&item.path))));
         #[cfg(not(windows))]
         let card = native_drag::offer_file(card, item);
         card.into_any_element()
@@ -135,7 +129,7 @@ impl Card<'_> {
         let Some(image) = &self.image else {
             return base
                 .overflow_hidden()
-                .child(self.placeholder())
+                .child(self.placeholder(cx))
                 .into_any_element();
         };
         let size = image.size(0);
@@ -159,19 +153,10 @@ impl Card<'_> {
             .into_any_element()
     }
 
-    /// A quiet gradient in a colour made from the path, with the kind of file on it.
-    fn placeholder(&self) -> impl IntoElement {
-        let item = self.item;
-        let hue = path_hue(&item.path);
-        let color = |hue: u32, saturation: f32, lightness: f32| {
-            hsla(
-                (hue % 360) as f32 / 360.0,
-                saturation / 255.0,
-                lightness / 255.0,
-                1.0,
-            )
-        };
-        let glyph = match item.kind {
+    /// Shown instead of a picture: what kind of file it is.
+    fn placeholder(&self, cx: &Context<Deck>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let glyph = match self.item.kind {
             Kind::Video => Icon::Video,
             Kind::Audio => Icon::Audio,
         };
@@ -179,19 +164,22 @@ impl Card<'_> {
         div()
             .size_full()
             .rounded(px(RADIUS))
-            .bg(linear_gradient(
-                135.0,
-                linear_color_stop(color(hue, 52.0, 40.0), 0.0),
-                linear_color_stop(color(hue + 28, 58.0, 30.0), 1.0),
-            ))
+            .bg(p.card)
             .flex()
             .items_center()
             .justify_center()
-            .child(ui::icon(glyph, height * 0.296, white().opacity(0.42)))
+            .child(ui::icon(glyph, height * 0.296, p.border_strong))
     }
 
-    /// Title and folder on a dark shade that rises from the bottom.
-    fn text(&self) -> impl IntoElement {
+    /// Title and folder, on a dark shade that rises from the bottom of a picture.
+    fn text(&self, cx: &Context<Deck>) -> impl IntoElement + use<> {
+        let p = palette(cx);
+        let on_picture = self.image.is_some();
+        let (title_color, folder_color) = if on_picture {
+            (white(), white().opacity(199.0 / 255.0))
+        } else {
+            (p.text, p.muted)
+        };
         let small = self.width() < SMALL;
         let (title_size, line, lines) = if small {
             (12.0, 16.0, 1)
@@ -219,32 +207,24 @@ impl Card<'_> {
             .pt(px(if small { 16.0 } else { 22.0 }))
             .pb(px(if small { 4.0 } else { 6.0 }))
             .px(px(if small { 6.0 } else { 8.0 }))
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top_0()
-                    .h(relative(0.45))
-                    .bg(shade(0.0, 115.0)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .bottom_0()
-                    .h(relative(0.55))
-                    .rounded_b(px(RADIUS))
-                    .bg(shade(115.0, 209.0)),
-            )
+            .when(on_picture, |text| {
+                let part = || div().absolute().left_0().right_0();
+                text.child(part().top_0().h(relative(0.45)).bg(shade(0.0, 115.0)))
+                    .child(
+                        part()
+                            .bottom_0()
+                            .h(relative(0.55))
+                            .rounded_b(px(RADIUS))
+                            .bg(shade(115.0, 209.0)),
+                    )
+            })
             .child(
                 div()
                     .relative()
                     .text_size(px(title_size))
                     .line_height(px(line))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(white())
+                    .text_color(title_color)
                     .line_clamp(lines)
                     .text_ellipsis()
                     .child(SharedString::from(Arc::clone(&self.item.title))),
@@ -255,7 +235,7 @@ impl Card<'_> {
                     .mt(px(1.0))
                     .text_size(px(11.0))
                     .line_height(px(15.0))
-                    .text_color(white().opacity(199.0 / 255.0))
+                    .text_color(folder_color)
                     .truncate()
                     .child(folder)
             }))
@@ -271,7 +251,7 @@ impl Card<'_> {
             _ if item.kind == Kind::Video => "VIDEO".to_owned(),
             _ => "AUDIO".to_owned(),
         };
-        let size = (self.width() >= SMALL).then(|| file_size(item.size));
+        let size = (self.width() >= SMALL).then(|| file_size(item.size.max(0).unsigned_abs()));
         let hidden = self.details == Details::Hover && !self.selected;
         let group = group.clone();
         Some(

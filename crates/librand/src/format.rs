@@ -1,6 +1,6 @@
 //! Small texts and numbers shown in the interface.
 
-use librand_core::{MediaItem, compat};
+use librand_core::compat;
 
 /// `1234567` as `1,234,567`.
 #[must_use]
@@ -16,55 +16,30 @@ pub fn thousands(number: u64) -> String {
     text
 }
 
+/// `1 card`, `2,000 cards`.
+#[must_use]
+pub fn count(number: u64, noun: &str) -> String {
+    let plural = if number == 1 { "" } else { "s" };
+    format!("{} {noun}{plural}", thousands(number))
+}
+
 /// `1 item`, `2,000 items`.
 #[must_use]
 pub fn items(number: u64) -> String {
-    let noun = if number == 1 { "item" } else { "items" };
-    format!("{} {noun}", thousands(number))
+    count(number, "item")
 }
 
-const UNITS: [&str; 3] = ["KB", "MB", "GB"];
-
-/// A file size on a card, in units of 1000: `512 B`, `1.5 MB`, `120 MB`.
+/// A size in units of 1024: `512 B`, `1.5 MB`, `120 MB`.
 #[must_use]
-pub fn file_size(bytes: i64) -> String {
-    let bytes = bytes.max(0);
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut units = UNITS.into_iter().peekable();
-    let mut unit = "KB";
-    while let Some(name) = units.next() {
-        unit = name;
-        if value < 1000.0 || units.peek().is_none() {
-            break;
-        }
-        value /= 1000.0;
-    }
-    if value < 100.0 {
-        format!("{value:.1} {unit}")
-    } else {
-        format!("{value:.0} {unit}")
-    }
-}
-
-/// The size of the thumbnail cache, in units of 1024: `512 B`, `1.5 MB`.
-#[must_use]
-pub fn cache_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64;
-    let mut unit = "B";
-    for name in UNITS {
-        if value < 1024.0 {
-            break;
-        }
+pub fn file_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut value, mut unit) = (bytes as f64, 0);
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
         value /= 1024.0;
-        unit = name;
+        unit += 1;
     }
-    format!("{value:.1} {unit}")
+    let digits = usize::from(unit > 0 && value < 99.95);
+    format!("{value:.digits$} {}", UNITS[unit])
 }
 
 /// The file extension in capitals, without the dot; empty when there is none.
@@ -73,30 +48,6 @@ pub fn extension(path: &str) -> String {
     let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
     let (_, extension) = compat::split_ext(name);
     extension.trim_start_matches('.').to_uppercase()
-}
-
-/// `MP4 · 1.5 MB`.
-#[must_use]
-pub fn card_meta(item: &MediaItem) -> String {
-    let size = file_size(item.size);
-    match extension(&item.path) {
-        extension if extension.is_empty() => size,
-        extension => format!("{extension} · {size}"),
-    }
-}
-
-/// A stable hue in degrees for a path without a thumbnail (CRC-32 of the path).
-#[must_use]
-pub fn path_hue(path: &str) -> u32 {
-    let mut crc = u32::MAX;
-    for byte in path.bytes() {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
-        }
-    }
-    !crc % 360
 }
 
 /// Library folders, used to show where in the library a file is.
@@ -173,24 +124,19 @@ mod tests {
     }
 
     #[test]
-    fn sizes_match_the_python_app() {
-        // Values from librand.ui.media_card.human_size.
+    fn sizes_are_short() {
         for (bytes, text) in [
-            (-5, "0 B"),
-            (999, "999 B"),
-            (1000, "1.0 KB"),
-            (99_940, "99.9 KB"),
-            (123_456, "123 KB"),
-            (999_999, "1000 KB"),
-            (1_500_000, "1.5 MB"),
-            (2_345_000_000, "2.3 GB"),
-            (5_000_000_000_000, "5000 GB"),
+            (0, "0 B"),
+            (1023, "1023 B"),
+            (1024, "1.0 KB"),
+            (1536, "1.5 KB"),
+            (102_400, "100 KB"),
+            (120 << 20, "120 MB"),
+            (5 << 40, "5.0 TB"),
+            (5000 << 40, "5000 TB"),
         ] {
             assert_eq!(file_size(bytes), text);
         }
-        assert_eq!(cache_size(1023), "1023 B");
-        assert_eq!(cache_size(1536), "1.5 KB");
-        assert_eq!(cache_size(3 << 30), "3.0 GB");
     }
 
     #[test]
@@ -198,12 +144,6 @@ mod tests {
         assert_eq!(extension("/a.b/c"), "");
         assert_eq!(extension("/x/clip.mp4"), "MP4");
         assert_eq!(extension(r"C:\x\.hidden"), "");
-    }
-
-    #[test]
-    fn hues_are_the_crc_of_the_path() {
-        // zlib.crc32(b"123456789") == 0xCBF43926
-        assert_eq!(path_hue("123456789"), 0xCBF4_3926 % 360);
     }
 
     #[cfg(windows)]

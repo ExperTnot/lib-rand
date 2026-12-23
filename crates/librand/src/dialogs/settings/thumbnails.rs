@@ -15,7 +15,7 @@ use librand_core::{ThumbError, constants::THUMB_QUALITY, media::resolve_tool};
 use super::{Choice, Event, SettingsDialog, Status, help, section_title, select};
 use crate::{
     dialogs::{Question, confirm, muted, pick_program, status_line},
-    format::{cache_size, thousands},
+    format::{file_size, thousands},
     prefs::{self, Values},
     theme::TEXT,
     ui::{self, CONTROL, Usable},
@@ -117,7 +117,7 @@ impl SettingsDialog {
                         this.cache.filled = stats.count > 0;
                         this.cache.text = if stats.count > 0 {
                             let count = thousands(stats.count);
-                            format!("{count} thumbnails, {}", cache_size(stats.bytes))
+                            format!("{count} thumbnails, {}", file_size(stats.bytes))
                         } else {
                             "Cache is empty".to_owned()
                         };
@@ -160,7 +160,7 @@ impl SettingsDialog {
                     Ok((freed, count)) => {
                         let count = thousands(count);
                         this.cache.text =
-                            format!("Freed {} ({count} thumbnails)", cache_size(freed));
+                            format!("Freed {} ({count} thumbnails)", file_size(freed));
                     }
                     Err(error) => tracing::warn!(%error, "Could not clear the thumbnails"),
                 }
