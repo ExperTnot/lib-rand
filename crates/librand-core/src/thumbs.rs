@@ -17,8 +17,8 @@ use crate::compat::round4;
 use crate::lengths::{LengthStore, no_tool, read_length};
 use crate::library::{Kind, MediaItem, forget_old_failures, open_database};
 use crate::media::{
-    PartFile, Tool, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame,
-    jpeg_size, ratio_key,
+    Tool, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame, jpeg_size,
+    keep_part, part_beside, ratio_key,
 };
 use crate::store::{SettingsStore, atomic_write};
 use crate::unix_now;
@@ -765,12 +765,12 @@ impl Shared {
             return false;
         };
         let dst = &task.dst;
-        let part = PartFile::beside(dst);
-        maker(&task.item, part.path(), task.width)
-            && part.keep(dst).unwrap_or_else(|error| {
-                tracing::warn!(path = %dst.display(), %error, "could not store a thumbnail");
-                false
-            })
+        let made = part_beside(dst)
+            .and_then(|part| Ok(maker(&task.item, &part, task.width) && keep_part(part, dst)?));
+        made.unwrap_or_else(|error| {
+            tracing::warn!(path = %dst.display(), %error, "could not store a thumbnail");
+            false
+        })
     }
 }
 

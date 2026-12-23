@@ -1,12 +1,10 @@
 //! File identity, cache keys, ffmpeg helpers and embedded cover art.
 
 use std::env;
-use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -17,6 +15,7 @@ use lofty::probe::Probe;
 use lofty::tag::TagType;
 use parking_lot::Mutex;
 use sha1::{Digest, Sha1};
+use tempfile::TempPath;
 
 use crate::compat::{float_repr, hex, norm_case};
 use crate::store::SettingsStore;
@@ -392,50 +391,23 @@ fn banner_duration(banner: &str) -> Option<f64> {
         .and_then(usable_duration)
 }
 
-/// A file being written next to its destination; removed unless moved into place.
-pub(crate) struct PartFile {
-    path: PathBuf,
+/// A new file next to `dst`; removed unless [`keep_part`] moves it into place. It is closed,
+/// so that other programs can write it.
+pub(crate) fn part_beside(dst: &Path) -> io::Result<TempPath> {
+    let folder = dst.parent().unwrap_or(Path::new("."));
+    let part = tempfile::Builder::new()
+        .suffix(".jpg")
+        .tempfile_in(folder)?;
+    Ok(part.into_temp_path())
 }
 
-impl PartFile {
-    pub(crate) fn beside(dst: &Path) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let mut name = dst.file_stem().map(OsString::from).unwrap_or_default();
-        let number = NEXT.fetch_add(1, Ordering::Relaxed);
-        name.push(format!(".{}.{number}.part", std::process::id()));
-        if let Some(ext) = dst.extension() {
-            name.push(".");
-            name.push(ext);
-        }
-        Self {
-            path: dst.with_file_name(name),
-        }
+/// Moves the file to `dst` if it is big enough to be an image.
+pub(crate) fn keep_part(part: TempPath, dst: &Path) -> io::Result<bool> {
+    let usable = fs::metadata(&part).is_ok_and(|meta| meta.len() > MIN_JPEG_BYTES);
+    if usable {
+        part.persist(dst)?;
     }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    /// Moves the file to `dst` if it is big enough to be an image.
-    pub(crate) fn keep(&self, dst: &Path) -> io::Result<bool> {
-        let usable = fs::metadata(&self.path)
-            .is_ok_and(|meta| meta.is_file() && meta.len() > MIN_JPEG_BYTES);
-        if usable {
-            fs::rename(&self.path, dst)?;
-        }
-        Ok(usable)
-    }
-}
-
-impl Drop for PartFile {
-    fn drop(&mut self) {
-        match fs::remove_file(&self.path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                tracing::debug!(path = %self.path.display(), %error, "leftover part file");
-            }
-            _ => {}
-        }
-    }
+    Ok(usable)
 }
 
 /// Writes one picture of `input` as JPEG. Returns whether `dst` was made.
@@ -443,15 +415,15 @@ impl Drop for PartFile {
 /// ffmpeg runs on one thread and at a lower CPU priority: thumbnails must not starve
 /// playback or the UI.
 fn run_ffmpeg(ffmpeg: &Path, input: &[&str], dst: &Path, width: u32) -> io::Result<bool> {
-    let part = PartFile::beside(dst);
+    let part = part_beside(dst)?;
     let mut command = Command::new(ffmpeg);
     command
         .args("-threads 1 -nostdin -hide_banner -loglevel error -y".split(' '))
         .args(input)
         .args(["-frames:v", "1", "-vf", &scale_filter(width), "-q:v", "4"])
-        .arg(part.path());
+        .arg(&part);
     let (status, _) = run_tool(command, Keep::Nothing, Load::Background, FFMPEG_TIMEOUT)?;
-    let ok = part.keep(dst)?;
+    let ok = keep_part(part, dst)?;
     tracing::debug!(%status, ok, ?input, "ffmpeg");
     Ok(ok)
 }
