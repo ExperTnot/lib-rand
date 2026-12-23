@@ -1,5 +1,4 @@
 //! Search, dice, scan, stores, layout and feed.
-#![allow(clippy::unwrap_used, reason = "tests may fail loudly")]
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -22,16 +21,7 @@ use rand::rngs::StdRng;
 use serde_json::{Map, Value, json};
 
 fn item(id: i64) -> MediaItem {
-    MediaItem {
-        id,
-        path: format!("/p{id}").into(),
-        title: format!("t{id}").into(),
-        kind: Kind::Video,
-        size: 1,
-        mtime: 0.0,
-        last_picked: 0.0,
-        pick_count: 0,
-    }
+    crate::item(id, &format!("t{id}"))
 }
 
 fn make_tree(root: &Path) {

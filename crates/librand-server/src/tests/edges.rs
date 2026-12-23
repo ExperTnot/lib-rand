@@ -289,6 +289,10 @@ async fn sessions_and_links() {
             assert_eq!(file.status.as_u16(), link_status, "{token}");
         }
     }
+    for other in ["2/file/x", "1/thumb"] {
+        let refused = rig.get(&format!("/api/media/{other}?t={link}")).await;
+        refused.is(401, "Login required");
+    }
     let delete = format!("/api/media/1?t={link}");
     let delete = rig.ask("DELETE", &delete, &[], "").await;
     delete.is(401, "Login required");

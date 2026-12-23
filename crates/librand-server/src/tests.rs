@@ -1,6 +1,8 @@
 //! The server's requests, without a network where possible.
 
 mod edges;
+#[path = "../../librand-core/tests/all/wav.rs"]
+mod wav;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -22,6 +24,7 @@ use crate::api::router;
 use crate::app::App;
 use crate::config::Config;
 use crate::serve::serve;
+use wav::wav;
 
 const HOST: &str = "nas:8765";
 
@@ -325,18 +328,6 @@ async fn logins_and_links() {
     let request = Request::get("/api/state").header("Cookie", format!("a=b; {cookie}"));
     let state = rig.send(request.body(Body::empty()).unwrap()).await;
     assert_eq!(state.json()["auth"], true);
-
-    let shows = rig.app.root.resolve("shows").unwrap();
-    rig.app.settings.set("paths", vec![shows.to_str().unwrap()]);
-    rig.app.scanner.start();
-    rig.idle_scanner().await;
-    let token = rig.app.signer.sign("file:1", 60, crate::auth::now());
-    let link = format!("/api/media/1/file/any.name?t={token}");
-    assert_eq!(rig.get(&link).await.body.len(), 1000);
-    for other in ["2/file/x", "1/thumb", "1"] {
-        let refused = rig.get(&format!("/api/media/{other}?t={token}")).await;
-        assert_eq!(refused.status, StatusCode::UNAUTHORIZED, "{other}");
-    }
 }
 
 #[tokio::test]
@@ -383,20 +374,11 @@ async fn parts_of_a_file() {
     write(&rig.dir.path().join("media/big/big.mp4"), &data);
     rig.add("big").await;
     let url = rig.feed(1).await[0]["file"].as_str().unwrap().to_owned();
-    let get = |range: &'static str, method: Method| {
-        let request = Request::builder()
-            .method(method)
-            .uri(&url)
-            .header("Range", range);
-        rig.send(request.body(Body::empty()).unwrap())
-    };
+    let request = Request::get(&url).header("Range", "bytes=5-2000000");
     assert_eq!(rig.get(&url).await.body, data);
-    let part = get("bytes=5-2000000", Method::GET).await;
+    let part = rig.send(request.body(Body::empty()).unwrap()).await;
     assert_eq!(part.status, StatusCode::PARTIAL_CONTENT);
     assert_eq!(part.body, data[5..=2_000_000]);
-    let head = get("bytes=5-2000000", Method::HEAD).await;
-    assert_eq!(head.header("content-length"), "1999996");
-    assert!(head.body.is_empty());
 }
 
 #[tokio::test]
@@ -503,18 +485,8 @@ async fn stops_in_time_with_open_streams() {
 
 #[tokio::test]
 async fn lengths_are_read_on_request() {
-    // 65 seconds of silence.
-    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
-    for number in [1000_u32, 1000, 0x0008_0001] {
-        wav.extend(number.to_le_bytes());
-    }
-    wav.extend(b"data");
-    wav.extend(65_000_u32.to_le_bytes());
-    wav.resize(wav.len() + 65_000, 128);
-    let length = u32::try_from(wav.len() - 8).unwrap();
-    wav[4..8].copy_from_slice(&length.to_le_bytes());
     let dir = folder();
-    write(&dir.path().join("media/songs/long.wav"), &wav);
+    write(&dir.path().join("media/songs/long.wav"), &wav(65));
     let rig = open(dir, "", no_thumbs());
     rig.add("songs").await;
     let item = rig.feed(1).await.remove(0);

@@ -1,6 +1,5 @@
 //! Compares this crate with results that were recorded once from the older Python version
 //! (`golden/`), whose data files it takes over.
-#![allow(clippy::unwrap_used, reason = "tests may fail loudly")]
 
 use std::collections::VecDeque;
 use std::convert::Infallible;
@@ -46,14 +45,9 @@ fn rows(name: &str) -> &'static [Value] {
 
 fn item(id: i64, last_picked: f64, pick_count: i64) -> MediaItem {
     MediaItem {
-        id,
-        path: format!("/p{id}").into(),
-        title: format!("t{id}").into(),
-        kind: Kind::Video,
-        size: 1,
-        mtime: 0.0,
         last_picked,
         pick_count,
+        ..crate::item(id, "")
     }
 }
 

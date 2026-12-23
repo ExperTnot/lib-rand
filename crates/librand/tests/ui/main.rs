@@ -14,3 +14,5 @@ mod menus;
 mod rolls;
 mod search;
 mod toolbar;
+#[path = "../../../librand-core/tests/all/wav.rs"]
+mod wav;

@@ -1,5 +1,4 @@
 //! The thumbnail queue, its failure memory, and thumbnails made with real tools.
-#![allow(clippy::unwrap_used, reason = "tests may fail loudly")]
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -21,6 +20,9 @@ use parking_lot::{Condvar, Mutex};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+use crate::item;
+use crate::wav::wav;
+
 const LONG: Duration = Duration::from_secs(10);
 
 fn jpeg(width: u16, height: u16) -> Vec<u8> {
@@ -30,19 +32,6 @@ fn jpeg(width: u16, height: u16) -> Vec<u8> {
     data.extend([3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xda]);
     data.resize(data.len() + 1000, 0);
     data
-}
-
-fn item(id: i64, title: &str) -> MediaItem {
-    MediaItem {
-        id,
-        path: format!("/m/{title}.mp4").into(),
-        title: title.into(),
-        kind: Kind::Video,
-        size: 1,
-        mtime: 1.0,
-        last_picked: 0.0,
-        pick_count: 0,
-    }
 }
 
 /// An engine whose jobs are recorded and wait until the gate opens. Titles starting with
@@ -613,20 +602,6 @@ fn the_last_resort_is_asked_when_nothing_else_works() {
     assert_eq!(thumbs.stats().unwrap().count, 1);
 }
 
-/// A song of silence: 8 bits, 1000 samples a second.
-fn write_wav(path: &Path, seconds: u32) {
-    let samples = seconds * 1000;
-    let mut data = b"RIFF".to_vec();
-    data.extend((36 + samples).to_le_bytes());
-    data.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
-    data.extend(1000_u32.to_le_bytes());
-    data.extend(1000_u32.to_le_bytes());
-    data.extend(b"\x01\0\x08\0data");
-    data.extend(samples.to_le_bytes());
-    data.resize(data.len() + samples as usize, 128);
-    fs::write(path, data).unwrap();
-}
-
 #[test]
 fn lengths_are_read_once_and_outlive_the_thumbnails() {
     let Rig { thumbs, folder, .. } = rig(1);
@@ -640,7 +615,7 @@ fn lengths_are_read_once_and_outlive_the_thumbnails() {
     // It is not there yet, which is not remembered.
     assert_eq!(thumbs.length(&song), None);
     assert!(thumbs.known_lengths(&songs).unwrap().is_empty());
-    write_wav(&path, 65);
+    fs::write(&path, wav(65)).unwrap();
     assert!(thumbs.known_lengths(&songs).unwrap().is_empty());
     assert_eq!(thumbs.length(&song), Some(65.0));
     fs::remove_file(&path).unwrap();

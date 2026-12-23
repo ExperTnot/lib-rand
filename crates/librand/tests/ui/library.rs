@@ -6,6 +6,7 @@ use gpui_kit::TestAppContext;
 use serde_json::json;
 
 use crate::support::{Home, Ui};
+use crate::wav::wav;
 
 /// Scans run on a thread of their own.
 fn wait_until(ui: &mut Ui<'_>, ready: impl Fn(&mut Ui<'_>) -> bool) {
@@ -93,19 +94,9 @@ fn a_scan_tells_which_folder_it_could_not_read(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_card_menu_tells_length_and_date(cx: &mut TestAppContext) {
-    // 65 seconds of silence.
-    let mut wav = b"RIFF\0\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
-    for number in [1000_u32, 1000, 0x0008_0001] {
-        wav.extend(number.to_le_bytes());
-    }
-    wav.extend(b"data");
-    wav.extend(65_000_u32.to_le_bytes());
-    wav.resize(wav.len() + 65_000, 128);
-    let length = u32::try_from(wav.len() - 8).unwrap();
-    wav[4..8].copy_from_slice(&length.to_le_bytes());
     let media = tempfile::tempdir().unwrap();
     let song = media.path().join("song.wav");
-    fs::write(&song, wav).unwrap();
+    fs::write(&song, wav(65)).unwrap();
     // Noon in London, so that it is that day nearly everywhere.
     let time = std::time::UNIX_EPOCH + Duration::from_secs(1_764_763_200);
     let file = fs::File::options().write(true).open(&song).unwrap();
