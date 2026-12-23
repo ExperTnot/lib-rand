@@ -17,7 +17,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::query_value;
 use crate::app::App;
-use crate::body::{self, Body};
+use crate::body::Body;
 use crate::error::{ApiError, Reply, done, reply};
 use crate::paths::{PathError, identity};
 use crate::settings;
@@ -65,36 +65,7 @@ pub async fn set_settings(
     .await
 }
 
-fn yes() -> bool {
-    true
-}
-
-/// Which items take part, as the page sends it.
-#[derive(Deserialize)]
-pub struct FiltersBody {
-    #[serde(default)]
-    query: String,
-    #[serde(default = "yes", deserialize_with = "body::flag")]
-    ignore_case: bool,
-    #[serde(default = "yes", deserialize_with = "body::flag")]
-    video: bool,
-    #[serde(default = "yes", deserialize_with = "body::flag")]
-    audio: bool,
-}
-
-impl From<FiltersBody> for Filters {
-    fn from(body: FiltersBody) -> Self {
-        Self {
-            query: body.query,
-            ignore_case: body.ignore_case,
-            audio: body.audio,
-            video: body.video,
-        }
-    }
-}
-
-pub async fn count(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply {
-    let filters = Filters::from(filters);
+pub async fn count(State(app): State<Arc<App>>, Body(filters): Body<Filters>) -> Reply {
     reply(move || {
         let kinds = app.library.kind_counts()?;
         let matched = filters.count(&app.library, &kinds)?;

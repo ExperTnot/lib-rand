@@ -154,8 +154,8 @@ async fn bodies_that_cannot_be_read() {
         let answer = send(path, "application/json; charset=utf-8", &huge).await;
         answer.is(413, "Request is too large");
     }
-    let table = r#"count 422 {"video":"maybe"} {"audio":null} {"query":5}
-        count 200 {} {"audio":"off","view":"feed"}
+    let table = r#"count 422 {"video":"maybe"} {"audio":null} {"audio":"off"} {"query":5}
+        count 200 {} {"audio":false,"view":"feed"}
         roll 422 {"query":["x"]} {"ignore_case":{}}
         items 422 {} {"ids":["x"]} {"ids":[1180591620717411303424]} {"ids":[ONES,1]}
         items 200 {"ids":[]} {"ids":[ONES]}
@@ -390,13 +390,12 @@ async fn types_and_names_of_files() {
     for [title, _, kind, playable, shown] in files {
         let (item, url) = rig.item(title).await;
         assert_eq!(item["playable"].to_string(), playable, "{title}");
-        for (download, how) in [("False", "inline"), ("1", "attachment")] {
-            let got = rig.get(&format!("{url}&download={download}")).await;
+        for (more, how) in [("", "inline"), ("&download=1", "attachment")] {
+            let got = rig.get(&format!("{url}{more}")).await;
             assert_eq!(got.header("content-type"), kind, "{title}");
             let expected = format!("{how}; filename{shown}");
             assert_eq!(got.header("content-disposition"), expected);
         }
-        rig.get(&format!("{url}&download=maybe")).await.is(422, "");
     }
 }
 

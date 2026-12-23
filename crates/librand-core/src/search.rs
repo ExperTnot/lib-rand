@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use serde::Deserialize;
+
 use crate::compat::is_space;
 use crate::library::{Kind, Library, LibraryError, MediaItem};
 
@@ -78,7 +80,8 @@ impl Query {
 }
 
 /// Which items take part in a roll or a feed.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(default)]
 pub struct Filters {
     pub query: String,
     pub ignore_case: bool,

@@ -11,10 +11,9 @@ use serde_json::{Value, json};
 
 use crate::api::path_number;
 use crate::app::App;
-use crate::body::{self, Body};
+use crate::body::Body;
 use crate::error::{ApiError, Reply, done, reply};
 use crate::item::item_json;
-use crate::library::FiltersBody;
 use crate::settings;
 
 /// Cards after a page whose thumbnails are made in advance.
@@ -33,8 +32,7 @@ fn some_kind(filters: &Filters) -> Result<(), ApiError> {
     Ok(())
 }
 
-pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply {
-    let filters = Filters::from(filters);
+pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<Filters>) -> Reply {
     some_kind(&filters)?;
     reply(move || {
         // Rolls and karma resets happen one after the other, each knowing the last one's
@@ -142,17 +140,17 @@ pub async fn reset_karma(State(app): State<Arc<App>>) -> Reply {
 #[derive(Deserialize)]
 pub struct FeedBody {
     #[serde(flatten)]
-    filters: FiltersBody,
+    filters: Filters,
     seed: String,
-    #[serde(default, deserialize_with = "body::number")]
-    cycle: i64,
+    #[serde(default)]
+    cycle: u64,
     #[serde(default)]
     after: Option<String>,
-    #[serde(default = "feed_page", deserialize_with = "body::number")]
-    limit: i64,
+    #[serde(default = "feed_page")]
+    limit: usize,
 }
 
-fn feed_page() -> i64 {
+fn feed_page() -> usize {
     24
 }
 
@@ -179,23 +177,27 @@ fn card(
 pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Reply {
     let invalid = |what: &str| ApiError::Invalid(format!("{what} is out of range"));
     let characters = |text: &String| text.chars().count();
-    let limit = usize::try_from(body.limit)
-        .ok()
-        .filter(|limit| (1..=MAX_FEED_PAGE).contains(limit))
-        .ok_or_else(|| invalid("limit"))?;
-    let cycle = u64::try_from(body.cycle).map_err(|_| invalid("cycle"))?;
-    if !(1..=MAX_FEED_TEXT).contains(&characters(&body.seed)) {
+    let FeedBody {
+        filters,
+        seed,
+        cycle,
+        after,
+        limit,
+    } = body;
+    if !(1..=MAX_FEED_PAGE).contains(&limit) {
+        return Err(invalid("limit"));
+    }
+    if !(1..=MAX_FEED_TEXT).contains(&characters(&seed)) {
         return Err(invalid("seed"));
     }
-    if body.after.as_ref().map_or(0, characters) > MAX_FEED_TEXT {
+    if after.as_ref().map_or(0, characters) > MAX_FEED_TEXT {
         return Err(invalid("after"));
     }
-    let filters = Filters::from(body.filters);
     some_kind(&filters)?;
 
     reply(move || {
-        let (page, ahead, pool) = app.feeds.with(body.seed, filters, |order| {
-            let page = order.page(cycle, body.after.as_deref(), limit);
+        let (page, ahead, pool) = app.feeds.with(seed, filters, |order| {
+            let page = order.page(cycle, after.as_deref(), limit);
             let ahead = match page.items.last() {
                 Some((key, _)) if page.more => order.page(cycle, Some(key), FEED_LOOKAHEAD).items,
                 _ => Vec::new(),
@@ -224,7 +226,6 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
 
 #[derive(Deserialize)]
 pub struct IdsBody {
-    #[serde(deserialize_with = "body::numbers")]
     ids: Vec<i64>,
 }
 

@@ -1,13 +1,10 @@
-//! JSON request bodies. Like the Python server, this accepts numbers and booleans written
-//! as text and answers 422 to anything it cannot read.
+//! JSON request bodies. What cannot be read is answered with 422.
 
 use axum::body::Bytes;
 use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
-use librand_core::compat::to_int;
-use serde::de::{DeserializeOwned, Error};
-use serde::{Deserialize, Deserializer};
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::error::ApiError;
@@ -50,45 +47,4 @@ fn is_json(request: &Request) -> bool {
     essence
         .strip_prefix("application/")
         .is_some_and(|kind| kind == "json" || kind.ends_with("+json"))
-}
-
-/// Reads a boolean the way it may be written in a query string.
-#[must_use]
-pub fn parse_flag(text: &str) -> Option<bool> {
-    match text.to_ascii_lowercase().as_str() {
-        "1" | "true" | "t" | "yes" | "y" | "on" => Some(true),
-        "0" | "false" | "f" | "no" | "n" | "off" => Some(false),
-        _ => None,
-    }
-}
-
-pub fn flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    let flag = match &value {
-        Value::Bool(flag) => Some(*flag),
-        Value::String(text) => parse_flag(text),
-        Value::Number(number) => match number.as_f64() {
-            Some(0.0) => Some(false),
-            Some(1.0) => Some(true),
-            _ => None,
-        },
-        _ => None,
-    };
-    flag.ok_or_else(|| D::Error::custom(format!("not a boolean: {value}")))
-}
-
-fn whole(value: &Value) -> Option<i64> {
-    let fraction = value.as_f64().is_some_and(|number| number.fract() != 0.0);
-    (!fraction).then(|| to_int(value)).flatten()
-}
-
-pub fn number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
-    let value = Value::deserialize(deserializer)?;
-    whole(&value).ok_or_else(|| D::Error::custom(format!("not a whole number: {value}")))
-}
-
-pub fn numbers<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<i64>, D::Error> {
-    let values = Vec::<Value>::deserialize(deserializer)?;
-    let numbers: Option<_> = values.iter().map(whole).collect();
-    numbers.ok_or_else(|| D::Error::custom("not a list of whole numbers"))
 }

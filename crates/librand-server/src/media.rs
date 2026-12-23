@@ -13,7 +13,6 @@ use tokio::sync::oneshot;
 
 use crate::api::{media_id_text, path_number, query_value};
 use crate::app::App;
-use crate::body::parse_flag;
 use crate::error::{ApiError, Reply, blocking, done, reply};
 use crate::files::{self, Wanted};
 use crate::item::{content_type, file_name};
@@ -55,11 +54,7 @@ pub async fn file(
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let id = media_id(&uri)?;
-    let download = match query_value(&uri, "download") {
-        None => false,
-        Some(text) => parse_flag(&text)
-            .ok_or_else(|| ApiError::Invalid(format!("not a boolean: {text:?}")))?,
-    };
+    let download = query_value(&uri, "download").is_some();
     let wanted = Wanted { method, headers };
     blocking(move || {
         let item = find(&app, id)?;
