@@ -37,7 +37,15 @@ jobs:
           tool: cargo-nextest
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo nextest run --workspace --locked
+      # Failures also become annotations, which can be read without opening the log.
+      - shell: bash
+        run: |
+          cargo nextest run --workspace --locked --no-fail-fast --color never 2>&1 | tee tests.log || {
+            grep -A4 'panicked at' tests.log | sed 's/%/%25/g' | awk -v RS='--\n' '
+              NR <= 9 { gsub("\r", ""); gsub("\n", "%0A"); print "::error title=Test failed::" $0 }'
+            echo "::error title=Tests::$(grep -E '^ +(FAIL|TIMEOUT|SIGNAL|ABORT)|^error' tests.log | sort -u | head -40 | tr -d '\r' | sed 's/%/%25/g; s/$/%0A/' | tr -d '\n')"
+            exit 1
+          }
 
   audit:
     runs-on: ubuntu-latest

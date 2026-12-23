@@ -430,7 +430,10 @@ mod tests {
 
     fn text_file(name: &str) -> (TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join(name);
+        // The shell answers with long names, `TEMP` may hold short ones (`RUNNER~1`).
+        let long = fs::canonicalize(dir.path()).unwrap();
+        let long = long.to_str().unwrap().trim_start_matches(r"\\?\");
+        let path = Path::new(long).join(name);
         fs::write(&path, "hello").unwrap();
         (dir, path)
     }
