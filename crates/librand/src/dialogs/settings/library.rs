@@ -1,6 +1,12 @@
 //! Folders and scanning.
 
-use gpui_kit::{Context, IntoElement, Modifiers, Role, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{
+    Context, IntoElement, Modifiers, Role, SharedString, Window,
+    component::{h_flex, v_flex},
+    div,
+    prelude::*,
+    px,
+};
 
 use super::{Event, Row, SettingsDialog, help, list, section_title, select};
 use crate::{
@@ -23,17 +29,13 @@ impl SettingsDialog {
         let rescan = ui::push("rescan-now", "Rescan now", Usable::Yes, cx)
             .tooltip("Rescan the folders that are currently saved")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(Event::Rescan)));
-        div()
+        v_flex()
             .flex_1()
-            .flex()
-            .flex_col()
             .gap(px(8.0))
             .child(section_title("Folders"))
             .child(self.folder_list(cx))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .gap(px(8.0))
                     .child(add)
                     .child(remove)
@@ -48,9 +50,7 @@ impl SettingsDialog {
                 cx,
             ))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .gap(px(8.0))
                     .child("Rescan automatically")
                     .child(select(
@@ -89,15 +89,10 @@ impl SettingsDialog {
             })
             .collect();
         let empty = rows.is_empty().then(|| {
-            div()
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(help(
-                    "No folders yet. Add a folder to build your library.",
-                    cx,
-                ))
+            h_flex().size_full().justify_center().child(help(
+                "No folders yet. Add a folder to build your library.",
+                cx,
+            ))
         });
         list("folders", "Folders", cx)
             .tab_index(0)

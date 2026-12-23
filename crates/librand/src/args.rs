@@ -1,9 +1,6 @@
 //! Command line and the folders the app works in.
 
-use std::{
-    env,
-    path::{Path, PathBuf},
-};
+use std::{env, path::PathBuf};
 
 use clap::Parser;
 
@@ -64,41 +61,41 @@ impl Paths {
     }
 }
 
-fn app_dir(base: &Path) -> PathBuf {
-    base.join("librand").join("lib-rand")
-}
+/// The variable with the home folder.
+const HOME: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+/// The variable with the folder for data, and where that is in the home folder.
+const DATA: (&str, &str) = if cfg!(windows) {
+    ("APPDATA", r"AppData\Roaming")
+} else {
+    ("XDG_DATA_HOME", ".local/share")
+};
+/// The same for the cache.
+const CACHE: (&str, &str) = if cfg!(windows) {
+    ("LOCALAPPDATA", r"AppData\Local")
+} else {
+    ("XDG_CACHE_HOME", ".cache")
+};
 
-#[cfg(windows)]
 fn default_dirs(var: impl Fn(&str) -> Option<PathBuf>) -> (Option<PathBuf>, Option<PathBuf>) {
-    let base = |name: &str, fallback: &str| {
-        var(name)
+    let app_dir = |(name, fallback): (&str, &str)| {
+        let base = var(name)
             .filter(|dir| dir.is_absolute())
-            .or_else(|| Some(var("USERPROFILE")?.join("AppData").join(fallback)))
-            .map(|dir| app_dir(&dir))
+            .or_else(|| Some(var(HOME)?.join(fallback)))?;
+        Some(base.join("librand").join("lib-rand"))
     };
-    (
-        base("APPDATA", "Roaming"),
-        base("LOCALAPPDATA", "Local").map(|dir| dir.join("cache")),
-    )
-}
-
-#[cfg(not(windows))]
-fn default_dirs(var: impl Fn(&str) -> Option<PathBuf>) -> (Option<PathBuf>, Option<PathBuf>) {
-    let base = |name: &str, fallback: &str| {
-        var(name)
-            .filter(|dir| dir.is_absolute())
-            .or_else(|| Some(var("HOME")?.join(fallback)))
-            .map(|dir| app_dir(&dir))
+    let cache = app_dir(CACHE);
+    let cache = if cfg!(windows) {
+        cache.map(|dir| dir.join("cache"))
+    } else {
+        cache
     };
-    (
-        base("XDG_DATA_HOME", ".local/share"),
-        base("XDG_CACHE_HOME", ".cache"),
-    )
+    (app_dir(DATA), cache)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn flags_win_over_the_default_folders() {

@@ -22,6 +22,7 @@ use gpui_kit::{
         radio::Radio,
         searchable_list::SearchableListItem,
         select::{Select, SelectEvent, SelectState},
+        v_flex,
     },
     div,
     prelude::*,
@@ -268,9 +269,7 @@ fn select(id: &'static str, label: &'static str, state: &Choices, width: f32) ->
 
 /// An option with a bold name and an explanation below.
 fn option(radio: Radio, explanation: &'static str, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_col()
+    v_flex()
         .gap(px(4.0))
         .child(radio.font_weight(FontWeight::BOLD))
         .child(help(explanation, cx).pl(px(24.0)))
@@ -516,14 +515,12 @@ impl Render for SettingsDialog {
             Page::Thumbnails => self.thumbnails_page(cx).into_any_element(),
         };
         let height: Pixels = px(HEIGHT).min(window.viewport_size().height - px(MARGIN));
-        div()
+        v_flex()
             .id("settings-dialog")
             .test_support()
             .role(Role::Group)
             .aria_label("Settings")
             .h(height)
-            .flex()
-            .flex_col()
             .child(
                 div()
                     .flex_1()
@@ -544,13 +541,11 @@ impl Render for SettingsDialog {
                                     .overflow_y_scroll()
                                     .track_scroll(&self.scroll)
                                     .child(
-                                        div()
+                                        v_flex()
                                             .min_h_full()
                                             .px(px(24.0))
                                             .pt(px(4.0))
                                             .pb(px(16.0))
-                                            .flex()
-                                            .flex_col()
                                             .gap(px(8.0))
                                             .child(page_title(name))
                                             .child(help(about, cx).mb(px(8.0)))

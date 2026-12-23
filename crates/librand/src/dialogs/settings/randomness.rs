@@ -3,7 +3,7 @@
 use gpui_kit::{
     App, AppContext as _, Context, Entity, IntoElement, Window,
     base::{input::InputState, slider::SliderState},
-    component::{Disableable as _, input::NumberInput, slider::Slider},
+    component::{Disableable as _, h_flex, input::NumberInput, slider::Slider, v_flex},
     div,
     prelude::*,
     px,
@@ -90,9 +90,7 @@ impl SettingsDialog {
             "Items regain half their chance after ≈ {}",
             hours(self.half_life_hours(cx))
         );
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(8.0))
             .child(option(
                 self.radio(
@@ -106,11 +104,9 @@ impl SettingsDialog {
                 cx,
             ))
             .child(
-                div()
+                h_flex()
                     .pl(px(24.0))
                     .pt(px(4.0))
-                    .flex()
-                    .items_center()
                     .gap(px(8.0))
                     .when(!pool, |row| row.text_color(faint))
                     .child("Remember the last")
@@ -144,11 +140,9 @@ impl SettingsDialog {
                 .mt(px(16.0)),
             )
             .child(
-                div()
+                v_flex()
                     .pl(px(24.0))
                     .pt(px(4.0))
-                    .flex()
-                    .flex_col()
                     .gap(px(4.0))
                     .when(pool, |row| row.text_color(faint))
                     .child(

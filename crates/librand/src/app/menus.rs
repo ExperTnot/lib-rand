@@ -7,7 +7,7 @@ use gpui_kit::{
     KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful, Subscription,
     TestSupportExt as _, Window, anchored,
     component::{
-        Icon as KitIcon, Sizable as _,
+        Icon as KitIcon, Sizable as _, h_flex,
         menu::{PopupMenu, PopupMenuItem},
     },
     deferred, div,
@@ -184,7 +184,7 @@ impl MainWindow {
             let place = Place::Bar(menu);
             let popup = self.popup(place);
             let shown = popup.is_some();
-            div()
+            h_flex()
                 .id(menu.label())
                 .test_support()
                 .role(Role::MenuItem)
@@ -193,8 +193,6 @@ impl MainWindow {
                 .relative()
                 .px(px(10.0))
                 .h(px(24.0))
-                .flex()
-                .items_center()
                 .rounded(px(6.0))
                 .map(|item| {
                     if shown {
@@ -220,15 +218,13 @@ impl MainWindow {
                 }))
                 .children(popup.map(|popup| div().absolute().left_0().top_full().child(popup)))
         });
-        div()
+        h_flex()
             .id("menu-bar")
             .role(Role::MenuBar)
             .flex_shrink_0()
             .h(px(BAR_HEIGHT))
             .px(px(12.0))
             .gap(px(4.0))
-            .flex()
-            .items_center()
             .bg(p.bar)
             .border_b_1()
             .border_color(p.border)

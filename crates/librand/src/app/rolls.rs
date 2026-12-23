@@ -178,10 +178,8 @@ impl MainWindow {
     }
 
     fn store_preset(&mut self, (rows, cols): (u32, u32)) {
-        self.prefs.set_many([
-            ("grid_rows".to_owned(), rows.into()),
-            ("grid_cols".to_owned(), cols.into()),
-        ]);
+        self.prefs
+            .set_many([("grid_rows", rows.into()), ("grid_cols", cols.into())]);
     }
 
     // ---- going through
@@ -312,16 +310,13 @@ impl MainWindow {
             info: "Every past roll is removed. Your library is not affected.",
             confirm: "Clear history",
         };
-        let this = cx.weak_entity();
         confirm::open(
             question,
-            move |_, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.post(Backend::clear_history);
-                    this.batches.clear();
-                    (this.batch, this.page) = (0, 0);
-                    this.render_roll(cx);
-                });
+            |this: &mut Self, cx| {
+                this.post(Backend::clear_history);
+                this.batches.clear();
+                (this.batch, this.page) = (0, 0);
+                this.render_roll(cx);
             },
             window,
             cx,
@@ -335,17 +330,14 @@ impl MainWindow {
             info: "Every item returns to full weight in the pool.",
             confirm: "Reset",
         };
-        let this = cx.weak_entity();
         confirm::open(
             question,
-            move |_, cx| {
-                let _ = this.update(cx, |this, cx| {
-                    this.post(|backend| {
-                        logged("reset the dice", backend.reset_karma());
-                    });
-                    let done = "Karmic dice reset. Every item has full weight again.";
-                    this.show_toast(done, 4000, cx);
+            |this: &mut Self, cx| {
+                this.post(|backend| {
+                    logged("reset the dice", backend.reset_karma());
                 });
+                let done = "Karmic dice reset. Every item has full weight again.";
+                this.show_toast(done, 4000, cx);
             },
             window,
             cx,

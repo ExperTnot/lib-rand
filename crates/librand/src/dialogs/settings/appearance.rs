@@ -1,6 +1,11 @@
 //! Theme, layouts and cards.
 
-use gpui_kit::{Context, IntoElement, div, prelude::*, px};
+use gpui_kit::{
+    Context, IntoElement,
+    component::{h_flex, v_flex},
+    prelude::*,
+    px,
+};
 
 use super::{Choice, SettingsDialog, help, option, section_title, select};
 use crate::theme::ThemeChoice;
@@ -25,9 +30,7 @@ impl SettingsDialog {
             .map(|theme| self.radio(theme.key(), theme.label(), ("theme", theme.key()), cx));
         let sticky = ("layout_memory", "sticky");
         let fixed = ("layout_memory", "creation");
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(8.0))
             .child(section_title("Theme"))
             .children(themes)
@@ -48,9 +51,7 @@ impl SettingsDialog {
             )
             .child(section_title("Cards").mt(px(16.0)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .gap(px(16.0))
                     .child("File type and size")
                     .child(select(

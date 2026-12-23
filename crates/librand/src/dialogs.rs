@@ -11,7 +11,7 @@ use gpui_kit::{
     AnyElement, App, Div, Entity, FontWeight, IntoElement, PathPromptOptions, Pixels, SharedString,
     Window,
     base::input::{InputEvent, InputState},
-    component::{WindowExt as _, button::Button, dialog::Dialog},
+    component::{WindowExt as _, button::Button, dialog::Dialog, v_flex},
     div,
     prelude::*,
     px,
@@ -142,12 +142,10 @@ fn show(
             .pl(px(24.0))
             .pr(px(24.0))
             .child(
-                div()
+                v_flex()
                     .id("dialog-content")
                     .role(gpui_kit::Role::Group)
                     .aria_label(label)
-                    .flex()
-                    .flex_col()
                     .child(content(window, cx))
                     .child(buttons([close_button(cx)]).mt(px(16.0))),
             )

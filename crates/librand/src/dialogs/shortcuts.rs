@@ -1,6 +1,6 @@
 //! The list of keyboard shortcuts.
 
-use gpui_kit::{App, FontWeight, ScrollHandle, Window, div, prelude::*, px};
+use gpui_kit::{App, FontWeight, ScrollHandle, Window, component::h_flex, div, prelude::*, px};
 
 use super::{badge, page_title, show};
 use crate::{theme::palette, ui};
@@ -37,11 +37,9 @@ pub fn open(window: &mut Window, cx: &mut App) {
             let keys = keys
                 .split(" / ")
                 .map(|key| badge(key, cx).font_weight(FontWeight::SEMIBOLD));
-            div()
+            h_flex()
                 .h(px(ROW))
                 .flex_shrink_0()
-                .flex()
-                .items_center()
                 .child(
                     div()
                         .w(px(160.0))

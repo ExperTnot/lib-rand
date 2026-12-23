@@ -3,7 +3,7 @@
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, Render, Window,
     base::input::{InputEvent, InputState},
-    component::{WindowExt as _, input::Input},
+    component::{WindowExt as _, h_flex, input::Input, v_flex},
     div,
     prelude::*,
     px,
@@ -145,9 +145,7 @@ impl CommandDialog {
 impl Render for CommandDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = |label: &'static str, id: &'static str, state: &Entity<InputState>| {
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap(px(12.0))
                 .child(div().w(px(64.0)).flex_shrink_0().child(label))
                 .child(
@@ -170,9 +168,7 @@ impl Render for CommandDialog {
             },
         ));
         let cancel = close_on_click(ui::push("cancel-player", "Cancel", Usable::Yes, cx));
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(8.0))
             .child(row("Name", "player-name", &self.name))
             .child(

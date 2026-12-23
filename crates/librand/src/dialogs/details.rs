@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui_kit::{
     App, SharedString, Window,
-    component::{WindowExt as _, button::Button},
+    component::{WindowExt as _, button::Button, v_flex},
     div,
     prelude::*,
     px,
@@ -92,11 +92,7 @@ pub fn open(
         apply(filters.clone(), window, cx);
     });
     window.open_dialog(cx, move |dialog, _, cx| {
-        let body = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(page_title(title.clone()));
+        let body = v_flex().gap(px(8.0)).child(page_title(title.clone()));
         let (body, row): (_, Vec<Button>) = match &rows {
             None => (body.child(help(NOTHING, cx)), vec![close_button(cx)]),
             Some(rows) => {
@@ -112,12 +108,7 @@ pub fn open(
                 let use_them = ui::primary("use-filters", "Use these filters", Usable::Yes, cx)
                     .tooltip("Set the search and type filters to the ones used for this roll")
                     .on_click(move |_, window, cx| apply(window, cx));
-                let rows = div()
-                    .mt(px(8.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .children(rows);
+                let rows = v_flex().mt(px(8.0)).gap(px(8.0)).children(rows);
                 (body.child(rows), vec![close_on_click(close), use_them])
             }
         };

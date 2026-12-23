@@ -115,9 +115,9 @@ impl MainWindow {
         self.set_query(&filters.query, window, cx);
         let neither = !filters.video && !filters.audio;
         self.prefs.set_many([
-            ("ignore_case".to_owned(), filters.ignore_case.into()),
-            ("filter_video".to_owned(), (filters.video || neither).into()),
-            ("filter_audio".to_owned(), (filters.audio || neither).into()),
+            ("ignore_case", filters.ignore_case.into()),
+            ("filter_video", (filters.video || neither).into()),
+            ("filter_audio", (filters.audio || neither).into()),
         ]);
         self.filters_changed(window, cx);
         self.show_toast("Applied the search and filters from that roll.", 4000, cx);
@@ -128,9 +128,9 @@ impl MainWindow {
         self.set_query("", window, cx);
         let usual = Filters::default();
         self.prefs.set_many([
-            ("ignore_case".to_owned(), usual.ignore_case.into()),
-            ("filter_video".to_owned(), usual.video.into()),
-            ("filter_audio".to_owned(), usual.audio.into()),
+            ("ignore_case", usual.ignore_case.into()),
+            ("filter_video", usual.video.into()),
+            ("filter_audio", usual.audio.into()),
         ]);
         self.filters_changed(window, cx);
         self.show_toast("Search and filters cleared.", 2500, cx);

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use gpui_kit::{
     AnyElement, Bounds, Context, CursorStyle, ElementId, FontWeight, MouseButton, MouseDownEvent,
     MouseUpEvent, ObjectFit, Pixels, RenderImage, Role, SharedString, TestSupportExt as _, black,
-    div, hsla, img, linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgba,
-    white,
+    component::h_flex, div, hsla, img, linear_color_stop, linear_gradient, point, prelude::*, px,
+    relative, rgba, white,
 };
 use librand_core::{Kind, MediaItem};
 
@@ -310,7 +310,7 @@ impl Card<'_> {
     ) -> impl IntoElement + use<> {
         let index = self.index;
         let size = if self.width() < TINY { 24.0 } else { 28.0 };
-        div()
+        h_flex()
             .id("more")
             .test_support()
             .role(Role::Button)
@@ -320,8 +320,6 @@ impl Card<'_> {
             .left(self.bounds.size.width - px(4.0 + size))
             .size(px(size))
             .rounded(px(7.0))
-            .flex()
-            .items_center()
             .justify_center()
             .bg(rgba(0x0a0b_0e8c))
             .hover(|button| button.bg(rgba(0x0a0b_0ec8)))

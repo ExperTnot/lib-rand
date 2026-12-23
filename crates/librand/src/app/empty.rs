@@ -1,8 +1,8 @@
 //! What is shown when there are no cards, and what to do about it.
 
 use gpui_kit::{
-    App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, Window, div,
-    prelude::*, px,
+    App, Context, FontWeight, IntoElement, SharedString, TestSupportExt as _, Window,
+    component::v_flex, div, prelude::*, px,
 };
 
 use super::{MainWindow, View};
@@ -99,14 +99,12 @@ impl MainWindow {
             spring.style().flex_grow = Some(grow);
             spring
         };
-        div()
+        v_flex()
             .id("empty-state")
             .test_support()
             .track_focus(&self.view_focus(cx))
             .size_full()
             .p(px(24.0))
-            .flex()
-            .flex_col()
             .items_center()
             .child(spring(1.0))
             .child(icon(note.icon, 48.0, p.faint))

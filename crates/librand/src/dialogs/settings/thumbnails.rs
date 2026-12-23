@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui_kit::{
     AppContext as _, Context, Div, Entity, IntoElement, Task, Window,
     base::input::{InputEvent, InputState},
-    component::input::Input,
+    component::{h_flex, input::Input, v_flex},
     div,
     prelude::*,
     px,
@@ -137,12 +137,9 @@ impl SettingsDialog {
             info: "They are regenerated as you browse, which can be slow for videos.",
             confirm: "Clear cache",
         };
-        let this = cx.weak_entity();
         confirm::open(
             question,
-            move |_, cx| {
-                let _ = this.update(cx, |this, cx| this.clear_cache(cx));
-            },
+            |this: &mut Self, cx| this.clear_cache(cx),
             window,
             cx,
         );
@@ -188,9 +185,7 @@ impl SettingsDialog {
             .on_click(move |_, window, cx| {
                 pick_program(&picked, "Choose executable", window, cx);
             });
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(8.0))
             .child(name)
             .child(
@@ -228,18 +223,14 @@ impl SettingsDialog {
             let name = "Use Explorer's thumbnails when ffmpeg is unavailable";
             self.checkbox("system-thumbnails", name, "native_video_thumbs", cx)
         });
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(16.0))
-                    .child("Quality")
-                    .child(select("quality", "Quality", &self.quality, 200.0)),
-            )
+            .child(h_flex().gap(px(16.0)).child("Quality").child(select(
+                "quality",
+                "Quality",
+                &self.quality,
+                200.0,
+            )))
             .child(help(
                 "Higher quality looks sharper in large layouts but uses more disk space and \
                  takes longer to generate. Changing it creates new thumbnails.",
@@ -266,9 +257,7 @@ impl SettingsDialog {
             .children(system.map(|system| div().mt(px(4.0)).child(system)))
             .child(section_title("Cache").mt(px(12.0)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
+                h_flex()
                     .gap(px(12.0))
                     .child(clear)
                     .child(muted(self.cache.text.clone(), cx)),

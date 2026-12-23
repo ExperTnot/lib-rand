@@ -9,6 +9,7 @@ use gpui_kit::{
     component::{
         Disableable as _,
         button::{Button, ButtonCustomVariant, ButtonVariants as _},
+        h_flex,
         input::Input,
     },
     div,
@@ -133,15 +134,13 @@ impl MainWindow {
                     .child(text)
             });
         let navigation = (bars.navigation && !bars.bottom).then(|| {
-            div()
-                .flex()
-                .items_center()
+            h_flex()
                 .gap(px(6.0))
                 .flex_shrink_0()
                 .child(self.roll_navigation(cx))
                 .children(self.page_navigation(cx))
         });
-        div()
+        h_flex()
             .id("toolbar")
             .test_support()
             .role(gpui_kit::Role::Toolbar)
@@ -151,8 +150,6 @@ impl MainWindow {
             .px(px(10.0))
             .pt(px(8.0))
             .pb(px(7.0))
-            .flex()
-            .items_center()
             .gap(px(6.0))
             .bg(p.bar)
             .border_b_1()
@@ -223,7 +220,7 @@ impl MainWindow {
             .toggled(match_case)
             .when(match_case, |button| button.bg(p.accent_soft))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_case(window, cx)));
-        div()
+        h_flex()
             .id("search-field")
             .flex_1()
             .flex_basis(px(440.0))
@@ -232,8 +229,6 @@ impl MainWindow {
             .h(px(BAR_CONTROL))
             .pl(px(8.0))
             .pr(px(4.0))
-            .flex()
-            .items_center()
             .gap(px(4.0))
             .rounded(px(8.0))
             .bg(p.bg)
@@ -327,10 +322,8 @@ impl MainWindow {
             tool(id, picture, tip, usable.into(), cx)
                 .on_click(cx.listener(move |this, _, _, cx| this.step_roll(step, cx)))
         };
-        div()
-            .flex()
+        h_flex()
             .flex_shrink_0()
-            .items_center()
             .child(step(
                 "previous-roll",
                 Icon::ChevronLeft,
@@ -369,10 +362,8 @@ impl MainWindow {
         };
         let number = SharedString::from(format!("{} / {pages}", page + 1));
         Some(
-            div()
-                .flex()
+            h_flex()
                 .flex_shrink_0()
-                .items_center()
                 .child(separator(px(20.0), cx))
                 .child(div().w(px(4.0)))
                 .child(step(
@@ -515,15 +506,13 @@ impl MainWindow {
 
     pub(super) fn bottom_bar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let p = palette(cx);
-        div()
+        h_flex()
             .id("bottom-bar")
             .test_support()
             .flex_shrink_0()
             .w_full()
             .px(px(10.0))
             .py(px(4.0))
-            .flex()
-            .items_center()
             .gap(px(4.0))
             .bg(p.bar)
             .border_t_1()

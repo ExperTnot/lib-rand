@@ -1,8 +1,11 @@
 //! Installed players, players the user added, and the one a double click starts.
 
 use gpui_kit::{
-    AppContext as _, Context, IntoElement, Role, SharedString, Window, component::IndexPath, div,
-    prelude::*, px,
+    AppContext as _, Context, IntoElement, Role, SharedString, Window,
+    component::{IndexPath, v_flex},
+    div,
+    prelude::*,
+    px,
 };
 use librand_shell::{CustomPlayer, detect_players, merge_custom_players};
 
@@ -24,10 +27,8 @@ impl SettingsDialog {
             .on_click(cx.listener(|this, _, window, cx| this.remove_player(window, cx)));
         let again = ui::push("detect-players", "Re-detect", Usable::Yes, cx)
             .on_click(cx.listener(|this, _, window, cx| this.detect_again(window, cx)));
-        div()
+        v_flex()
             .flex_1()
-            .flex()
-            .flex_col()
             .gap(px(8.0))
             .child(section_title("Double-click opens with"))
             .child(select(

@@ -65,15 +65,17 @@ impl Prefs {
 
     /// Changes one setting. Returns whether it was different.
     pub fn set(&mut self, key: &str, value: impl Into<Value>) -> bool {
-        !self
-            .set_many(std::iter::once((key.to_owned(), value.into())))
-            .is_empty()
+        !self.set_many([(key, value.into())]).is_empty()
     }
 
     /// Changes several settings with one write. Returns the names that were different.
-    pub fn set_many(&mut self, new: impl IntoIterator<Item = (String, Value)>) -> Vec<String> {
+    pub fn set_many<K: Into<String>>(
+        &mut self,
+        new: impl IntoIterator<Item = (K, Value)>,
+    ) -> Vec<String> {
         let changed: Vec<_> = new
             .into_iter()
+            .map(|(key, value)| (key.into(), value))
             .filter(|(key, value)| !same_value(self.get(key), value))
             .collect();
         for (key, value) in &changed {

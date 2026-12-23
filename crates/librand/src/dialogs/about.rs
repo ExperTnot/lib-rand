@@ -2,7 +2,13 @@
 
 use std::{path::Path, rc::Rc};
 
-use gpui_kit::{App, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{
+    App, SharedString, Window,
+    component::{h_flex, v_flex},
+    div,
+    prelude::*,
+    px,
+};
 
 use super::{muted, page_title, show};
 use crate::{
@@ -22,9 +28,7 @@ fn folder_row<F: Fn(&Path, &mut App) + 'static>(
 ) -> impl IntoElement + use<F> {
     let shown = SharedString::from(folder.display().to_string());
     let (folder, open) = (folder.to_owned(), Rc::clone(open));
-    div()
-        .flex()
-        .items_center()
+    h_flex()
         .gap(px(12.0))
         .child(muted(name, cx).w(px(68.0)).flex_shrink_0())
         .child(
@@ -53,18 +57,14 @@ pub fn open(
     let open_folder = Rc::new(open_folder);
     let (data, logs) = (paths.data.clone(), paths.logs());
     let content = move |_: &mut Window, cx: &mut App| {
-        div()
-            .flex()
-            .flex_col()
+        v_flex()
             .child(
                 div()
                     .flex()
                     .gap(px(16.0))
                     .child(gpui_kit::img(APP_ICON).size(px(64.0)).flex_shrink_0())
                     .child(
-                        div()
-                            .flex()
-                            .flex_col()
+                        v_flex()
                             .gap(px(4.0))
                             .child(page_title(TITLE))
                             .child(muted(concat!("Version ", env!("CARGO_PKG_VERSION")), cx))
@@ -76,10 +76,8 @@ pub fn open(
                     ),
             )
             .child(
-                div()
+                v_flex()
                     .mt(px(24.0))
-                    .flex()
-                    .flex_col()
                     .gap(px(4.0))
                     .child(folder_row(
                         "open-data",

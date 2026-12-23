@@ -20,13 +20,13 @@ impl MainWindow {
 
     pub(super) fn choose_theme(&mut self, choice: ThemeChoice, cx: &mut Context<Self>) {
         tracing::info!(theme = choice.key(), "Theme chosen");
-        self.change_settings([("theme".to_owned(), choice.key().into())], cx);
+        self.change_settings([("theme", choice.key().into())], cx);
     }
 
     /// Changes settings and applies the ones that were different.
-    pub(super) fn change_settings(
+    pub(super) fn change_settings<K: Into<String>>(
         &mut self,
-        new: impl IntoIterator<Item = (String, Value)>,
+        new: impl IntoIterator<Item = (K, Value)>,
         cx: &mut Context<Self>,
     ) {
         for name in self.prefs.set_many(new) {
