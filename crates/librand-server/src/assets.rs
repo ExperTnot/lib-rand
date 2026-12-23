@@ -1,6 +1,6 @@
 //! The page and its files, built into the program.
 
-use axum::http::header::{CONTENT_TYPE, ETAG, IF_NONE_MATCH};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{HeaderMap, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use librand_core::compat::hex;
@@ -29,15 +29,14 @@ fn serve(name: &str, headers: &HeaderMap) -> Response {
     let Some(file) = known.then(|| Assets::get(name)).flatten() else {
         return ApiError::missing("Not Found").into_response();
     };
+    // Ask every time: an update shows at once and costs one small answer.
+    let cache = (CACHE_CONTROL, "no-cache");
     let etag = format!("\"{}\"", hex(&file.metadata.sha256_hash()[..16]));
     if is_current(headers, &etag) {
-        return (StatusCode::NOT_MODIFIED, [(ETAG, etag)]).into_response();
+        return (StatusCode::NOT_MODIFIED, [cache], [(ETAG, etag)]).into_response();
     }
-    (
-        [(CONTENT_TYPE, content_type(name).to_owned()), (ETAG, etag)],
-        file.data,
-    )
-        .into_response()
+    let kind = (CONTENT_TYPE, content_type(name));
+    ([cache, kind], [(ETAG, etag)], file.data).into_response()
 }
 
 fn is_current(headers: &HeaderMap, etag: &str) -> bool {

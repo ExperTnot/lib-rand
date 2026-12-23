@@ -152,13 +152,11 @@ impl Default for ThumbOptions {
     }
 }
 
-/// Size of the thumbnail cache and length of the queue.
+/// Size of the thumbnail cache.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ThumbStats {
     pub count: u64,
     pub bytes: u64,
-    /// Thumbnails waiting or being made.
-    pub queued: usize,
 }
 
 type Callback = Box<dyn FnOnce(ThumbOutcome) + Send>;
@@ -526,7 +524,6 @@ impl Thumbnails {
         Ok(ThumbStats {
             count: files.len() as u64,
             bytes: files.iter().map(size).sum(),
-            queued: self.queued(),
         })
     }
 

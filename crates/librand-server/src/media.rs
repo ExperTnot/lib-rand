@@ -116,7 +116,6 @@ pub async fn thumb_stats(State(app): State<Arc<App>>) -> Reply {
         Ok(json!({
             "count": stats.count,
             "bytes": stats.bytes,
-            "queued": stats.queued,
             "prepare": app.preparer.state(),
         }))
     })

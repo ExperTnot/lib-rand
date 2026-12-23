@@ -365,19 +365,18 @@ async fn ranges_and_validators_of_files() {
 #[tokio::test]
 async fn types_and_names_of_files() {
     let rig = rig("", no_thumbs());
-    let table = "a mkv video/x-matroska false =\"a.mkv\"
-        b;c=d MP4 video/mp4 true *=utf-8''b%3Bc%3Dd.MP4
-        é日 flac audio/flac true *=utf-8''%C3%A9%E6%97%A5.flac
-        e divx application/octet-stream false =\"e.divx\"";
-    let files: Vec<[&str; 5]> = rows(table).collect();
+    let table = "a mkv video/x-matroska =\"a.mkv\"
+        b;c=d MP4 video/mp4 *=utf-8''b%3Bc%3Dd.MP4
+        é日 flac audio/flac *=utf-8''%C3%A9%E6%97%A5.flac
+        e divx application/octet-stream =\"e.divx\"";
+    let files: Vec<[&str; 4]> = rows(table).collect();
     for [title, ext, ..] in &files {
         let name = format!("media/new/{title}.{ext}");
         write(&rig.dir.path().join(name), b"");
     }
     rig.add("new").await;
-    for [title, _, kind, playable, shown] in files {
-        let (item, url) = rig.item(title).await;
-        assert_eq!(item["playable"].to_string(), playable, "{title}");
+    for [title, _, kind, shown] in files {
+        let (_, url) = rig.item(title).await;
         for (more, how) in [("", "inline"), ("&download=1", "attachment")] {
             let got = rig.get(&format!("{url}{more}")).await;
             assert_eq!(got.header("content-type"), kind, "{title}");
@@ -653,7 +652,7 @@ async fn clearing_and_retrying_thumbnails() {
     assert_eq!((failed().await, made.lock().len()), (Value::Null, 3));
 
     let stats = rig.get("/api/thumbs/stats").await.json();
-    let expected = json!({"count": 1, "bytes": jpeg().len(), "queued": 0, "prepare": "off"});
+    let expected = json!({"count": 1, "bytes": jpeg().len(), "prepare": "off"});
     assert_eq!(stats, expected);
     for removed in [1, 0] {
         let cleared = rig.ask("POST", "/api/thumbs/clear", &[], "").await;

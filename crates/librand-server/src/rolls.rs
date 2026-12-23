@@ -5,15 +5,15 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use librand_core::{Batch, Filters, MediaItem, roll as rolling, unix_now};
+use librand_core::{Batch, Filters, roll as rolling, unix_now};
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::api::path_number;
 use crate::app::App;
 use crate::body::Body;
 use crate::error::{ApiError, Reply, done, reply};
-use crate::item::item_json;
+use crate::item::cards;
 use crate::settings;
 
 /// Cards after a page whose thumbnails are made in advance.
@@ -80,17 +80,13 @@ pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) ->
                 .ok_or_else(|| ApiError::missing("No such roll"))?
         };
         let items = app.library.items_for_paths(&batch.paths)?;
-        let lengths = app.thumbs.known_lengths(&items)?;
-        let shown = items
-            .iter()
-            .map(|item| item_json(&app, item, lengths.get(&item.id)));
         Ok(json!({
             "index": index,
             "count": count,
             "rows": batch.rows,
             "cols": batch.cols,
             "info": batch.info,
-            "items": shown.collect::<Vec<_>>(),
+            "items": cards(&app, &items)?,
             // How many of its files left the library.
             "missing": batch.paths.len() - items.len(),
         }))
@@ -154,23 +150,6 @@ fn feed_page() -> usize {
     24
 }
 
-/// An item as the feed shows it. `key` is the cursor behind it, `shape` that of its
-/// thumbnail (width / height): 0 = there is none, null = not made yet.
-fn card(
-    app: &App,
-    item: &MediaItem,
-    key: Option<&str>,
-    shape: Option<&f64>,
-    length: Option<&f64>,
-) -> Value {
-    let mut card = item_json(app, item, length);
-    if let Some(key) = key {
-        card["key"] = json!(key);
-    }
-    card["ar"] = json!(shape);
-    card
-}
-
 /// Endless shuffle of the matching items; read-only (no history, no karma).
 ///
 /// Thumbnails of this page and the next cards that do not exist yet are queued right away.
@@ -204,22 +183,17 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
             };
             (page, ahead, order.pool().len())
         })?;
-        let mut upcoming: Vec<MediaItem> = page
-            .items
-            .iter()
-            .chain(&ahead)
-            .map(|(_, item)| item.clone())
-            .collect();
-        let shapes = app.thumbs.ratios_for(&upcoming)?;
-        let lengths = app.thumbs.known_lengths(&upcoming)?;
-        upcoming.retain(|item| !shapes.contains_key(&item.id));
-        app.thumbs.prefetch(&upcoming);
-        let cards = page.items.iter();
-        let cards = cards.map(|(key, item)| {
-            let (shape, length) = (shapes.get(&item.id), lengths.get(&item.id));
-            card(&app, item, Some(key), shape, length)
-        });
-        Ok(json!({ "items": cards.collect::<Vec<_>>(), "more": page.more, "pool": pool }))
+        let (keys, mut items): (Vec<_>, Vec<_>) = page.items.into_iter().unzip();
+        let mut cards = cards(&app, &items)?;
+        for (card, key) in cards.iter_mut().zip(keys) {
+            // The cursor behind it.
+            card["key"] = key.into();
+        }
+        items.extend(ahead.into_iter().map(|(_, item)| item));
+        let shapes = app.thumbs.ratios_for(&items)?;
+        items.retain(|item| !shapes.contains_key(&item.id));
+        app.thumbs.prefetch(&items);
+        Ok(json!({ "items": cards, "more": page.more, "pool": pool }))
     })
     .await
 }
@@ -236,14 +210,7 @@ pub async fn items(State(app): State<Arc<App>>, Body(body): Body<IdsBody>) -> Re
     }
     reply(move || {
         let items = app.library.items_by_ids(&body.ids)?;
-        let shapes = app.thumbs.ratios_for(&items)?;
-        let lengths = app.thumbs.known_lengths(&items)?;
-        let cards = items.iter();
-        let cards = cards.map(|item| {
-            let (shape, length) = (shapes.get(&item.id), lengths.get(&item.id));
-            card(&app, item, None, shape, length)
-        });
-        Ok(json!({ "items": cards.collect::<Vec<_>>() }))
+        Ok(json!({ "items": cards(&app, &items)? }))
     })
     .await
 }

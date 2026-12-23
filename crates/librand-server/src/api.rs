@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::{ConnectInfo, Query, Request, State};
-use axum::http::header::{CACHE_CONTROL, COOKIE, HOST, ORIGIN, SET_COOKIE};
-use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode, Uri};
+use axum::http::header::{COOKIE, HOST, ORIGIN, SET_COOKIE};
+use axum::http::{Extensions, HeaderMap, StatusCode, Uri};
 use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
@@ -46,7 +46,7 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/items", post(rolls::items))
         .route("/api/lengths", post(rolls::lengths))
         .route("/api/karma/reset", post(rolls::reset_karma))
-        .route("/api/scan", get(library::scan_status).post(library::scan))
+        .route("/api/scan", post(library::scan))
         .route("/api/browse", get(library::browse))
         .route("/api/folders", post(library::add_folder))
         .route("/api/folders/remove", post(library::remove_folder))
@@ -76,15 +76,7 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
         let error = ApiError::refused(StatusCode::UNAUTHORIZED, "Login required");
         return refuse(request, error).await;
     }
-    // Ask every time: an update shows at once and costs one small answer.
-    let is_page = path == "/" || path.starts_with("/static/");
-    let mut response = next.run(request).await;
-    if is_page {
-        response
-            .headers_mut()
-            .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    }
-    response
+    next.run(request).await
 }
 
 /// Answers without a handler, but only once the body has arrived: the connection is closed

@@ -472,7 +472,7 @@ fn video_thumbnail_end_to_end() {
     );
     let stats = thumbs.stats().unwrap();
     assert_eq!(
-        (stats.count, stats.queued),
+        (stats.count, thumbs.queued()),
         (1, 0),
         "no part files are left behind"
     );

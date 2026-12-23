@@ -225,19 +225,20 @@ async fn past_rolls_newest_first() {
     assert_eq!(empty, json!({"rolls": []}));
     rig.add("shows").await;
     rig.post("/api/roll", json!({})).await.json();
-    let search = json!({"query": "EP 01", "ignore_case": false, "audio": false});
+    // Not just "01": the name of the temporary folder may have that.
+    let search = json!({"query": "01.MP4", "ignore_case": false, "audio": false});
     assert_eq!(
         rig.post("/api/roll", search).await.status,
         StatusCode::CONFLICT
     );
-    let search = json!({"query": "ep 01", "ignore_case": false, "audio": false});
+    let search = json!({"query": "01.mp4", "ignore_case": false, "audio": false});
     rig.post("/api/roll", search).await.json();
 
     let list = rig.get("/api/history").await.json();
     let newest = rig.get("/api/history/-1").await.json();
     assert_eq!(
         list["rolls"][0],
-        json!({"index": 1, "rolled": newest["info"]["rolled"], "query": "ep 01",
+        json!({"index": 1, "rolled": newest["info"]["rolled"], "query": "01.mp4",
                "ignore_case": false, "video": true, "audio": false, "items": 1})
     );
     assert_eq!(list["rolls"][1]["index"], 0);

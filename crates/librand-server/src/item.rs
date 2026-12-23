@@ -8,9 +8,9 @@ use unicode_normalization::UnicodeNormalization;
 
 use crate::app::App;
 use crate::auth::{LINK_TTL_S, now};
+use crate::error::ApiError;
 
-/// What iOS Safari plays natively; everything else goes to VLC/Infuse.
-const BROWSER_TYPES: [(&str, &str); 9] = [
+const TYPES: [(&str, &str); 16] = [
     (".mp4", "video/mp4"),
     (".m4v", "video/x-m4v"),
     (".mov", "video/quicktime"),
@@ -20,8 +20,6 @@ const BROWSER_TYPES: [(&str, &str); 9] = [
     (".aac", "audio/aac"),
     (".wav", "audio/wav"),
     (".flac", "audio/flac"),
-];
-const OTHER_TYPES: [(&str, &str); 7] = [
     (".mkv", "video/x-matroska"),
     (".webm", "video/webm"),
     (".avi", "video/x-msvideo"),
@@ -31,8 +29,17 @@ const OTHER_TYPES: [(&str, &str); 7] = [
     (".ts", "video/mp2t"),
 ];
 
-/// `length` is in seconds: 0 = the file does not tell, null = not read yet.
-pub fn item_json(app: &App, item: &MediaItem, length: Option<&f64>) -> Value {
+/// The items as the page shows them.
+pub fn cards(app: &App, items: &[MediaItem]) -> Result<Vec<Value>, ApiError> {
+    let shapes = app.thumbs.ratios_for(items)?;
+    let lengths = app.thumbs.known_lengths(items)?;
+    let card = |item: &MediaItem| card(app, item, shapes.get(&item.id), lengths.get(&item.id));
+    Ok(items.iter().map(card).collect())
+}
+
+/// `shape` is that of the thumbnail (width / height): 0 = there is none, null = not made
+/// yet. `length` is in seconds: 0 = the file does not tell, null = not read yet.
+fn card(app: &App, item: &MediaItem, shape: Option<&f64>, length: Option<&f64>) -> Value {
     let (id, size) = (item.id, item.size);
     let place = app.root.relative(&item.path);
     let (folder, name) = place.rsplit_once('/').unwrap_or(("", &place));
@@ -47,11 +54,11 @@ pub fn item_json(app: &App, item: &MediaItem, length: Option<&f64>) -> Value {
         "kind": item.kind,
         "size": size,
         "mtime": item.mtime,
+        "ar": shape,
         "length": length,
         "ext": ext.trim_start_matches('.'),
         "name": name,
         "folder": folder,
-        "playable": find(&BROWSER_TYPES, &ext).is_some(),
         // Changes whenever the thumbnail does.
         "v": format!("{mtime}-{size}-{THUMB_VERSION}"),
         // A signed token, so that players can open it without a login.
@@ -68,16 +75,8 @@ pub fn link_purpose(media_id: &str) -> String {
 #[must_use]
 pub fn content_type(path: &str) -> &'static str {
     let ext = extension(path);
-    find(&BROWSER_TYPES, &ext)
-        .or_else(|| find(&OTHER_TYPES, &ext))
-        .unwrap_or("application/octet-stream")
-}
-
-fn find(types: &[(&str, &'static str)], ext: &str) -> Option<&'static str> {
-    types
-        .iter()
-        .find(|(known, _)| *known == ext)
-        .map(|(_, name)| *name)
+    let known = TYPES.iter().find(|(known, _)| *known == ext);
+    known.map_or("application/octet-stream", |(_, name)| name)
 }
 
 fn extension(path: &str) -> String {

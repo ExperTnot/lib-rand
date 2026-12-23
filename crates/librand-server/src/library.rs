@@ -85,10 +85,6 @@ pub async fn scan(State(app): State<Arc<App>>) -> Result<Json<ScanStatus>, ApiEr
     Ok(Json(app.scanner.status()))
 }
 
-pub async fn scan_status(State(app): State<Arc<App>>) -> Json<ScanStatus> {
-    Json(app.scanner.status())
-}
-
 pub async fn browse(State(app): State<Arc<App>>, uri: Uri) -> Reply {
     let path = query_value(&uri, "path").unwrap_or_default();
     reply(move || list(&app, &path)).await
