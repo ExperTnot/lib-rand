@@ -140,41 +140,6 @@ pub async fn reset_karma(State(app): State<Arc<App>>) -> Reply {
 }
 
 #[derive(Deserialize)]
-pub struct LayoutBody {
-    #[serde(deserialize_with = "body::number")]
-    rows: i64,
-    #[serde(deserialize_with = "body::number")]
-    cols: i64,
-    /// The roll on the screen, if any.
-    #[serde(default = "no_batch", deserialize_with = "body::number")]
-    batch: i64,
-}
-
-fn no_batch() -> i64 {
-    -1
-}
-
-pub async fn set_layout(State(app): State<Arc<App>>, Body(body): Body<LayoutBody>) -> Reply {
-    let (rows, cols) =
-        settings::preset(body.rows, body.cols).ok_or_else(settings::unknown_layout)?;
-    reply(move || {
-        let memory = settings::current(&app.settings, "layout_memory");
-        let mut history = app.history.lock();
-        if let Ok(batch) = usize::try_from(body.batch)
-            && memory != "creation"
-        {
-            history.set_batch_layout(batch, rows, cols)?;
-        }
-        app.settings.set_many([
-            ("grid_rows".to_owned(), rows.into()),
-            ("grid_cols".to_owned(), cols.into()),
-        ]);
-        Ok(json!({ "ok": true, "memory": memory }))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
 pub struct FeedBody {
     #[serde(flatten)]
     filters: FiltersBody,

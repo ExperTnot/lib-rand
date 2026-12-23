@@ -208,28 +208,9 @@ async fn a_session_with_the_page() {
     assert_eq!(changed, json!({"changed": ["grid_rows", "grid_cols"]}));
     let rolled = rig.post("/api/roll", json!({})).await.json();
     assert_eq!(rolled, json!({"index": 0, "count": 2}));
-    let shown = json!({"rows": 1, "cols": 1, "batch": 0});
-    rig.post("/api/layout", shown).await.json();
     let roll = rig.get("/api/history/-1").await.json();
-    assert_eq!((&roll["rows"], &roll["cols"]), (&json!(1), &json!(1)));
+    assert_eq!((&roll["rows"], &roll["cols"]), (&json!(1), &json!(2)));
     assert_eq!(roll["items"].as_array().unwrap().len(), 2);
-    let memory = json!({"layout_memory": "creation"});
-    rig.post("/api/settings", memory).await.json();
-    for batch in [0, 7, -1] {
-        let next = json!({"rows": 3, "cols": 4, "batch": batch});
-        let answer = rig.post("/api/layout", next).await.json();
-        assert_eq!(answer, json!({"ok": true, "memory": "creation"}));
-        // Not all of it: the links have the time in them.
-        let same = rig.get("/api/history/0").await.json();
-        for part in ["rows", "cols", "info"] {
-            assert_eq!(same[part], roll[part]);
-        }
-    }
-    assert_eq!(
-        rig.get("/api/state").await.json()["settings"]["grid_rows"],
-        3
-    );
-
     let item = format!("/api/media/{}", roll["items"][0]["id"]);
     rig.call(Method::DELETE, &item, json!({})).await.json();
     assert_eq!(rig.get("/api/history/0").await.json()["missing"], 1);

@@ -42,7 +42,6 @@ pub fn router(app: Arc<App>) -> Router {
             get(rolls::past_rolls).delete(rolls::clear_history),
         )
         .route("/api/history/{index}", get(rolls::get_roll))
-        .route("/api/layout", post(rolls::set_layout))
         .route("/api/feed", post(rolls::feed))
         .route("/api/items", post(rolls::items))
         .route("/api/lengths", post(rolls::lengths))

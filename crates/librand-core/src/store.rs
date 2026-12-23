@@ -300,24 +300,6 @@ impl History {
         Ok(self.batches.len() - 1)
     }
 
-    /// Changes the layout a roll is shown in. Returns whether it was different.
-    pub fn set_batch_layout(
-        &mut self,
-        index: usize,
-        rows: u32,
-        cols: u32,
-    ) -> Result<bool, StoreError> {
-        match self.batches.get_mut(index) {
-            Some(batch) if (batch.rows, batch.cols) != (rows, cols) => {
-                batch.rows = rows;
-                batch.cols = cols;
-            }
-            _ => return Ok(false),
-        }
-        self.save()?;
-        Ok(true)
-    }
-
     /// Removes every roll. Returns whether there were any.
     pub fn clear(&mut self) -> Result<bool, StoreError> {
         if self.batches.is_empty() {

@@ -408,6 +408,7 @@ async function saveSettings(values) {
     S.settings = { ...S.server.settings, ...unsaved };
     applyTheme();
     applyDetails();
+    renderChrome();
     if (settingsPage) drawSettings();
     fail(err);
   }
@@ -478,10 +479,8 @@ function fillCardChoice() {
 function chooseCards(value) {
   if (value === "feed") { showView("feed", true); return; }
   const [rows, cols] = S.server.presets.find(([r, c]) => r * c === Number(value));
-  S.settings.grid_rows = rows;
-  S.settings.grid_cols = cols;
+  saveSettings({ grid_rows: rows, grid_cols: cols });
   showView("grid", true);
-  api("POST", "/api/layout", { rows, cols, batch: -1 }).catch(fail);
 }
 
 /* The space the grid may use, and the smallest card that is still usable in it. */

@@ -550,12 +550,9 @@ fn history_roundtrip_and_validation() {
         info,
     };
     assert_eq!(history.append(batch).unwrap(), 0);
-    assert!(history.set_batch_layout(0, 3, 3).unwrap());
-    assert!(!history.set_batch_layout(0, 3, 3).unwrap());
-    assert!(!history.set_batch_layout(9, 3, 3).unwrap());
     let reloaded = History::open(&path);
     assert_eq!(reloaded.batches(), history.batches());
-    assert_eq!(reloaded.batches()[0].rows, 3);
+    assert_eq!(reloaded.batches()[0].rows, 2);
     assert!(history.clear().unwrap() && !history.clear().unwrap());
     assert!(History::open(&path).batches().is_empty());
     let bad = r#"{"batches": [{"paths": ["/a"], "rows": 7, "cols": 7, "info": {"x": 1}}]}"#;

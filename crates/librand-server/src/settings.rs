@@ -14,8 +14,7 @@ const FLAGS: [&str; 5] = [
     "rescan_on_start",
     "thumb_prepare",
 ];
-const CHOICES: [(&str, &[&str]); 6] = [
-    ("layout_memory", &["sticky", "creation"]),
+const CHOICES: [(&str, &[&str]); 5] = [
     ("karma_mode", &["pool", "time"]),
     ("pool_window_unit", &["percent", "count"]),
     ("theme", &["system", "dark", "light"]),
@@ -81,14 +80,12 @@ pub fn validate(
 }
 
 /// The layout if there is such a one.
-#[must_use]
-pub fn preset(rows: i64, cols: i64) -> Option<(u32, u32)> {
+fn preset(rows: i64, cols: i64) -> Option<(u32, u32)> {
     let preset = (u32::try_from(rows).ok()?, u32::try_from(cols).ok()?);
     GRID_PRESETS.contains(&preset).then_some(preset)
 }
 
-#[must_use]
-pub fn unknown_layout() -> ApiError {
+fn unknown_layout() -> ApiError {
     ApiError::bad("Unknown layout")
 }
 

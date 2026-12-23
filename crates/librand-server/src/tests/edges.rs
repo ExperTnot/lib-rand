@@ -76,7 +76,6 @@ async fn settings_are_tidied_or_refused() {
         filter_video null=false true=true
         rescan_on_start false=false 2=true
         thumb_prepare "x"=true []=false
-        layout_memory "creation"="creation" "sticky"="sticky"
         karma_mode "time"="time" "pool"="pool"
         pool_window_unit "count"="count" "percent"="percent"
         theme "dark"="dark" "light"="light" "system"="system"
@@ -91,8 +90,7 @@ async fn settings_are_tidied_or_refused() {
     }
     let before = rig.state().await;
     for [key, cases] in rows(
-        r#"layout_memory "STICKY" ["sticky"] 1 null
-        theme "DARK" "" ["dark"] true null
+        r#"theme "DARK" "" ["dark"] true null
         half_life_hours "x" "" "inf" null [5] {}
         thumb_width "x" "" "inf" null [5] {}
         grid_rows "x" "" "inf" null [5] {}"#,
@@ -143,7 +141,7 @@ async fn bodies_that_cannot_be_read() {
             .await
     };
     let huge = "x".repeat(3 << 20);
-    let paths = "settings count roll layout feed items folders folders/remove login";
+    let paths = "settings count roll feed items folders folders/remove login";
     for path in paths.split(' ') {
         for body in ["{bad", "", "[]", "\"text\"", "null", "{\"seed\": 1e999}"] {
             let answer = send(path, "application/json", body).await;
@@ -159,8 +157,6 @@ async fn bodies_that_cannot_be_read() {
     let table = r#"count 422 {"video":"maybe"} {"audio":null} {"query":5}
         count 200 {} {"audio":"off","view":"feed"}
         roll 422 {"query":["x"]} {"ignore_case":{}}
-        layout 422 {} {"rows":1.5,"cols":1} {"rows":1,"cols":1,"batch":null}
-        layout 400 {"rows":2,"cols":1} {"rows":-1,"cols":1}
         items 422 {} {"ids":["x"]} {"ids":[1180591620717411303424]} {"ids":[ONES,1]}
         items 200 {"ids":[]} {"ids":[ONES]}
         folders 422 {} {"path":5}
