@@ -1,0 +1,50 @@
+[package]
+name = "librand-server"
+description = "lib-rand web app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "librand-web"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+futures-util.workspace = true
+hmac.workspace = true
+httpdate.workspace = true
+jiff.workspace = true
+librand-core.workspace = true
+mimalloc.workspace = true
+parking_lot.workspace = true
+rand.workspace = true
+rust-embed.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+socket2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# The container has no time zone files; the system's are used where there are any.
+jiff = { workspace = true, features = ["tzdb-bundle-always"] }
+nix = { workspace = true, features = ["user"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["io-util"] }
+tower = { workspace = true, features = ["util"] }
+
+[lints]
+workspace = true

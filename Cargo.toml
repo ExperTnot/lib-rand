@@ -1,0 +1,96 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.2.0"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/ExperTnot/lib-rand"
+publish = false
+
+[workspace.dependencies]
+librand-core = { path = "crates/librand-core" }
+librand-shell = { path = "crates/librand-shell" }
+
+anyhow = "1"
+axum = "0.8"
+blake2 = "0.10"
+clap = { version = "4", features = ["derive", "env"] }
+embed-resource = "3"
+fs4 = "1"
+futures-util = { version = "0.3", default-features = false }
+futures = "0.3"
+gpui-kit = "1.1.0"
+hmac = "0.12"
+httpdate = "1"
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo", "tzdb-bundle-platform"] }
+junction = "2"
+image = { version = "0.25", default-features = false }
+lofty = "0.26"
+memory-stats = "1"
+mimalloc = { version = "3", default-features = false }
+nix = { version = "0.32", default-features = false }
+parking_lot = "0.12"
+rand = "0.10"
+raw-window-handle = "0.6"
+rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1", features = ["process"] }
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+socket2 = "0.6"
+subtle = "2"
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = "0.5"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
+windows = "0.101"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies rarely change: build them optimised once so debug runs stay fluid.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Optimised code with quick rebuilds, for trying things out: `cargo app --profile fast`.
+[profile.fast]
+inherits = "release"
+incremental = true
+lto = "off"
+codegen-units = 256
+strip = "none"
+
+# Fat LTO took half as long again to build and was not faster.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
+# Based on github.com/agnogad/ohmyrust (skills/ohmyrust/assets/lints.toml).
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+allow_attributes_without_reason = "deny"
+redundant_clone = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_lossless = "warn"
+await_holding_lock = "deny"
+large_futures = "warn"
+fn_params_excessive_bools = "deny"
+dbg_macro = "deny"
+todo = "warn"

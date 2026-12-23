@@ -9,3 +9,5 @@
 tests
 dist
 build
+target
+Cargo.toml.orig

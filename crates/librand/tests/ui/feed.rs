@@ -1,0 +1,98 @@
+//! The endless feed.
+
+use std::time::Duration;
+
+use gpui_kit::{ScrollDelta, TestAppContext, point, px, test::TestWindowExt as _};
+use serde_json::json;
+
+use crate::support::{Home, Ui};
+
+fn scroll(ui: &mut Ui<'_>, by: f32) {
+    ui.update(|window, cx| {
+        window.scroll("feed", ScrollDelta::Pixels(point(px(0.0), px(-by))), cx);
+    });
+    ui.wait(Duration::from_millis(200));
+}
+
+fn to_feed(ui: &mut Ui<'_>) {
+    ui.click("layout");
+    ui.click_label("Feed, endless");
+    ui.wait(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn the_feed_goes_on_and_builds_only_cards_in_sight(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    assert_eq!(ui.label("layout"), "Layout: Feed");
+    assert!(!ui.has("roll-number"));
+    let first = ui.cards();
+    assert!(!first.is_empty());
+    for _ in 0..40 {
+        scroll(&mut ui, 600.0);
+        assert!(ui.cards().len() < 40);
+    }
+    assert!(!ui.cards().is_empty());
+    assert_ne!(ui.cards(), first);
+}
+
+#[gpui_kit::test]
+fn the_feed_comes_back_where_it_was(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    for _ in 0..5 {
+        scroll(&mut ui, 500.0);
+    }
+    ui.wait(Duration::from_secs(2));
+    let shown = ui.cards();
+    ui.close();
+    let saved = Home::json(&home.paths().feed());
+    assert!(!saved["recent"].as_array().unwrap().is_empty());
+    assert_eq!(home.setting("view"), json!("feed"));
+
+    let mut ui = home.open(cx);
+    ui.wait(Duration::from_secs(1));
+    assert_eq!(ui.cards(), shown);
+
+    // A shuffle starts from the top with something else.
+    ui.press("ctrl-r");
+    ui.wait(Duration::from_secs(1));
+    assert_ne!(ui.cards(), shown);
+}
+
+#[gpui_kit::test]
+fn a_search_makes_a_new_feed(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    ui.press("ctrl-f");
+    ui.type_text("song");
+    ui.wait(Duration::from_millis(300));
+    ui.wait(Duration::from_secs(1));
+    let cards = ui.cards();
+    assert!(!cards.is_empty());
+    assert!(cards.iter().all(|title| title.starts_with("Song")));
+
+    ui.type_text(" nothing");
+    ui.wait(Duration::from_millis(300));
+    ui.wait(Duration::from_secs(1));
+    assert!(ui.cards().is_empty());
+    ui.click("empty-action");
+    ui.wait(Duration::from_secs(1));
+    assert_eq!(ui.query(), "");
+    assert!(!ui.cards().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_removed_card_leaves_the_feed(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    ui.press("down");
+    let gone = ui.selected().unwrap();
+    ui.press("shift-f10");
+    ui.click_label("Remove from library");
+    assert!(!ui.cards().contains(&gone));
+}

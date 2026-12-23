@@ -234,7 +234,7 @@ All under the standard user-config directories (also reachable via
 
 - Windows: `%APPDATA%\librand\lib-rand\` (settings.json, library.db,
   history.json), thumbnails under `%LOCALAPPDATA%\librand\lib-rand\cache`
-- Linux: `~/.config/librand/lib-rand/`, thumbnails under `~/.cache/librand/lib-rand/`
+- Linux: `~/.local/share/librand/lib-rand/`, thumbnails under `~/.cache/librand/lib-rand/`
 
 Delete `library.db` + thumbs cache to force a full rebuild; delete
 `history.json` to clear the roll history (or use **Roll ▸ Clear roll history**).
@@ -255,6 +255,24 @@ pyinstaller --noconsole --name librand --collect-submodules PySide6 -p . librand
 
 Drop `ffmpeg.exe`/`ffprobe.exe` next to the produced exe for bundled
 thumbnails.
+
+## Rust version (beta)
+
+`crates/` holds the port that will replace the Python code: `librand` (desktop,
+GPUI) and `librand-web` (server). Both use the same data files as the Python
+version, and you can go back at any time. ffmpeg on the `PATH` makes the
+thumbnails; without it Windows falls back to the thumbnails of Explorer.
+
+```sh
+cargo app                  # desktop app; --profile fast for optimised code
+cargo web                  # web app
+cargo t                    # tests (needs cargo-nextest)
+cargo lint                 # clippy
+cargo build --release      # both programs, as shipped
+```
+
+`docker/rust.Dockerfile` builds the container. The `target` folder grows with
+use; `cargo clean` empties it.
 
 ## Design notes
 

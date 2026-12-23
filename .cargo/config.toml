@@ -1,0 +1,5 @@
+[alias]
+lint = "clippy --workspace --all-targets --locked -- -D warnings"
+t = "nextest run --workspace"
+web = "run -p librand-server --"
+app = "run -p librand --"

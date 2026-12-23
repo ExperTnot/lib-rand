@@ -9,3 +9,4 @@ build/
 .DS_Store
 webdata/
 .pytest_cache/
+/target

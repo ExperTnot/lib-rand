@@ -1,0 +1,40 @@
+[package]
+name = "librand-shell"
+description = "Players, file manager and Windows shell integration for lib-rand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(windows)'.dependencies.windows]
+workspace = true
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Registry",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[target.'cfg(windows)'.dev-dependencies]
+image = { workspace = true, features = ["jpeg", "png"] }
+# Only the tests look into a data object, so only they need the extra features.
+windows = { workspace = true, features = [
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_DataExchange",
+] }
