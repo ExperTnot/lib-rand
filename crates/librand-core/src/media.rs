@@ -450,25 +450,32 @@ pub fn extract_video_frame(
     })
 }
 
-/// Tries `frame_at` early in the video, after 5 seconds and at the start. After the first
-/// error only the start is left, which is the quickest to read: each try can take long.
+/// Tries `frame_at` early in the video, after 5 seconds and at the start. After an error of
+/// `frame_at` only the start is left, which is the quickest to read: each try can take long.
+/// Without any picture, an error that came before says that this is not final.
 fn first_frame(
     duration: io::Result<Option<f64>>,
     mut frame_at: impl FnMut(f64) -> io::Result<bool>,
 ) -> io::Result<bool> {
-    let before = duration.and_then(|duration| {
-        let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
-        for seek in early.into_iter().chain([5.0]) {
-            if frame_at(seek)? {
-                return Ok(true);
+    let (duration, mut failure) = match duration {
+        Ok(duration) => (duration, None),
+        Err(error) => (None, Some(error)),
+    };
+    let early = duration.map(|seconds| (seconds * 0.12).clamp(0.3, 240.0));
+    for seek in early.into_iter().chain([5.0]) {
+        match frame_at(seek) {
+            Ok(true) => return Ok(true),
+            Ok(false) => {}
+            Err(error) => {
+                failure = Some(error);
+                break;
             }
         }
-        Ok(false)
-    });
-    match before {
-        Ok(true) => Ok(true),
-        before => Ok(frame_at(0.0)? || before?),
     }
+    if frame_at(0.0)? {
+        return Ok(true);
+    }
+    failure.map_or(Ok(false), Err)
 }
 
 /// Writes an audio file's embedded cover, scaled to `width`, as JPEG.
@@ -542,8 +549,11 @@ mod tests {
             (vec![12.0, 0.0], Ok(true))
         );
         assert_eq!(run(Ok(Some(100.0)), &[late, no]).1, timed_out);
-        assert_eq!(run(Err(slow()), &[yes]), (vec![0.0], Ok(true)));
-        assert_eq!(run(Err(slow()), &[no]).1, timed_out);
+        // Without a length: many videos start black, so not at the start at once.
+        assert_eq!(run(Err(slow()), &[yes]), (vec![5.0], Ok(true)));
+        assert_eq!(run(Err(slow()), &[no, yes]), (vec![5.0, 0.0], Ok(true)));
+        assert_eq!(run(Err(slow()), &[late, yes]), (vec![5.0, 0.0], Ok(true)));
+        assert_eq!(run(Err(slow()), &[no, no]).1, timed_out);
     }
 
     #[test]
