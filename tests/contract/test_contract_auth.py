@@ -1,5 +1,6 @@
 """Login, session cookie, signed player links, signing key and the cross-site guard."""
 
+import http.client
 import http.cookies
 import re
 import threading
@@ -284,6 +285,31 @@ def test_writes_from_other_sites_are_refused(srv, origin):
         refused(c.request(method, path, json={}, headers=headers), 403,
                 "Cross-site request refused")
     assert c.get("/api/auth", headers=headers).status_code == 200  # reading is harmless
+
+
+@pytest.mark.parametrize(("headers", "status"), [
+    ({"Origin": "http://evil.example"}, 403),
+    ({"Content-Type": "application/json"}, 401),
+])
+def test_a_refusal_does_not_cut_the_connection(locked, headers, status):
+    """The answer has to arrive when the request is refused before its body is there;
+    otherwise the page takes an expired login for a lost connection."""
+    connection = http.client.HTTPConnection("127.0.0.1", locked.ready().port, timeout=10)
+    try:
+        for _ in range(2):  # the second time on the same connection
+            connection.putrequest("POST", "/api/count")
+            for name, value in {**headers, "Content-Length": "2"}.items():
+                connection.putheader(name, value)
+            connection.endheaders()
+            time.sleep(0.3)
+            sock = connection.sock
+            connection.send(b"{}")
+            response = connection.getresponse()
+            assert response.status == status
+            response.read()
+            assert connection.sock is sock  # not closed by the server
+    finally:
+        connection.close()
 
 
 def test_the_guard_comes_before_the_login(locked):

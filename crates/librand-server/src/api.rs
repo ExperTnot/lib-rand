@@ -21,6 +21,9 @@ use crate::error::{ApiError, done};
 use crate::item::link_purpose;
 use crate::{assets, library, media, rolls};
 
+/// How much of a refused request is read, in bytes, and for how long. The page sends less.
+const REFUSED_BODY: usize = 64 << 10;
+const REFUSED_BODY_WAIT: Duration = Duration::from_secs(5);
 const LOGIN_FAIL_DELAY: Duration = Duration::from_secs(1);
 
 pub fn router(app: Arc<App>) -> Router {
@@ -64,13 +67,14 @@ pub fn router(app: Arc<App>) -> Router {
 /// before routing decides anything, so new routes are guarded, too.
 async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
     if !request.method().is_safe() && is_cross_site(request.headers()) {
-        return ApiError::refused(StatusCode::FORBIDDEN, "Cross-site request refused")
-            .into_response();
+        let error = ApiError::refused(StatusCode::FORBIDDEN, "Cross-site request refused");
+        return refuse(request, error).await;
     }
     let path = request.uri().path();
     let is_open = !path.starts_with("/api/") || path == "/api/auth" || path == "/api/login";
     if !is_open && !has_link(&app, request.uri()) && !has_session(&app, request.headers()) {
-        return ApiError::refused(StatusCode::UNAUTHORIZED, "Login required").into_response();
+        let error = ApiError::refused(StatusCode::UNAUTHORIZED, "Login required");
+        return refuse(request, error).await;
     }
     // Ask every time: an update shows at once and costs one small answer.
     let is_page = path == "/" || path.starts_with("/static/");
@@ -81,6 +85,15 @@ async fn guard(State(app): State<Arc<App>>, request: Request, next: Next) -> Res
             .insert(CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     response
+}
+
+/// Answers without a handler, but only once the body has arrived: the connection is closed
+/// while a part is missing, and the client may then never see the answer.
+async fn refuse(request: Request, error: ApiError) -> Response {
+    let body = axum::body::to_bytes(request.into_body(), REFUSED_BODY);
+    // Whether it could be read does not matter.
+    let _ = tokio::time::timeout(REFUSED_BODY_WAIT, body).await;
+    error.into_response()
 }
 
 /// Browsers send `Origin` with every cross-site write.
