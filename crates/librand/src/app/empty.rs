@@ -7,7 +7,6 @@ use gpui_kit::{
 
 use super::{MainWindow, View};
 use crate::{
-    dialogs::settings::Page,
     format::{items, thousands},
     theme::palette,
     ui::{self, Usable},
@@ -67,10 +66,12 @@ impl MainWindow {
             )
         } else if counts.total == 0 {
             let text = "Add another folder, or rescan when there are files.";
-            EmptyNote::new("No videos or music found", text)
-                .step("Open settings", |this, window, cx| {
-                    this.open_settings(Page::Library, window, cx)
-                })
+            EmptyNote::new("No videos or music found", text).step(
+                "Open settings",
+                |this, window, cx| {
+                    this.open_settings(window, cx);
+                },
+            )
         } else if counts.matched == 0 {
             let text = "Nothing in your library matches the search and filters.";
             EmptyNote::new("No matches", text).step("Clear search and filters", Self::reset_filters)

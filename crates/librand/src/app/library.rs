@@ -137,16 +137,15 @@ impl MainWindow {
             return;
         }
         folders.push(folder.to_owned());
-        self.change_settings([("paths".to_owned(), folders.into())], cx);
-        self.start_scan(cx);
+        self.change_settings([("paths", folders.into())], cx);
     }
 
-    /// Looks for ffmpeg; the toolbar warns when it is missing.
+    /// Looks for ffmpeg and ffprobe; the bar warns when ffmpeg is missing.
     pub(super) fn find_tools(&mut self, cx: &mut Context<Self>) {
         self.tasks.tools = Some(self.ask(
-            |backend| Some(backend.thumbs.tools().0.is_none()),
-            |this, missing, cx| {
-                this.ffmpeg_missing = missing;
+            |backend| Some(backend.thumbs.tools()),
+            |this, tools, cx| {
+                this.tools = Some(tools);
                 cx.notify();
             },
             cx,
@@ -157,7 +156,10 @@ impl MainWindow {
         let players = cx.background_spawn(async { detect_players() });
         self.tasks.players = Some(cx.spawn(async move |this, cx| {
             let players = players.await;
-            let _ = this.update(cx, |this, _| this.detected = players);
+            let _ = this.update(cx, |this, cx| {
+                this.detected = players;
+                cx.notify();
+            });
         }));
     }
 

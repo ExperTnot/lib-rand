@@ -4,11 +4,6 @@ use gpui_kit::{Context, Window};
 use librand_core::{Batch, MediaItem, constants::MAX_HISTORY_BATCHES, roll::valid_preset};
 
 use super::{MainWindow, View, feed_memory::Start, logged};
-use crate::{
-    backend::Backend,
-    dialogs::{Question, confirm},
-};
-
 /// Backwards or forwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
@@ -168,51 +163,5 @@ impl MainWindow {
             }
         }
         self.focus_view(window, cx);
-    }
-
-    // ---- dialogs
-
-    pub(super) fn ask_to_clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.batches.is_empty() {
-            return;
-        }
-        let question = Question {
-            title: "Clear roll history",
-            text: "Clear all roll history?",
-            info: "Every past roll is removed. Your library is not affected.",
-            confirm: "Clear history",
-        };
-        confirm::open(
-            question,
-            |this: &mut Self, cx| {
-                this.post(Backend::clear_history);
-                this.batches.clear();
-                this.batch = 0;
-                this.render_roll(cx);
-            },
-            window,
-            cx,
-        );
-    }
-
-    pub(super) fn ask_to_reset_karma(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let question = Question {
-            title: "Reset karmic dice",
-            text: "Reset the karmic dice?",
-            info: "Every item returns to full weight in the pool.",
-            confirm: "Reset",
-        };
-        confirm::open(
-            question,
-            |this: &mut Self, cx| {
-                this.post(|backend| {
-                    logged("reset the dice", backend.reset_karma());
-                });
-                let done = "Karmic dice reset. Every item has full weight again.";
-                this.show_toast(done, 4000, cx);
-            },
-            window,
-            cx,
-        );
     }
 }

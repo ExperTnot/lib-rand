@@ -1,14 +1,13 @@
 //! Changing settings, and what follows from each change.
 
-use std::{path::Path, sync::Arc};
+use std::path::Path;
 
-use gpui_kit::{AppContext as _, Context, Window};
+use gpui_kit::{AppContext as _, Context};
 use serde_json::Value;
 
 use super::{MainWindow, logged};
 use crate::{
     card::Details,
-    dialogs::settings::{self, Known, Page},
     format::Roots,
     theme::{self, ThemeChoice},
 };
@@ -51,46 +50,12 @@ impl MainWindow {
                 "paths" => {
                     let roots = Roots::new(&self.prefs.texts("paths"));
                     self.deck.update(cx, |deck, cx| deck.set_roots(roots, cx));
+                    self.start_scan(cx);
                 }
                 _ => {}
             }
         }
         cx.notify();
-    }
-
-    pub(super) fn open_settings(
-        &mut self,
-        page: Page,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        tracing::info!(?page, "Settings opened");
-        let known = Known {
-            values: self.prefs.values().clone(),
-            detected: self.detected.clone(),
-            indexed: self.counts.map(|counts| counts.total),
-            thumbs: Arc::clone(&self.backend.thumbs),
-        };
-        let dialog = settings::open(page, known, window, cx);
-        cx.subscribe(&dialog, |this, _, event, cx| this.on_settings(event, cx))
-            .detach();
-    }
-
-    fn on_settings(&mut self, event: &settings::Event, cx: &mut Context<Self>) {
-        match event {
-            settings::Event::Rescan => self.start_scan(cx),
-            settings::Event::ThumbnailsCleared => {
-                self.images.update(cx, |images, cx| images.clear(cx));
-            }
-            settings::Event::PlayersFound(players) => self.detected.clone_from(players),
-            settings::Event::Saved(values) => {
-                let before = self.prefs.texts("paths");
-                self.change_settings(values.clone(), cx);
-                if self.prefs.texts("paths") != before {
-                    self.start_scan(cx);
-                }
-            }
-        }
     }
 
     pub(super) fn open_folder(&self, folder: &Path, cx: &mut Context<Self>) {

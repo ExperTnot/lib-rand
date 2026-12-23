@@ -6,8 +6,8 @@ use std::{fs, io, path::Path, sync::Arc};
 use anyhow::Context as _;
 use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
 use librand_core::{
-    Batch, Filters, History, Library, LibraryError, MediaItem, Roll, SettingsStore, StoreError,
-    ThumbOptions, Thumbnails,
+    Batch, Filters, History, Kind, Library, LibraryError, MediaItem, Roll, SettingsStore,
+    StoreError, ThumbOptions, Thumbnails,
     compat::{JsonStyle, to_json},
     media::resolve_tool,
     roll,
@@ -31,10 +31,12 @@ pub struct Backend {
     history: Mutex<History>,
 }
 
-/// How many items the library has, and how many of them the filters let through.
+/// How many items the library has, how many of them are videos, and how many the filters
+/// let through.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
     pub total: u64,
+    pub videos: u64,
     pub matched: u64,
 }
 
@@ -73,8 +75,10 @@ impl Backend {
     }
 
     pub fn counts(&self, filters: &Filters) -> Result<Counts, LibraryError> {
+        let kinds = self.library.kind_counts()?;
         Ok(Counts {
-            total: self.library.total_count()?,
+            total: kinds.values().sum(),
+            videos: kinds.get(&Kind::Video).copied().unwrap_or_default(),
             matched: filters.count(&self.library)?,
         })
     }
@@ -171,7 +175,7 @@ fn shell_thumbnails(settings: Arc<SettingsStore>) -> Arc<librand_core::thumbs::T
 #[cfg(test)]
 mod tests {
     use super::*;
-    use librand_core::{Kind, library::FoundFile};
+    use librand_core::library::FoundFile;
 
     fn backend(count: u32) -> (tempfile::TempDir, Backend) {
         let dir = tempfile::tempdir().unwrap();
@@ -206,6 +210,7 @@ mod tests {
             counts(&filters),
             Counts {
                 total: 20,
+                videos: 15,
                 matched: 20
             }
         );

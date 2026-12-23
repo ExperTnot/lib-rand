@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use clap::Parser;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Pixels, Size, Window, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Pixels, ScrollDelta, Size, Window, point, px,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
 use hidden::{Step, drive, open_new, pause, set};
@@ -123,6 +123,8 @@ impl Tour {
         self.press("/").await?;
         self.act(|window, cx| window.input("beach | track", cx))?;
         self.press("enter escape escape r").await?;
+        // The cards ask for their thumbnails when they are drawn.
+        self.act(|window, cx| window.render_frame(cx))?;
         self.pause(6000).await;
         self.press("home right").await?;
         self.shoot_sizes("grid").await?;
@@ -136,13 +138,30 @@ impl Tour {
         self.shoot_open("cards-menu").await?;
         self.click("past-rolls").await?;
         self.shoot_open("past-rolls").await?;
-        self.press("shift-f10").await?;
-        self.shoot_open("card-menu").await?;
+        self.press("r").await?;
+        self.pause(3000).await;
+        self.press("/ escape home shift-f10").await?;
+        self.shoot("card-menu").await?;
+        self.click_label("Remove from library").await?;
+        self.shoot("removed").await?;
         self.press("f1").await?;
         self.shoot_open("shortcuts").await?;
         self.click("Help").await?;
         self.click_label("About lib·rand").await?;
         self.shoot_open("about").await?;
+
+        self.press("ctrl-,").await?;
+        self.shoot_sizes("settings").await?;
+        self.click("add-player").await?;
+        self.shoot("settings-player").await?;
+        self.click("cancel-player").await?;
+        self.act(|window, cx| {
+            let down = ScrollDelta::Pixels(point(px(0.0), px(-5000.0)));
+            window.scroll("settings-page", down, cx);
+        })?;
+        self.pause(300).await;
+        self.click("clear-rolls").await?;
+        self.shoot_open("settings-end").await?;
 
         self.press("/").await?;
         self.act(|window, cx| window.input("nothing like this", cx))?;

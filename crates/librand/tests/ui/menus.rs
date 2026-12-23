@@ -13,7 +13,7 @@ fn the_menu_bar_opens_moves_and_closes(cx: &mut TestAppContext) {
     assert!(ui.has_label("Open data folder"));
     ui.press("right");
     assert!(!ui.has_label("Open data folder"));
-    assert!(ui.has_label("Reset karmic dice…"));
+    assert!(ui.has_label("Rescan"));
     ui.press("left left");
     assert!(ui.has_label("About lib·rand"));
     ui.press("escape");
@@ -21,7 +21,7 @@ fn the_menu_bar_opens_moves_and_closes(cx: &mut TestAppContext) {
     ui.press("alt-r");
     assert!(ui.has_label("Previous roll"));
     ui.click("Roll");
-    assert!(!ui.has_label("Clear roll history…"));
+    assert!(!ui.has_label("Previous roll"));
 }
 
 #[gpui_kit::test]
@@ -55,28 +55,4 @@ fn the_theme_is_chosen_in_the_menu(cx: &mut TestAppContext) {
         let stored = Home::json(&home.paths().settings());
         assert_eq!(stored["theme"], json!(key));
     }
-}
-
-#[gpui_kit::test]
-fn clearing_the_history_asks_first(cx: &mut TestAppContext) {
-    let home = Home::with_library();
-    let mut ui = home.open(cx);
-    ui.press("ctrl-r");
-    for (button, rolls_left) in [("cancel", true), ("confirm", false)] {
-        ui.click("Roll");
-        ui.click_label("Clear roll history…");
-        assert!(ui.has("confirm"));
-        ui.click(button);
-        assert!(!ui.has("confirm"));
-        assert_eq!(ui.has("past-rolls"), rolls_left);
-    }
-    assert!(ui.has("empty-state"));
-
-    // Enter is the safe answer.
-    ui.press("ctrl-r");
-    ui.click("Roll");
-    ui.click_label("Clear roll history…");
-    ui.press("enter");
-    assert!(!ui.has("confirm"));
-    assert!(ui.has("past-rolls"));
 }

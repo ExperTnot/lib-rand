@@ -136,6 +136,7 @@ impl Home {
             window: window.into(),
             view: shown.unwrap(),
         };
+        ui.update(|window, _| window.activate_window());
         ui.settle();
         ui
     }

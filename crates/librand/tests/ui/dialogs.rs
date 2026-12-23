@@ -1,105 +1,222 @@
-//! The settings and the details of a roll.
+//! The settings and the other dialogs.
 
-use std::fs;
+use std::{fs, time::Duration};
 
 use gpui_kit::TestAppContext;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use crate::support::Home;
+use crate::support::{Home, Ui};
 
-#[gpui_kit::test]
-fn cancelled_settings_change_nothing(cx: &mut TestAppContext) {
-    let home = Home::with_library();
-    let before = Home::json(&home.paths().settings());
+/// Opens the settings in a window that shows all of them.
+fn settings<'a>(home: &Home, cx: &'a mut TestAppContext) -> Ui<'a> {
     let mut ui = home.open(cx);
-    for leave in ["escape", "cancel"] {
-        ui.press("ctrl-,");
-        assert!(ui.has("settings-dialog"));
-        ui.click("Appearance");
-        ui.click("light");
-        match leave {
-            "escape" => ui.press("escape"),
-            _ => ui.click("cancel-settings"),
-        }
-        assert!(!ui.has("settings-dialog"));
-    }
-    assert_eq!(Home::json(&home.paths().settings()), before);
+    ui.resize(1180.0, 1600.0);
+    ui.press("ctrl-,");
+    assert!(ui.has("settings-page"));
+    ui
+}
+
+/// Replaces the text of a field.
+fn retype(ui: &mut Ui<'_>, field: &'static str, text: &str) {
+    ui.click(field);
+    ui.press("ctrl-a backspace");
+    ui.type_text(text);
 }
 
 #[gpui_kit::test]
-fn saved_settings_are_used_and_stored(cx: &mut TestAppContext) {
+fn settings_take_effect_at_once(cx: &mut TestAppContext) {
     let home = Home::with_library();
-    home.set(json!({ "from_the_future": [1, 2], "win_geometry": "AdnQywAD" }));
-    let mut ui = home.open(cx);
-    ui.press("ctrl-r");
-    ui.click("settings");
-    ui.click("scan-on-start");
-    ui.click("Randomness");
-    ui.click("karma-time");
-    ui.click("Appearance");
-    ui.click("light");
-    ui.click("save-settings");
-    assert!(!ui.has("settings-dialog"));
-    ui.close();
-    for (name, value) in [
-        ("rescan_on_start", json!(true)),
-        ("karma_mode", json!("time")),
-        ("theme", json!("light")),
-        ("from_the_future", json!([1, 2])),
-        ("win_geometry", json!("AdnQywAD")),
+    let kept = json!({
+        "from_the_future": [1, 2], "win_geometry": "AdnQywAD", "layout_memory": "fixed",
+    });
+    home.set(kept.clone());
+    let mut ui = settings(&home, cx);
+    for (control, choice, name, value) in [
+        ("rescan_on_start", None, "rescan_on_start", json!(true)),
+        (
+            "karma_mode",
+            Some("For some time after a roll"),
+            "karma_mode",
+            json!("time"),
+        ),
+        ("theme", Some("Light"), "theme", json!("light")),
+        ("card_details", Some("Hide"), "card_details", json!("never")),
     ] {
+        ui.click(control);
+        if let Some(choice) = choice {
+            ui.click_label(choice);
+        }
         assert_eq!(home.setting(name), value, "{name}");
+    }
+    assert_eq!(ui.label("theme"), "Theme: Light");
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+
+    // The main window has the keyboard again.
+    ui.wait(Duration::from_millis(500));
+    ui.press("r");
+    assert_eq!(ui.cards().len(), 9);
+    ui.close();
+    let Value::Object(kept) = kept else {
+        unreachable!()
+    };
+    for (name, value) in kept {
+        assert_eq!(home.setting(&name), value, "{name}");
     }
     assert!(home.setting("win_bounds").is_object());
 }
 
 #[gpui_kit::test]
-fn folders_are_marked_and_removed(cx: &mut TestAppContext) {
+fn a_typed_value_counts_when_it_is_confirmed_or_left(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    home.set(json!({ "pool_window_value": 30, "pool_window_unit": "percent" }));
+    let mut ui = settings(&home, cx);
+    retype(&mut ui, "pool_window_value", "45");
+    assert_eq!(home.setting("pool_window_value"), json!(30), "still typing");
+    ui.press("enter");
+    assert_eq!(home.setting("pool_window_value"), json!(45));
+    assert!(ui.has("settings-page"));
+
+    retype(&mut ui, "pool_window_value", "50");
+    ui.press("tab");
+    assert_eq!(home.setting("pool_window_value"), json!(50));
+
+    retype(&mut ui, "pool_window_value", "400");
+    ui.press("enter");
+    assert_eq!(home.setting("pool_window_value"), json!(50), "not valid");
+    // As a number of items it is.
+    ui.click("pool_window_unit");
+    ui.click_label("items");
+    assert_eq!(home.setting("pool_window_value"), json!(400));
+
+    ui.click("karma_mode");
+    ui.click_label("For some time after a roll");
+    retype(&mut ui, "half_life_hours", "1,5");
+    ui.click("close");
+    assert!(!ui.has("settings-page"));
+    assert_eq!(home.setting("half_life_hours"), json!(1.5));
+}
+
+#[gpui_kit::test]
+fn a_program_that_is_not_there_is_not_stored(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let program = home.paths().settings();
+    let mut ui = settings(&home, cx);
+    retype(&mut ui, "ffmpeg_path", "/no/such/ffmpeg");
+    ui.press("enter");
+    assert_eq!(home.setting("ffmpeg_path"), json!(""));
+    let program = program.display().to_string();
+    retype(&mut ui, "ffmpeg_path", &format!("\"{program}\""));
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+    assert_eq!(home.setting("ffmpeg_path"), json!(program));
+}
+
+#[gpui_kit::test]
+fn removing_a_folder_asks_in_its_place(cx: &mut TestAppContext) {
     let home = Home::with_library();
     home.set(json!({ "paths": ["/a", "/b", "/c"] }));
-    let mut ui = home.open(cx);
-    ui.press("ctrl-,");
-    ui.click(("folder", 1_usize));
-    ui.click("remove-folder");
-    assert!(ui.has(("folder", 1_usize)));
-    assert!(!ui.has(("folder", 2_usize)));
-    ui.click("cancel-settings");
+    let mut ui = settings(&home, cx);
+    ui.click("remove /b");
+    assert!(ui.has("confirm"));
+    // Enter is the safe answer.
+    ui.press("enter");
+    assert!(!ui.has("confirm"));
     assert_eq!(home.setting("paths"), json!(["/a", "/b", "/c"]));
+    // The keyboard is where it was before the question.
+    ui.press("enter");
+    ui.press("tab enter");
+    assert!(!ui.has("confirm"));
+    assert!(!ui.has("remove /b"));
+    assert_eq!(home.setting("paths"), json!(["/a", "/c"]));
+    // The keyboard still works when the control that had the focus is gone.
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
 }
 
 #[gpui_kit::test]
-fn the_settings_work_with_the_keyboard(cx: &mut TestAppContext) {
+fn past_rolls_are_cleared_after_a_question(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let mut ui = home.open(cx);
-    ui.press("ctrl-,");
-    ui.press("down down down");
-    assert_eq!(ui.find("Appearance").selected(), Some(true));
-    ui.press("up");
-    ui.click("karma-time");
-    ui.press("enter");
-    assert!(!ui.has("settings-dialog"));
-    assert_eq!(home.setting("karma_mode"), json!("time"));
-
-    // The main window has the keyboard again.
-    ui.wait(std::time::Duration::from_millis(500));
-    ui.press("ctrl-r");
-    assert_eq!(ui.cards().len(), 9);
+    ui.resize(1180.0, 1600.0);
+    ui.press("r r ctrl-,");
+    ui.click("clear-rolls");
+    ui.click("cancel");
+    assert!(ui.has("clear-rolls"));
+    ui.click("clear-rolls");
+    ui.click("confirm");
+    assert!(!ui.has("clear-rolls"), "nothing left to clear");
+    ui.press("escape");
+    assert!(ui.has("empty-state"));
+    assert!(!ui.has("past-rolls"));
 }
 
 #[gpui_kit::test]
-fn clearing_the_thumbnails_tells_how_much_was_freed(cx: &mut TestAppContext) {
+fn stored_thumbnails_are_counted_and_deleted(cx: &mut TestAppContext) {
     let home = Home::with_library();
     let thumbs = home.paths().cache.join("thumbs");
     fs::create_dir_all(&thumbs).unwrap();
     for name in ["a.jpg", "b.jpg"] {
         fs::write(thumbs.join(name), [0; 1536]).unwrap();
     }
-    let mut ui = home.open(cx);
-    ui.press("ctrl-,");
-    ui.click("Thumbnails");
-    assert_eq!(ui.label("cache-state"), "2 thumbnails, 3.0 KB");
-    ui.click("clear-cache");
-    ui.click("confirm");
-    assert_eq!(ui.label("cache-state"), "Freed 3.0 KB (2 thumbnails)");
+    let mut ui = settings(&home, cx);
+    assert_eq!(ui.label("stored-thumbnails"), "2 files, 3.0 KB");
+    ui.click("delete-thumbnails");
+    assert_eq!(ui.label("stored-thumbnails"), "0 files, 0 B");
     assert_eq!(fs::read_dir(thumbs).unwrap().count(), 0);
+}
+
+#[gpui_kit::test]
+fn players_are_added_changed_and_removed(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = settings(&home, cx);
+    ui.click("add-player");
+    ui.type_text("Cinema");
+    ui.click("player-program");
+    ui.type_text("cinema.exe");
+    ui.click("player-arguments");
+    ui.type_text("--title \"My film\"");
+    ui.press("enter");
+    assert!(!ui.has("save-player"));
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+    ui.press("ctrl-,");
+    let cinema = json!({ "name": "Cinema", "cmd": ["cinema.exe", "--title", "My film"] });
+    assert_eq!(home.setting("custom_players"), json!([cinema]));
+
+    ui.click("default_player");
+    ui.click_label("Cinema");
+    assert_eq!(home.setting("default_player"), json!("Cinema"));
+    ui.click(("edit-player", 0_usize));
+    retype(&mut ui, "player-name", "Big screen");
+    ui.click("save-player");
+    assert_eq!(
+        home.setting("custom_players")[0]["name"],
+        json!("Big screen")
+    );
+    assert_eq!(home.setting("default_player"), json!("Big screen"));
+
+    ui.click("remove-player-0");
+    ui.click("confirm");
+    assert_eq!(home.setting("custom_players"), json!([]));
+    assert_eq!(home.setting("default_player"), json!(""));
+    // The keyboard still works when the control that had the focus is gone.
+    ui.press("escape");
+    assert!(!ui.has("settings-page"));
+}
+
+#[gpui_kit::test]
+fn the_row_with_the_keyboard_focus_is_in_sight(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    ui.resize(560.0, 380.0);
+    ui.press("ctrl-,");
+    ui.click("add-folder");
+    for _ in 0..12 {
+        ui.press("tab");
+        ui.settle();
+    }
+    let page = ui.find("settings-page").bounds();
+    let field = ui.find("ffmpeg_path").bounds();
+    assert!(page.contains(&field.center()), "{field:?} in {page:?}");
 }

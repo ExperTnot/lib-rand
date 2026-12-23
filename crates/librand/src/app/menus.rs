@@ -1,9 +1,7 @@
 //! The menu bar and its menus, and the handlers of what they and the shortcuts ask for.
 
-use std::path::Path;
-
 use gpui_kit::{
-    Action, AnyElement, App, Context, DismissEvent, Div, Entity, Focusable as _, IntoElement,
+    Action, AnyElement, Context, DismissEvent, Div, Entity, Focusable as _, IntoElement,
     KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful, Subscription,
     TestSupportExt as _, Window, anchored,
     component::{
@@ -19,11 +17,11 @@ use librand_core::constants::GRID_PRESETS;
 use super::{MainWindow, View, rolls::Step};
 use crate::{
     actions::{
-        AddFolder, BarMenu, ClearHistory, Escape, FocusSearch, NextRoll, OpenDataFolder,
-        OpenLogFolder, OpenSettings, PreviousRoll, Quit, Rescan, ResetKarma, Roll, ScrollPage,
-        ShowAbout, ShowBarMenu, ShowPastRolls, ShowShortcuts,
+        AddFolder, BarMenu, Escape, FocusSearch, NextRoll, OpenDataFolder, OpenLogFolder,
+        OpenSettings, PreviousRoll, Quit, Rescan, Roll, ScrollPage, ShowAbout, ShowBarMenu,
+        ShowPastRolls, ShowShortcuts,
     },
-    dialogs::{about, settings::Page, shortcuts},
+    dialogs::{about, shortcuts},
     format::count,
     theme::{ThemeChoice, palette},
 };
@@ -247,7 +245,7 @@ impl MainWindow {
     pub(super) fn on_actions(&self, root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         root.on_action(cx.listener(|this, _: &AddFolder, window, cx| this.add_folder(window, cx)))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_settings(Page::Library, window, cx);
+                this.open_settings(window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenDataFolder, _, cx| {
                 this.open_folder(&this.backend.paths.data, cx);
@@ -260,9 +258,6 @@ impl MainWindow {
                 window.remove_window();
             }))
             .on_action(cx.listener(|this, _: &Rescan, _, cx| this.rescan(cx)))
-            .on_action(cx.listener(|this, _: &ResetKarma, window, cx| {
-                this.ask_to_reset_karma(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &Roll, window, cx| this.roll(window, cx)))
             .on_action(cx.listener(|this, _: &PreviousRoll, _, cx| this.step_roll(Step::Back, cx)))
             .on_action(cx.listener(|this, _: &NextRoll, _, cx| this.step_roll(Step::On, cx)))
@@ -275,15 +270,12 @@ impl MainWindow {
                     this.toggle_menu(Place::Past, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &ClearHistory, window, cx| {
-                this.ask_to_clear_history(window, cx);
-            }))
             .on_action(cx.listener(|this, _: &FocusSearch, window, cx| {
                 this.focus_search(window, cx);
             }))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| shortcuts::open(window, cx)))
             .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
-                this.show_about(window, cx);
+                about::open(&this.backend.paths, window, cx);
             }))
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.escape(window, cx)))
             .on_action(cx.listener(|this, ShowBarMenu(menu), window, cx| {
@@ -297,15 +289,6 @@ impl MainWindow {
         }
     }
 
-    fn show_about(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let this = cx.weak_entity();
-        let open_folder = move |folder: &Path, cx: &mut App| {
-            // Fails only when the window is gone.
-            let _ = this.update(cx, |this, cx| this.open_folder(folder, cx));
-        };
-        about::open(&self.backend.paths, open_folder, window, cx);
-    }
-
     // ---- what is in the menus
 
     fn library_menu(&self, menu: PopupMenu) -> PopupMenu {
@@ -314,8 +297,6 @@ impl MainWindow {
         let usable = !scanning && !self.prefs.texts("paths").is_empty();
         menu.item(command("Add folder…", AddFolder))
             .item(command(label, Rescan).disabled(!usable))
-            .separator()
-            .item(command("Reset karmic dice…", ResetKarma))
     }
 
     fn roll_menu(&self, menu: PopupMenu) -> PopupMenu {
@@ -327,8 +308,6 @@ impl MainWindow {
             .item(command("Previous roll", PreviousRoll).disabled(step(Step::Back)))
             .item(command("Next roll", NextRoll).disabled(step(Step::On)))
             .item(command("Past rolls", ShowPastRolls).disabled(none))
-            .separator()
-            .item(command("Clear roll history…", ClearHistory).disabled(none))
     }
 
     /// The number of cards with the check mark; `None` for the feed.

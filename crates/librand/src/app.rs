@@ -6,19 +6,21 @@ mod feed_memory;
 mod library;
 mod menus;
 mod past;
+mod player_form;
 mod rolls;
 mod search;
 mod settings;
+mod settings_page;
 mod toolbar;
 
-use std::{fmt, sync::Arc, time::Duration};
+use std::{fmt, path::PathBuf, sync::Arc, time::Duration};
 
 use futures::future::select;
 use gpui_kit::{
     App, AppContext as _, Context, Entity, FocusHandle, Focusable, IntoElement, MouseButton,
     Render, SharedString, Subscription, Task, Window,
     base::input::{InputEvent, InputState},
-    div,
+    deferred, div,
     prelude::*,
     px,
 };
@@ -84,7 +86,8 @@ pub struct MainWindow {
     /// Progress of the running scan.
     scan: Option<SharedString>,
     detected: Vec<Player>,
-    ffmpeg_missing: bool,
+    /// Where ffmpeg and ffprobe are, once they were looked for.
+    tools: Option<(Option<PathBuf>, Option<PathBuf>)>,
 
     /// The filters the shown feed was made for.
     feed_key: Option<String>,
@@ -163,7 +166,7 @@ impl MainWindow {
             scanner,
             scan: None,
             detected: Vec::new(),
-            ffmpeg_missing: false,
+            tools: None,
             feed_key: None,
             last_active: unix_now(),
             tasks: Tasks::default(),
@@ -308,14 +311,18 @@ impl Render for MainWindow {
             .child(self.toolbar(window, cx))
             .child(div().flex_1().min_h_0().w_full().child(view))
             .child(
-                div()
-                    .absolute()
-                    .left(px(14.0))
-                    .right(px(14.0))
-                    .bottom(px(14.0))
-                    .flex()
-                    .justify_center()
-                    .child(self.toast.clone()),
+                deferred(
+                    div()
+                        .absolute()
+                        .left(px(14.0))
+                        .right(px(14.0))
+                        .bottom(px(14.0))
+                        .flex()
+                        .justify_center()
+                        .child(self.toast.clone()),
+                )
+                // Above the dialogs.
+                .with_priority(gpui_kit::base::TOP_PRIORITY),
             )
             .children(self.card_menu())
     }

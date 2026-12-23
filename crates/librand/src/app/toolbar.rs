@@ -19,7 +19,6 @@ use librand_core::Kind;
 
 use super::{MainWindow, View, menus::Place, rolls::Step};
 use crate::{
-    dialogs::settings::Page,
     format::{count, items, thousands},
     icons::Icon,
     theme::{TEXT, palette},
@@ -71,13 +70,14 @@ impl MainWindow {
             cx,
         )
         .on_click(cx.listener(|this, _, window, cx| {
-            this.open_settings(Page::Library, window, cx);
+            this.open_settings(window, cx);
         }));
-        let no_ffmpeg = self.ffmpeg_missing.then(|| {
+        let no_ffmpeg = matches!(self.tools, Some((None, _))).then(|| {
             tool("no-ffmpeg", Icon::Warning, NO_FFMPEG, Usable::Yes, cx)
                 .icon(kit_icon(Icon::Warning, 16.0, p.warning))
                 .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_settings(Page::Thumbnails, window, cx);
+                    let page = this.open_settings(window, cx);
+                    page.update(cx, |page, cx| page.focus_ffmpeg(window, cx));
                 }))
         });
         h_flex()

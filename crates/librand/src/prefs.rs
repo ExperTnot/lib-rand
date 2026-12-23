@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use librand_core::{
     SettingsStore,
-    compat::{is_truthy, same_value, to_float, to_int},
+    compat::{is_truthy, same_value, to_int},
 };
 use librand_shell::CustomPlayer;
 use serde_json::{Map, Value};
@@ -101,15 +101,6 @@ pub fn flag(values: &Values, key: &str) -> bool {
 #[must_use]
 pub fn int(values: &Values, key: &str) -> i64 {
     values.get(key).and_then(to_int).unwrap_or_default()
-}
-
-/// A number; `None` when it is unset, zero or not a number.
-#[must_use]
-pub fn float(values: &Values, key: &str) -> Option<f64> {
-    values
-        .get(key)
-        .filter(|value| is_truthy(value))
-        .and_then(to_float)
 }
 
 /// A text; empty when it is unset or not a text.
