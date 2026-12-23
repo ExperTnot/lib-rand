@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, rust-port]
+    branches: [main]
     tags: ["v*"]
   pull_request:
   workflow_dispatch:
@@ -57,7 +57,7 @@ jobs:
       - run: cargo deny check
       - run: cargo machete
 
-  # `main` publishes `latest`, a tag `v1.2.3` its version, and `rust-port` the beta.
+  # `main` publishes `latest`, and a tag `v1.2.3` its version.
   image:
     needs: [check, audit]
     runs-on: ubuntu-latest
@@ -79,7 +79,6 @@ jobs:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=raw,value=rust-beta,enable=${{ github.ref == 'refs/heads/rust-port' }}
             type=semver,pattern={{version}}
           flavor: latest=false
       - uses: docker/build-push-action@v7
