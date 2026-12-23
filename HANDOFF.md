@@ -1,8 +1,7 @@
 # Handoff: Rust port of lib·rand
 
-Written 2026-12-23. Everything is on the branch `rust-port`, which has no Python left;
-`main` is still the Python version. Delete
-this file and `handoff/` when the port is finished.
+Written 2026-12-23. Everything is on the branch `rust-port`, which has no Python left; `main` is still the
+Python version. Delete this file when the port is finished.
 
 ## Goal
 
@@ -16,23 +15,25 @@ is not needed. The container has to be a drop-in upgrade over the Python one, on
 |---|---|
 | Core, server, Docker image | Done, simplified, checked |
 | Web page redesign | Done, checked in headless Edge only |
-| Desktop app | Works, code simplified, **still has the old design** |
-| Desktop redesign | In work: approved and planned |
-| Server's contract tests in Rust | Done, in `crates/librand-server/src/tests` |
+| Desktop app and its redesign | Done, checked with tests and pictures only, not yet by hand |
+| Python version and its tests | Removed; the server's contract tests are Rust tests now |
 | Switch from Python to Rust | Happens when `rust-port` is merged into `main` |
 
-Last checks of `685f461`, the code this file was added to:
+Last checks:
 
-- Windows: 182 tests passed, 1 skipped (it would overwrite the clipboard); fmt, clippy, deny and machete
-  clean.
-- Linux in a container, desktop app included: 165 tests passed, clippy clean. Not tried in a real window.
-- Contract tests against the Rust server, with handover to the Python server and back: all pass.
-- Docker upgrade old, new, old: settings, library, past rolls, feed and thumbnails identical; old logins
-  and player links keep working; image 199 MB instead of 383 MB.
-- First run on GitHub: everything passed except the Windows tests. Three of them compared a short temporary
-  path (`RUNNER~1`) with the long one that Windows answers with. Fixed in the tests; the app was right.
-- `ci.yml` runs on every push to `rust-port` and publishes `ghcr.io/<owner>/<repo>:rust-beta` when its
-  checks pass. **A push to `main` publishes `latest`**, so merging is the switch-over.
+- Windows, on `80aa28a`, the code this version of the file was added to: 202 tests passed, 1 skipped (it
+  would overwrite the clipboard); fmt, clippy, deny and machete clean.
+- Linux, on GitHub: everything passed on `24b1bf5`, the state before the desktop redesign. **The redesign
+  had not finished on Linux** when this was written.
+- Docker upgrade Python, Rust, Python on `685f461`: settings, library, past rolls, feed and thumbnails
+  identical; old logins and player links keep working; image 199 MB instead of 383 MB. The server has only
+  changed a little since then, but the root `Dockerfile` (moved) and the shorter `.dockerignore` have **not
+  been built yet**. A local build was stopped before it finished.
+- The first run on GitHub failed in three Windows tests, because `TEMP` is a short path (`RUNNER~1`) there.
+  Fixed in the tests and reproduced locally; the Windows job with the fix was **still running**.
+
+`ci.yml` runs on every push to `rust-port` and publishes `ghcr.io/<owner>/<repo>:rust-beta` when its checks
+pass. **A push to `main` publishes `latest`**, so merging is the switch-over.
 
 ## Continue on another machine
 
@@ -56,21 +57,26 @@ cargo fmt --check && cargo deny check && cargo machete
 `cargo app` opens the real library of that machine. To leave it alone, pass temporary `--data-dir` and
 `--cache-dir`. In WSL, build on the Linux file system, not below `/mnt`.
 
-To go on with an AI agent, tell it: "Read HANDOFF.md and handoff/desktop-redesign.md, then do the desktop
-redesign."
+To go on with an AI agent, tell it: "Read HANDOFF.md and go on with the first open point."
 
 ## To do, in order
 
-1. **Desktop redesign:** [handoff/desktop-redesign.md](handoff/desktop-redesign.md).
-2. Final check of everything on Windows and Linux. If the server or the core changed, also the upgrade in
-   Docker: Python image, Rust image, Python image on the same `/config`. The script for it is in the
-   history: `git show 77d0dfd:handoff/upgrade_test.py`.
-3. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
-   Copy > File.
-4. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
+1. Look at the newest `CI` run on GitHub: both `check` jobs and `image`. Failed tests are shown as
+   annotations on the page of the run. One test only really runs there, because it needs the right to make
+   symbolic links: `windows_links_are_followed_for_files_only`.
+2. Upgrade in Docker once more with the new `Dockerfile`: Python image, Rust image, Python image on the
+   same `/config`. The script is in the history: `git show 77d0dfd:handoff/upgrade_test.py`. The Python
+   image is built from `Dockerfile` of `main`.
+3. Known gap in the desktop app: adding or removing a folder **while a scan runs** does not start another
+   scan, so the change only shows after the next one. `start_scan` in `crates/librand/src/app/library.rs`
+   returns early; the scanner of the core could queue another pass. It was like this before the redesign.
+4. By hand, on the desktop: drag a card into a player, double-click to play, Open with, Show in folder,
+   Copy > File, the file pickers in the settings, a screen with 150% scaling. On Linux: open the window.
+5. By hand, on the NAS: run `rust-beta` on another port with a **copy** of `/config`. Try the page on a
    phone or tablet (VLC and Infuse links, on-screen keyboard), in Firefox and in Safari.
-5. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
-6. Later: ffmpeg 7.1 to 9.1 in the image.
+6. Switch over: merge `rust-port` into `main`. The container keeps its image name, `latest`.
+7. Later: ffmpeg 7.1 to 9.1 in the image. Server tests on Linux for unreadable folders, names that are not
+   Unicode, and a folder added twice through a link.
 
 ## Decisions already made
 
@@ -82,7 +88,8 @@ redesign."
 - Past rolls open on demand over the cards, with the details and "Use its search and filters" inside.
 - No pages and no Sticky/Fixed. A roll shows all its cards; a new number applies from the next roll. The
   setting `layout_memory` stays stored and is ignored.
-- "Avoid repeats" instead of "Karmic dice"; the word list is in [handoff/ui-review.md](handoff/ui-review.md).
+- "Avoid repeats" instead of "Karmic dice". The review of the old design, with the word list, is in the
+  history: `git show 80aa28a:handoff/ui-review.md`.
 - Settings apply at once. Questions appear in place with Cancel focused. Removing an item asks nothing and
   can be undone for 10 seconds. File sizes in 1024 steps.
 - The two apps need not look exactly alike.
@@ -91,7 +98,8 @@ redesign."
 searches, `?` shows the shortcuts.
 
 **Desktop:** a click selects, double-click or Enter plays. Menus, dragging, Open with, Show in folder and
-the player choice stay, and so do F5, Ctrl+R, Ctrl+F, Ctrl+O and F1.
+the player choice stay, and so do F5, Ctrl+R, Ctrl+F, Ctrl+O and F1. New: Ctrl+H opens Past rolls. A
+removed item leaves the library after the 10 seconds, or at the next removal, roll, scan or closing.
 
 **Technical**
 - UI toolkit: GPUI through `gpui-kit`, with the feature `gpui-fast`. That is a published fork by the makers
@@ -100,8 +108,7 @@ the player choice stay, and so do F5, Ctrl+R, Ctrl+F, Ctrl+O and F1.
   step. To go back to official GPUI, revert `8d1481b`.
 - Build profiles: `release` (thin LTO, one codegen unit) for shipping, `fast` for optimised code that
   rebuilds in seconds, `dev` for everything else. CI switches incremental builds off.
-- The Rust and Python versions read and write the same files, in both directions, so going
-  back stays possible.
+- The Rust and Python versions read and write the same files, in both directions, so going back stays possible.
   Odd-looking details are deliberate: floats written the way Python does, the thumbnail and feed keys
   (SHA-1, BLAKE2), the order of `chown` with `/config` last, SQLite's temporary tables in memory.
 - The page of the server is in `crates/librand-server/static`.
@@ -110,7 +117,7 @@ the player choice stay, and so do F5, Ctrl+R, Ctrl+F, Ctrl+O and F1.
 
 | Lines | Before | Now |
 |---|---|---|
-| Core, server, desktop, shell | 19,722 | 18,206 |
+| Core, server, desktop, shell | 19,722 | 17,438, with 700 new lines of server tests |
 | Web page | 3,051 | 2,448 |
 
 | | Before | Now |
@@ -126,9 +133,3 @@ the player choice stay, and so do F5, Ctrl+R, Ctrl+F, Ctrl+O and F1.
 - Never let tests or measurements use the real data folders (`%APPDATA%\librand`, `%LOCALAPPDATA%\librand`,
   `~/.local/share/librand`). Use temporary ones.
 - `crates/librand/examples` draws real pictures and measures without showing a window: `screens`, `bench`.
-
-## Files in `handoff/`
-
-- [desktop-redesign.md](handoff/desktop-redesign.md): the plan, pitfalls of the toolkit, tests to change
-- [ui-review.md](handoff/ui-review.md): the review of both apps before the redesign, and the word list
-- [idle.rs](handoff/idle.rs): measures an idle window
