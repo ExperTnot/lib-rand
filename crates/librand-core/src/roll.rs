@@ -1,5 +1,6 @@
-//! Pool filtering, the karmic roll and the endless feed.
+//! The karmic roll and the endless feed.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use blake2::digest::consts::U8;
@@ -7,15 +8,14 @@ use blake2::{Blake2b, Digest};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use rand::Rng;
-use serde_json::{Map, Value};
+use serde_json::{Value, json};
 
-use crate::compat::{float_general, to_int};
+use crate::compat::{float_general, hex, to_int};
 use crate::constants::{DEFAULT_PRESET, GRID_PRESETS};
 use crate::karma::{KarmaMode, KarmicSampler};
-use crate::library::{Kind, Library, LibraryError, MediaItem};
-use crate::media::hex;
-use crate::search::{Case, Query};
-use crate::store::SettingsStore;
+use crate::library::{Library, LibraryError, MediaItem};
+use crate::search::Filters;
+use crate::store::{Batch, SettingsStore};
 
 const TIMES: char = '\u{d7}';
 
@@ -35,70 +35,12 @@ pub fn valid_preset(rows: &Value, cols: &Value) -> (u32, u32) {
         .unwrap_or(DEFAULT_PRESET)
 }
 
-/// Which items take part in a roll or a feed.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Filters {
-    pub query: String,
-    pub ignore_case: bool,
-    pub audio: bool,
-    pub video: bool,
-}
-
-impl Default for Filters {
-    fn default() -> Self {
-        Self {
-            query: String::new(),
-            ignore_case: true,
-            audio: true,
-            video: true,
-        }
-    }
-}
-
-impl Filters {
-    #[must_use]
-    pub fn kinds(&self) -> Vec<Kind> {
-        let wanted = |kind: &Kind| match kind {
-            Kind::Video => self.video,
-            Kind::Audio => self.audio,
-        };
-        Kind::ALL.into_iter().filter(wanted).collect()
-    }
-
-    #[must_use]
-    pub fn case(&self) -> Case {
-        if self.ignore_case {
-            Case::Ignore
-        } else {
-            Case::Match
-        }
-    }
-
-    /// The library items these filters let through.
-    pub fn pool(&self, library: &Library) -> Result<Vec<MediaItem>, LibraryError> {
-        Ok(filter_items(
-            library.pool(&self.kinds())?,
-            &Query::parse(&self.query, self.case()),
-        ))
-    }
-}
-
-/// The items whose title or path match `query`, in the same order.
-#[must_use]
-pub fn filter_items(mut items: Vec<MediaItem>, query: &Query) -> Vec<MediaItem> {
-    if !query.is_empty() {
-        items.retain(|item| query.matches(&item.title, &item.path));
-    }
-    items
-}
-
 /// Number of recent picks to hold back: a share of the library when `unit` is
 /// `"percent"`, else `value` itself. At least 1.
-#[must_use]
-pub fn pool_window(value: i64, unit: &str, total: u64) -> u32 {
+fn pool_window(value: i64, unit: &str, total: usize) -> u32 {
     let window = if unit == "percent" {
         let percent = value.clamp(1, 100) as f64;
-        let share = (total.max(1) as f64 * percent / 100.0).round_ties_even();
+        let share = (total as f64 * percent / 100.0).round_ties_even();
         to_int(&share.into()).unwrap_or(i64::MAX)
     } else {
         value
@@ -113,26 +55,27 @@ fn window_setting(settings: &SettingsStore) -> (i64, String) {
     )
 }
 
-/// The sampler described by the settings, knowing the library's recent picks.
-pub fn make_sampler(
-    settings: &SettingsStore,
-    library: &Library,
-) -> Result<KarmicSampler, LibraryError> {
+/// The sampler described by the settings, knowing the recent picks among `items`, which
+/// are all that the library has.
+#[must_use]
+pub fn make_sampler(settings: &SettingsStore, items: &[MediaItem]) -> KarmicSampler {
     let (value, unit) = window_setting(settings);
-    let total = if unit == "percent" {
-        library.total_count()?
-    } else {
-        0
-    };
     let mut sampler = KarmicSampler::new(
         KarmaMode::from_setting(&settings.text_or("karma_mode", "pool")),
         settings.float_or("half_life_hours", 6.0).max(0.05),
-        pool_window(value, &unit, total),
+        pool_window(value, &unit, items.len()),
     );
     if sampler.mode == KarmaMode::Pool {
-        sampler.recent_ranks = library.recent_pick_ranks(sampler.pool_window)?;
+        sampler.recent_ranks = recent_pick_ranks(items, sampler.pool_window);
     }
-    Ok(sampler)
+    sampler
+}
+
+/// Ids of the `limit` most recent picks with their rank, 0 being the latest.
+fn recent_pick_ranks(items: &[MediaItem], limit: u32) -> HashMap<i64, u32> {
+    let mut picked: Vec<&MediaItem> = items.iter().filter(|item| item.last_picked > 0.0).collect();
+    picked.sort_by(|a, b| b.last_picked.total_cmp(&a.last_picked));
+    picked.iter().map(|item| item.id).zip(0..limit).collect()
 }
 
 /// The randomness settings in words, as stored with each roll.
@@ -158,52 +101,57 @@ pub fn randomness_description(settings: &SettingsStore, sampler: &KarmicSampler)
 #[derive(Clone, Debug)]
 pub struct Roll {
     pub picks: Vec<MediaItem>,
-    /// How the roll was made, for [`crate::store::Batch::info`].
-    pub info: Map<String, Value>,
-    pub sampler: KarmicSampler,
+    /// The roll as the history keeps it.
+    pub batch: Batch,
 }
 
-/// Picks `rows * cols` items from `pool`, records the picks at `now` (Unix seconds) and
-/// describes the roll. `None` when the pool is empty.
+/// Picks `rows * cols` of the items that `filters` let through and records the picks at
+/// `now` (Unix seconds). `None` when there is nothing to pick from.
 pub fn roll(
     library: &Library,
     settings: &SettingsStore,
-    pool: &[MediaItem],
-    (rows, cols): (u32, u32),
     filters: &Filters,
+    (rows, cols): (u32, u32),
     now: f64,
     rng: &mut impl Rng,
 ) -> Result<Option<Roll>, LibraryError> {
-    let sampler = make_sampler(settings, library)?;
+    let items = library.items()?;
+    let pool: Vec<&MediaItem> = filters.select(&items).collect();
+    let sampler = make_sampler(settings, &items);
     let wanted = usize::try_from(rows.saturating_mul(cols)).unwrap_or(usize::MAX);
-    let picks = sampler.sample(pool, wanted, now, rng);
+    let picks = sampler.sample(&pool, wanted, now, rng);
+    let pool = pool.len();
+    // Let go of, or the library would have to copy its items to note the picks.
+    drop(items);
     if picks.is_empty() {
         return Ok(None);
     }
     let ids: Vec<i64> = picks.iter().map(|item| item.id).collect();
     library.record_picks(&ids, now)?;
     let info = [
-        ("query", Value::from(filters.query.as_str())),
-        ("ignore_case", filters.ignore_case.into()),
-        ("audio", filters.audio.into()),
-        ("video", filters.video.into()),
+        ("query", json!(filters.query)),
+        ("ignore_case", json!(filters.ignore_case)),
+        ("audio", json!(filters.audio)),
+        ("video", json!(filters.video)),
         (
             "randomness",
-            randomness_description(settings, &sampler).into(),
+            json!(randomness_description(settings, &sampler)),
         ),
-        ("layout", preset_text(rows, cols).into()),
-        ("rolled", local_time(now).into()),
-        ("pool_size", pool.len().into()),
+        ("layout", json!(preset_text(rows, cols))),
+        ("rolled", json!(local_time(now))),
+        ("pool_size", json!(pool)),
     ];
-    let info = info
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), value))
-        .collect();
-    Ok(Some(Roll {
-        picks,
-        info,
-        sampler,
-    }))
+    let batch = Batch {
+        paths: picks.iter().map(|item| item.path.to_string()).collect(),
+        rows,
+        cols,
+        info: info
+            .map(|(key, value)| (key.to_owned(), value))
+            .into_iter()
+            .collect(),
+    };
+    tracing::info!(pool, picks = picks.len(), rows, cols, "rolled");
+    Ok(Some(Roll { picks, batch }))
 }
 
 /// `YYYY-mm-dd HH:MM:SS` in the local time zone.
@@ -248,15 +196,9 @@ fn feed_key(seed: &str, cycle: u64, id: i64) -> FeedKey {
 
 impl FeedOrder {
     #[must_use]
-    pub fn new(pool: Vec<MediaItem>, seed: impl Into<String>) -> Self {
-        Self::shared(pool.into(), seed)
-    }
-
-    /// Like [`FeedOrder::new`], for a pool that is also used elsewhere.
-    #[must_use]
-    pub fn shared(pool: Arc<[MediaItem]>, seed: impl Into<String>) -> Self {
+    pub fn new(pool: impl Into<Arc<[MediaItem]>>, seed: impl Into<String>) -> Self {
         Self {
-            pool,
+            pool: pool.into(),
             seed: seed.into(),
             sorted: None,
         }
@@ -267,13 +209,8 @@ impl FeedOrder {
         &self.pool
     }
 
-    #[must_use]
-    pub fn seed(&self) -> &str {
-        &self.seed
-    }
-
     /// Continues the same shuffle over a changed pool.
-    pub fn set_pool(&mut self, pool: Vec<MediaItem>) {
+    pub fn set_pool(&mut self, pool: impl Into<Arc<[MediaItem]>>) {
         self.pool = pool.into();
         self.sorted = None;
     }

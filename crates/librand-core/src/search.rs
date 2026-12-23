@@ -1,6 +1,9 @@
-//! Search queries over titles and paths.
+//! Search queries over titles and paths, and the filters they are part of.
+
+use std::sync::Arc;
 
 use crate::compat::is_space;
+use crate::library::{Kind, Library, LibraryError, MediaItem};
 
 /// Whether upper and lower case matter in a search.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -60,5 +63,75 @@ impl Query {
         self.groups
             .iter()
             .any(|terms| terms.iter().all(|term| hay.contains(term.as_str())))
+    }
+}
+
+/// Which items take part in a roll or a feed.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Filters {
+    pub query: String,
+    pub ignore_case: bool,
+    pub audio: bool,
+    pub video: bool,
+}
+
+impl Default for Filters {
+    fn default() -> Self {
+        Self {
+            query: String::new(),
+            ignore_case: true,
+            audio: true,
+            video: true,
+        }
+    }
+}
+
+impl Filters {
+    #[must_use]
+    pub fn kinds(&self) -> Vec<Kind> {
+        let wanted = |kind: &Kind| match kind {
+            Kind::Video => self.video,
+            Kind::Audio => self.audio,
+        };
+        Kind::ALL.into_iter().filter(wanted).collect()
+    }
+
+    fn parsed_query(&self) -> Query {
+        let case = if self.ignore_case {
+            Case::Ignore
+        } else {
+            Case::Match
+        };
+        Query::parse(&self.query, case)
+    }
+
+    /// The `items` these filters let through.
+    pub fn select<'a>(&self, items: &'a [MediaItem]) -> impl Iterator<Item = &'a MediaItem> {
+        let (kinds, query) = (self.kinds(), self.parsed_query());
+        items.iter().filter(move |item| {
+            kinds.contains(&item.kind) && query.matches(&item.title, &item.path)
+        })
+    }
+
+    /// The library items these filters let through.
+    pub fn pool(&self, library: &Library) -> Result<Arc<[MediaItem]>, LibraryError> {
+        let items = library.items()?;
+        if self.parsed_query().is_empty() && self.kinds().len() == Kind::ALL.len() {
+            return Ok(items);
+        }
+        Ok(self.select(&items).cloned().collect())
+    }
+
+    /// How many library items these filters let through.
+    pub fn count(&self, library: &Library) -> Result<u64, LibraryError> {
+        if self.parsed_query().is_empty() {
+            let counts = library.kind_counts()?;
+            return Ok(self
+                .kinds()
+                .iter()
+                .filter_map(|kind| counts.get(kind))
+                .sum());
+        }
+        Ok(self.select(&library.items()?).count() as u64)
     }
 }

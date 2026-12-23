@@ -14,10 +14,12 @@ use tokio::sync::Semaphore;
 
 use crate::auth::Signer;
 use crate::config::Config;
+use crate::feeds::Feeds;
 use crate::paths::MediaRoot;
-use crate::pools::{KEEP_IDLE, Pools};
 
 const CHECK_EVERY: Duration = Duration::from_secs(15);
+/// The library's items and shuffles leave the memory when nobody asked for this long.
+const KEEP_IDLE: Duration = Duration::from_secs(10 * 60);
 /// Login attempts examined at the same time. A wrong one takes a second, so this is also
 /// how many passwords can be tried per second.
 const LOGIN_SLOTS: usize = 40;
@@ -33,7 +35,7 @@ pub struct App {
     pub thumbs: Arc<Thumbnails>,
     pub preparer: Arc<Preparer>,
     pub scanner: Scanner,
-    pub pools: Pools,
+    pub feeds: Feeds,
     started: f64,
 }
 
@@ -66,7 +68,7 @@ impl App {
                 },
             )
         };
-        let pools = Pools::new(Arc::clone(&library));
+        let feeds = Feeds::new(Arc::clone(&library));
         Ok(Self {
             signer: Signer::new(&config.secret, &config.password)?,
             auth_required: !config.password.is_empty(),
@@ -78,7 +80,7 @@ impl App {
             thumbs,
             preparer,
             scanner,
-            pools,
+            feeds,
             started: unix_now(),
         })
     }
@@ -92,7 +94,10 @@ impl App {
     pub fn start(&self) -> anyhow::Result<()> {
         let root = self.root.path();
         tracing::info!(root = %root.display(), exists = root.is_dir(), "media root");
-        let (items, rolls) = (self.library.total_count()?, self.history.lock().count());
+        let (items, rolls) = (
+            self.library.total_count()?,
+            self.history.lock().batches().len(),
+        );
         tracing::info!(items, rolls, "library");
         if self.settings.flag("rescan_on_start") && !self.folders().is_empty() {
             self.scanner.start();
@@ -107,7 +112,8 @@ impl App {
     pub async fn look_after(self: Arc<Self>) {
         loop {
             tokio::time::sleep(CHECK_EVERY).await;
-            if self.pools.forget_if_idle(KEEP_IDLE) {
+            if self.library.forget_if_idle(KEEP_IDLE) {
+                self.feeds.forget();
                 // The allocator only hands freed memory back while it is being used.
                 mimalloc::collect(true);
             }
@@ -115,7 +121,7 @@ impl App {
             if interval <= 0 || self.folders().is_empty() || self.scanner.running() {
                 continue;
             }
-            let last = self.scanner.last_finished().unwrap_or(self.started);
+            let last = self.scanner.status().last_finished.unwrap_or(self.started);
             if unix_now() - last >= interval as f64 {
                 tracing::info!(interval, "automatic rescan");
                 self.scanner.start();

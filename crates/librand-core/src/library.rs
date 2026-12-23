@@ -1,16 +1,17 @@
 //! The media index (`library.db`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::Mutex;
 use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ValueRef};
-use rusqlite::{Connection, OpenFlags, Row, ToSql, params, params_from_iter};
+use rusqlite::{Connection, OpenFlags, Params, Row, ToSql, params};
 use serde::Serialize;
+use serde_json::{Value, json};
 
 /// How long a statement waits for another process that holds the database.
 pub(crate) const BUSY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -42,11 +43,8 @@ WHERE media.size IS NOT excluded.size
    OR media.kind IS NOT excluded.kind
 ";
 
-const SELECT_ITEMS: &str =
-    "SELECT id, path, title, kind, size, mtime, last_picked, pick_count FROM media";
-
-/// Values per `IN (...)` list, well below SQLite's variable limit.
-const QUERY_CHUNK: usize = 400;
+/// What [`MediaItem::from_row`] reads. `json_each` has an `id` and a `path` as well.
+const COLUMNS: &str = "media.id, media.path, title, kind, size, mtime, last_picked, pick_count";
 
 /// What a media file is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
@@ -159,8 +157,16 @@ pub(crate) fn open_database(path: &Path) -> rusqlite::Result<Connection> {
 pub struct Library {
     writer: Mutex<Connection>,
     reader: Mutex<Connection>,
-    scanning: Mutex<()>,
+    /// All items, so that searches and rolls do not read a big library each time.
+    cache: Mutex<Option<Cache>>,
     version: AtomicU64,
+}
+
+#[derive(Debug)]
+struct Cache {
+    version: u64,
+    items: Arc<[MediaItem]>,
+    last_used: Instant,
 }
 
 impl Library {
@@ -180,7 +186,7 @@ impl Library {
         Ok(Self {
             writer: Mutex::new(writer),
             reader: Mutex::new(reader),
-            scanning: Mutex::new(()),
+            cache: Mutex::default(),
             version: AtomicU64::new(0),
         })
     }
@@ -195,6 +201,45 @@ impl Library {
         self.version.fetch_add(1, Ordering::AcqRel);
     }
 
+    /// Every item with its current pick statistics, in the order of their ids. They stay
+    /// in memory until [`Library::forget_if_idle`].
+    pub fn items(&self) -> Result<Arc<[MediaItem]>> {
+        // Held while reading, so that several threads read only once.
+        let mut cache = self.cache.lock();
+        // Asked before reading: a change meanwhile only means reading again next time.
+        let version = self.version();
+        if let Some(cache) = cache.as_mut().filter(|cache| cache.version == version) {
+            cache.last_used = Instant::now();
+            return Ok(Arc::clone(&cache.items));
+        }
+        *cache = None;
+        let items: Arc<[MediaItem]> = self.read_items()?.into();
+        *cache = Some(Cache {
+            version,
+            items: Arc::clone(&items),
+            last_used: Instant::now(),
+        });
+        Ok(items)
+    }
+
+    /// Frees the memory of [`Library::items`] when nobody asked for them for `idle`.
+    /// Returns whether there was anything to free.
+    pub fn forget_if_idle(&self, idle: Duration) -> bool {
+        let mut cache = self.cache.lock();
+        cache
+            .take_if(|cache| cache.last_used.elapsed() > idle)
+            .is_some()
+    }
+
+    /// Every item, straight from the database.
+    pub(crate) fn read_items(&self) -> Result<Vec<MediaItem>> {
+        let started = Instant::now();
+        let sql = format!("SELECT {COLUMNS} FROM media ORDER BY id");
+        let items = select(&self.reader.lock(), &sql, [])?;
+        tracing::debug!(count = items.len(), elapsed = ?started.elapsed(), "read all items");
+        Ok(items)
+    }
+
     /// Adds new files and updates those whose size, time or kind differ; pick statistics
     /// are kept. Returns the number of rows written.
     pub fn upsert_many(&self, files: &[FoundFile]) -> Result<usize> {
@@ -205,13 +250,10 @@ impl Library {
         let mut conn = self.writer.lock();
         let tx = conn.transaction()?;
         let mut changed = 0;
-        {
-            let mut stmt = tx.prepare_cached(UPSERT)?;
-            for file in files {
-                changed += stmt.execute(params![
-                    file.path, file.kind, file.title, file.size, file.mtime
-                ])?;
-            }
+        for file in files {
+            changed += tx.prepare_cached(UPSERT)?.execute(params![
+                file.path, file.kind, file.title, file.size, file.mtime
+            ])?;
         }
         tx.commit()?;
         if changed > 0 {
@@ -223,17 +265,26 @@ impl Library {
 
     /// Marks `ids` as picked at `now` (Unix seconds).
     pub fn record_picks(&self, ids: &[i64], now: f64) -> Result<()> {
+        // Held throughout: items read in between would count these picks twice.
+        let mut cache = self.cache.lock();
         let mut conn = self.writer.lock();
         let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare_cached(
+        for id in ids {
+            tx.prepare_cached(
                 "UPDATE media SET last_picked = ?, pick_count = pick_count + 1 WHERE id = ?",
-            )?;
-            for id in ids {
-                stmt.execute(params![now, id])?;
-            }
+            )?
+            .execute(params![now, id])?;
         }
         tx.commit()?;
+        if let Some(cache) = &mut *cache {
+            let items = Arc::make_mut(&mut cache.items);
+            for id in ids {
+                if let Ok(at) = items.binary_search_by_key(id, |item| item.id) {
+                    items[at].last_picked = now;
+                    items[at].pick_count += 1;
+                }
+            }
+        }
         tracing::debug!(count = ids.len(), "recorded picks");
         Ok(())
     }
@@ -243,7 +294,8 @@ impl Library {
         let mut conn = self.writer.lock();
         let tx = conn.transaction()?;
         for path in paths {
-            tx.execute("DELETE FROM media WHERE path = ?", [path.as_ref()])?;
+            tx.prepare_cached("DELETE FROM media WHERE path = ?")?
+                .execute([path.as_ref()])?;
         }
         tx.commit()?;
         self.bump();
@@ -253,24 +305,13 @@ impl Library {
 
     /// Forgets all pick statistics.
     pub fn reset_karma(&self) -> Result<()> {
+        let mut cache = self.cache.lock();
         self.writer
             .lock()
             .execute("UPDATE media SET last_picked = 0, pick_count = 0", [])?;
+        *cache = None;
         tracing::info!("karma reset");
         Ok(())
-    }
-
-    /// Starts collecting the paths seen by a scan. Waits while another scan is running.
-    pub fn begin_scan(&self) -> Result<SeenPaths<'_>> {
-        let guard = self.scanning.lock();
-        self.writer.lock().execute_batch(
-            "DROP TABLE IF EXISTS temp._scan_seen;
-             CREATE TEMP TABLE _scan_seen(p TEXT PRIMARY KEY);",
-        )?;
-        Ok(SeenPaths {
-            library: self,
-            _guard: guard,
-        })
     }
 
     pub fn total_count(&self) -> Result<u64> {
@@ -286,47 +327,24 @@ impl Library {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Every item of the given kinds.
-    pub fn pool(&self, kinds: &[Kind]) -> Result<Vec<MediaItem>> {
-        if kinds.is_empty() {
-            return Ok(Vec::new());
-        }
-        let started = Instant::now();
-        let items = select_items(&self.reader.lock(), "kind", kinds)?;
-        tracing::debug!(?kinds, count = items.len(), elapsed = ?started.elapsed(), "pool");
-        Ok(items)
-    }
-
     /// The items stored for `paths`, in that order; unknown paths are left out.
     pub fn items_for_paths(&self, paths: &[impl AsRef<str>]) -> Result<Vec<MediaItem>> {
         let paths: Vec<&str> = paths.iter().map(AsRef::as_ref).collect();
-        let items = select_items(&self.reader.lock(), "path", &paths)?;
-        let by_path: HashMap<&str, &MediaItem> =
-            items.iter().map(|item| (&*item.path, item)).collect();
-        Ok(paths
-            .iter()
-            .filter_map(|path| by_path.get(path).copied().cloned())
-            .collect())
+        self.look_up("path", &json!(paths))
     }
 
     /// The items with `ids`, in that order; unknown ids are left out.
     pub fn items_by_ids(&self, ids: &[i64]) -> Result<Vec<MediaItem>> {
-        let items = select_items(&self.reader.lock(), "id", ids)?;
-        let by_id: HashMap<i64, &MediaItem> = items.iter().map(|item| (item.id, item)).collect();
-        Ok(ids
-            .iter()
-            .filter_map(|id| by_id.get(id).copied().cloned())
-            .collect())
+        self.look_up("id", &json!(ids))
     }
 
-    /// Ids of the `limit` most recent picks with their rank, 0 being the latest.
-    pub fn recent_pick_ranks(&self, limit: u32) -> Result<HashMap<i64, u32>> {
-        let conn = self.reader.lock();
-        let mut stmt = conn.prepare_cached(
-            "SELECT id FROM media WHERE last_picked > 0 ORDER BY last_picked DESC LIMIT ?",
-        )?;
-        let ids = stmt.query_map([limit], |row| row.get(0))?;
-        ids.zip(0..).map(|(id, rank)| Ok((id?, rank))).collect()
+    /// The items whose `column` is in the JSON list `wanted`, in the order of the list.
+    fn look_up(&self, column: &str, wanted: &Value) -> Result<Vec<MediaItem>> {
+        let sql = format!(
+            "SELECT {COLUMNS} FROM json_each(?) AS wanted
+             CROSS JOIN media ON media.{column} = wanted.value ORDER BY wanted.key"
+        );
+        Ok(select(&self.reader.lock(), &sql, [wanted.to_string()])?)
     }
 }
 
@@ -334,64 +352,8 @@ fn count(row: &Row<'_>, column: usize) -> rusqlite::Result<u64> {
     row.get(column).map(i64::unsigned_abs)
 }
 
-fn select_items(
-    conn: &Connection,
-    column: &str,
-    values: &[impl ToSql],
-) -> rusqlite::Result<Vec<MediaItem>> {
-    let mut items = Vec::new();
-    for chunk in values.chunks(QUERY_CHUNK) {
-        let marks = vec!["?"; chunk.len()].join(",");
-        let mut stmt = conn.prepare(&format!("{SELECT_ITEMS} WHERE {column} IN ({marks})"))?;
-        for item in stmt.query_map(params_from_iter(chunk), MediaItem::from_row)? {
-            items.push(item?);
-        }
-    }
-    Ok(items)
-}
-
-/// The paths a running scan has seen. Dropping it without [`SeenPaths::remove_unseen`]
-/// leaves the index as it is.
-#[derive(Debug)]
-pub struct SeenPaths<'a> {
-    library: &'a Library,
-    _guard: MutexGuard<'a, ()>,
-}
-
-impl SeenPaths<'_> {
-    pub fn mark(&self, paths: &[String]) -> Result<()> {
-        let mut conn = self.library.writer.lock();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt =
-                tx.prepare_cached("INSERT OR IGNORE INTO temp._scan_seen(p) VALUES (?)")?;
-            for path in paths {
-                stmt.execute([path])?;
-            }
-        }
-        tx.commit()?;
-        Ok(())
-    }
-
-    /// Drops every indexed file that was not marked. Returns how many were removed.
-    pub fn remove_unseen(self) -> Result<usize> {
-        let removed = self.library.writer.lock().execute(
-            "DELETE FROM media WHERE path NOT IN (SELECT p FROM temp._scan_seen)",
-            [],
-        )?;
-        if removed > 0 {
-            self.library.bump();
-        }
-        tracing::debug!(removed, "dropped stale entries");
-        Ok(removed)
-    }
-}
-
-impl Drop for SeenPaths<'_> {
-    fn drop(&mut self) {
-        let conn = self.library.writer.lock();
-        if let Err(error) = conn.execute_batch("DROP TABLE IF EXISTS temp._scan_seen") {
-            tracing::warn!(%error, "could not discard the scan's path list");
-        }
-    }
+fn select(conn: &Connection, sql: &str, params: impl Params) -> rusqlite::Result<Vec<MediaItem>> {
+    conn.prepare_cached(sql)?
+        .query_map(params, MediaItem::from_row)?
+        .collect()
 }

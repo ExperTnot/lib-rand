@@ -7,6 +7,7 @@ mod auth;
 mod body;
 mod config;
 mod error;
+mod feeds;
 mod files;
 mod health;
 mod item;
@@ -14,7 +15,7 @@ mod library;
 mod logging;
 mod media;
 mod paths;
-mod pools;
+
 #[cfg(target_os = "linux")]
 mod privileges;
 mod rolls;

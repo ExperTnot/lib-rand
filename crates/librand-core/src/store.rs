@@ -4,8 +4,9 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use parking_lot::{ReentrantMutex, ReentrantMutexGuard, RwLock};
-use serde_json::{Map, Value};
+use parking_lot::{RwLock, RwLockUpgradableReadGuard};
+use serde::Serialize;
+use serde_json::{Map, Value, json};
 
 use crate::compat::{JsonStyle, is_truthy, same_value, to_float, to_int, to_json};
 use crate::constants::{GRID_PRESETS, MAX_HISTORY_BATCHES, default_settings};
@@ -56,21 +57,25 @@ fn load_json(path: &Path) -> Option<Value> {
 #[derive(Debug)]
 pub struct SettingsStore {
     path: PathBuf,
+    /// Writers hold an upgradable lock until the file is written; readers need not wait.
     values: RwLock<Map<String, Value>>,
-    lock: ReentrantMutex<()>,
 }
+
+type Values<'a> = RwLockUpgradableReadGuard<'a, Map<String, Value>>;
 
 impl SettingsStore {
     /// Loads the file on top of the defaults; a missing or damaged file counts as empty.
     #[must_use]
     pub fn open(path: impl Into<PathBuf>) -> Self {
-        let store = Self {
-            path: path.into(),
-            values: RwLock::default(),
-            lock: ReentrantMutex::new(()),
-        };
-        store.load();
-        store
+        let path = path.into();
+        let mut values = default_settings();
+        if let Some(Value::Object(stored)) = load_json(&path) {
+            values.extend(stored);
+        }
+        Self {
+            path,
+            values: RwLock::new(values),
+        }
     }
 
     #[must_use]
@@ -78,29 +83,13 @@ impl SettingsStore {
         &self.path
     }
 
-    /// Hold this to read, change and write back a value (such as a list) without losing
-    /// another thread's update. The same thread may keep using the store meanwhile.
-    pub fn lock(&self) -> ReentrantMutexGuard<'_, ()> {
-        self.lock.lock()
-    }
-
-    /// Reads the file again.
-    pub fn load(&self) {
-        let _guard = self.lock.lock();
-        let mut values = default_settings();
-        if let Some(Value::Object(stored)) = load_json(&self.path) {
-            values.extend(stored);
-        }
-        *self.values.write() = values;
-    }
-
     /// Writes the file. A failure is logged; the values stay in effect.
     pub fn save(&self) {
-        let _guard = self.lock.lock();
-        let text = to_json(
-            &Value::Object(self.values.read().clone()),
-            JsonStyle::Pretty,
-        );
+        self.write(&self.values.upgradable_read());
+    }
+
+    fn write(&self, values: &Values<'_>) {
+        let text = to_json(&json!(**values), JsonStyle::Pretty);
         if let Err(error) = atomic_write(&self.path, text.as_bytes()) {
             tracing::warn!(path = %self.path.display(), %error, "could not save settings");
         }
@@ -151,14 +140,20 @@ impl SettingsStore {
     /// A list of texts, such as `paths`; anything else in it is left out.
     #[must_use]
     pub fn texts(&self, key: &str) -> Vec<String> {
-        match self.set_value(key) {
-            Some(Value::Array(items)) => items
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_owned)
-                .collect(),
-            _ => Vec::new(),
-        }
+        texts(self.values.read().get(key))
+    }
+
+    /// Changes a list of texts, unless `change` fails; nothing else can change it meanwhile.
+    pub fn update_texts<E>(
+        &self,
+        key: &str,
+        change: impl FnOnce(&mut Vec<String>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut values = self.values.upgradable_read();
+        let mut list = texts(values.get(key));
+        change(&mut list)?;
+        self.change(&mut values, [(key.to_owned(), list.into())]);
+        Ok(())
     }
 
     fn set_value(&self, key: &str) -> Option<Value> {
@@ -172,10 +167,16 @@ impl SettingsStore {
 
     /// Changes several settings with one disk write. Returns the keys that were different.
     pub fn set_many(&self, new: impl IntoIterator<Item = (String, Value)>) -> Vec<String> {
-        let _guard = self.lock.lock();
+        self.change(&mut self.values.upgradable_read(), new)
+    }
+
+    fn change(
+        &self,
+        values: &mut Values<'_>,
+        new: impl IntoIterator<Item = (String, Value)>,
+    ) -> Vec<String> {
         let mut changed = Vec::new();
-        {
-            let mut values = self.values.write();
+        values.with_upgraded(|values| {
             for (key, value) in new {
                 if same_value(values.get(&key).unwrap_or(&Value::Null), &value) {
                     continue;
@@ -184,12 +185,17 @@ impl SettingsStore {
                 values.insert(key.clone(), value);
                 changed.push(key);
             }
-        }
+        });
         if !changed.is_empty() {
-            self.save();
+            self.write(values);
         }
         changed
     }
+}
+
+fn texts(value: Option<&Value>) -> Vec<String> {
+    let items = value.and_then(Value::as_array).into_iter().flatten();
+    items.filter_map(Value::as_str).map(str::to_owned).collect()
 }
 
 fn shown(key: &str, value: &Value) -> String {
@@ -204,7 +210,7 @@ fn shown(key: &str, value: &Value) -> String {
 }
 
 /// One roll: the files it showed, its layout and how it was made.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Batch {
     pub paths: Vec<String>,
     pub rows: u32,
@@ -236,15 +242,6 @@ impl Batch {
             info: info.clone(),
         })
     }
-
-    fn to_value(&self) -> Value {
-        let mut map = Map::new();
-        map.insert("paths".to_owned(), self.paths.clone().into());
-        map.insert("rows".to_owned(), self.rows.into());
-        map.insert("cols".to_owned(), self.cols.into());
-        map.insert("info".to_owned(), Value::Object(self.info.clone()));
-        Value::Object(map)
-    }
 }
 
 fn path_text(value: &Value) -> String {
@@ -268,32 +265,23 @@ impl History {
     /// Loads the file; damaged entries are dropped, a missing or damaged file is empty.
     #[must_use]
     pub fn open(path: impl Into<PathBuf>) -> Self {
-        let mut history = Self {
-            path: path.into(),
-            batches: Vec::new(),
-        };
-        history.load();
-        history
-    }
-
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.path
+        let path = path.into();
+        let data = load_json(&path);
+        let raw = data
+            .as_ref()
+            .and_then(|data| data.get("batches")?.as_array());
+        let raw = raw.map_or(&[][..], Vec::as_slice);
+        let batches: Vec<Batch> = raw.iter().filter_map(Batch::parse).collect();
+        let dropped = raw.len() - batches.len();
+        if dropped > 0 {
+            tracing::warn!(dropped, "ignored invalid history entries");
+        }
+        Self { path, batches }
     }
 
     #[must_use]
     pub fn batches(&self) -> &[Batch] {
         &self.batches
-    }
-
-    #[must_use]
-    pub fn count(&self) -> usize {
-        self.batches.len()
-    }
-
-    #[must_use]
-    pub fn batch(&self, index: usize) -> Option<&Batch> {
-        self.batches.get(index)
     }
 
     /// Adds a roll and returns its index. The oldest rolls beyond
@@ -341,31 +329,9 @@ impl History {
         Ok(true)
     }
 
-    /// Reads the file again.
-    pub fn load(&mut self) {
-        self.batches.clear();
-        let data = load_json(&self.path);
-        let Some(raw) = data
-            .as_ref()
-            .and_then(|data| data.get("batches")?.as_array())
-        else {
-            return;
-        };
-        self.batches = raw.iter().filter_map(Batch::parse).collect();
-        let dropped = raw.len() - self.batches.len();
-        if dropped > 0 {
-            tracing::warn!(dropped, "ignored invalid history entries");
-        }
-    }
-
-    pub fn save(&self) -> Result<(), StoreError> {
-        let mut data = Map::new();
-        data.insert("version".to_owned(), 2.into());
-        data.insert(
-            "batches".to_owned(),
-            self.batches.iter().map(Batch::to_value).collect(),
-        );
-        let text = to_json(&Value::Object(data), JsonStyle::Ascii);
+    fn save(&self) -> Result<(), StoreError> {
+        let data = json!({ "version": 2, "batches": self.batches });
+        let text = to_json(&data, JsonStyle::Ascii);
         atomic_write(&self.path, text.as_bytes()).map_err(|source| StoreError {
             path: self.path.clone(),
             source,

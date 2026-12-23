@@ -172,7 +172,7 @@ fn searches() {
 fn feed_pages() {
     for feed in rows("feeds") {
         let ids: Vec<i64> = read(&feed["ids"]);
-        let pool = ids.into_iter().map(|id| item(id, 0.0, 0)).collect();
+        let pool: Vec<MediaItem> = ids.into_iter().map(|id| item(id, 0.0, 0)).collect();
         let mut order = FeedOrder::new(pool, feed["seed"].as_str().unwrap());
         let cycle = read(&feed["cycle"]);
         let pages = feed["pages"].as_array().unwrap();
@@ -270,7 +270,7 @@ fn pool_windows_and_descriptions() {
             .or_insert_with(|| library_of(folder.path(), total));
         settings.set_many(default_settings());
         settings.set_many(read::<Map<String, Value>>(&case["settings"]));
-        let sampler = make_sampler(&settings, library).unwrap();
+        let sampler = make_sampler(&settings, &library.items().unwrap());
         assert_eq!(json!(sampler.pool_window), case["window"], "{case}");
         assert_eq!(
             json!(randomness_description(&settings, &sampler)),
@@ -372,7 +372,7 @@ fn history_files() {
     for case in cases["documents"].as_array().unwrap() {
         write_before(&path, &case["before"]);
         let mut history = History::open(&path);
-        assert_eq!(json!(history.count()), case["loaded"], "{case}");
+        assert_eq!(json!(history.batches().len()), case["loaded"], "{case}");
         history
             .append(batch(
                 &["/new ü"],
@@ -390,12 +390,12 @@ fn history_files() {
         .collect();
     fs::write(&path, json!({"version": 2, "batches": many}).to_string()).unwrap();
     let mut history = History::open(&path);
-    let loaded = history.count();
+    let loaded = history.batches().len();
     let index = history
         .append(batch(&["/last"], (1, 1), json!({"n": "last"})))
         .unwrap();
     assert_eq!(
-        json!([loaded, index, history.batch(0).unwrap().info["n"]]),
+        json!([loaded, index, history.batches()[0].info["n"]]),
         cases["limit"]
     );
 }

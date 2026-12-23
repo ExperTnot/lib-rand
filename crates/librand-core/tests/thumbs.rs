@@ -400,7 +400,7 @@ fn scanned_items(folder: &Path, media: &Path) -> Vec<MediaItem> {
         &|| false,
     )
     .unwrap();
-    library.pool(&Kind::ALL).unwrap()
+    library.items().unwrap().to_vec()
 }
 
 #[test]

@@ -22,10 +22,10 @@ pub mod thumbs;
 pub use karma::{KarmaMode, KarmicSampler};
 pub use library::{Kind, Library, LibraryError, MediaItem};
 pub use preparer::{PrepareState, Preparer};
-pub use roll::{FeedOrder, FeedPage, Filters, Roll};
+pub use roll::{FeedOrder, FeedPage, Roll};
 pub use scan::{ScanOutcome, run_scan};
 pub use scanner::{ScanEvent, ScanStatus, Scanner};
-pub use search::{Case, Query};
+pub use search::{Case, Filters, Query};
 pub use store::{Batch, History, SettingsStore, StoreError};
 pub use thumbs::{
     Priority, RatioStore, ThumbError, ThumbOptions, ThumbOutcome, Thumbnails, Ticket,

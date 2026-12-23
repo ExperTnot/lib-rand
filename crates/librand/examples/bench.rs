@@ -87,9 +87,9 @@ fn fill(media: &Path, copies: usize, places: &Args) -> Step {
     let folder = media.to_string_lossy().into_owned();
     let library = &data.backend.library;
     run_scan(library, std::slice::from_ref(&folder), &|_| {}, &|| false)?;
-    let items = library.pool(&[Kind::Video, Kind::Audio])?;
+    let items = library.items()?;
     let mut folders = vec![folder.clone()];
-    for item in &items {
+    for item in items.iter() {
         let ThumbOutcome::Ready(thumb) = data.thumbs.wait_for(item, Priority::Now) else {
             println!("no thumbnail for {}", item.path);
             continue;

@@ -8,7 +8,7 @@ use std::time::Duration;
 use parking_lot::{Condvar, Mutex};
 use serde::Serialize;
 
-use crate::library::{Kind, Library};
+use crate::library::Library;
 use crate::store::SettingsStore;
 use crate::thumbs::{Priority, ThumbOutcome, Thumbnails};
 
@@ -171,7 +171,7 @@ impl Shared {
     }
 
     fn pass(&self) -> PassResult {
-        let items = self.library.pool(&Kind::ALL)?;
+        let items = self.library.items()?;
         let mut made = 0;
         for batch in items.chunks(BATCH) {
             let shapes = self.thumbs.ratios_for(batch)?;

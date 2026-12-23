@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use librand_core::{Batch, Filters, MediaItem, roll as rolling, unix_now};
+use librand_core::{Filters, MediaItem, roll as rolling, unix_now};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -37,17 +37,14 @@ pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>)
         // Rolls and karma resets happen one after the other, each knowing the last one's
         // picks.
         let mut history = app.history.lock();
-        let pool = app.pools.filtered(&filters)?;
         let side = |key| settings::current(&app.settings, key);
-        let (rows, cols) = rolling::valid_preset(&side("grid_rows"), &side("grid_cols"));
-        let now = unix_now();
+        let preset = rolling::valid_preset(&side("grid_rows"), &side("grid_cols"));
         let rolled = rolling::roll(
             &app.library,
             &app.settings,
-            &pool,
-            (rows, cols),
             &filters,
-            now,
+            preset,
+            unix_now(),
             &mut rand::rng(),
         )?;
         let Some(rolled) = rolled else {
@@ -58,16 +55,8 @@ pub async fn roll(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>)
             };
             return Err(ApiError::refused(StatusCode::CONFLICT, detail));
         };
-        app.pools.picked(&rolled.picks, now);
-        let count = rolled.picks.len();
-        let index = history.append(Batch {
-            paths: rolled.picks.iter().map(|i| i.path.to_string()).collect(),
-            rows,
-            cols,
-            info: rolled.info,
-        })?;
-        tracing::info!(roll = index + 1, pool = pool.len(), picks = count, "rolled");
-        Ok(json!({ "index": index, "count": count }))
+        let index = history.append(rolled.batch)?;
+        Ok(json!({ "index": index, "count": rolled.picks.len() }))
     })
     .await
 }
@@ -78,14 +67,15 @@ pub async fn get_roll(State(app): State<Arc<App>>, Path(index): Path<String>) ->
     reply(move || {
         let (index, count, batch) = {
             let history = app.history.lock();
-            let count = history.count();
+            let batches = history.batches();
+            let count = batches.len();
             let index = match usize::try_from(index.unsigned_abs()) {
                 Ok(back) if index < 0 => count.checked_sub(back),
                 Ok(index) => Some(index),
                 Err(_) => None,
             };
             index
-                .and_then(|index| Some((index, count, history.batch(index)?.clone())))
+                .and_then(|index| Some((index, count, batches.get(index)?.clone())))
                 .ok_or_else(|| ApiError::missing("No such roll"))?
         };
         let items = app.library.items_for_paths(&batch.paths)?;
@@ -116,7 +106,6 @@ pub async fn reset_karma(State(app): State<Arc<App>>) -> Reply {
     reply(move || {
         let _rolls = app.history.lock();
         app.library.reset_karma()?;
-        app.pools.forget();
         Ok(done())
     })
     .await
@@ -206,7 +195,7 @@ pub async fn feed(State(app): State<Arc<App>>, Body(body): Body<FeedBody>) -> Re
     some_kind(&filters)?;
 
     reply(move || {
-        let (page, ahead, pool) = app.pools.with_feed(body.seed, filters, |order| {
+        let (page, ahead, pool) = app.feeds.with(body.seed, filters, |order| {
             let page = order.page(cycle, body.after.as_deref(), limit);
             let ahead = match page.items.last() {
                 Some((key, _)) if page.more => order.page(cycle, Some(key), FEED_LOOKAHEAD).items,

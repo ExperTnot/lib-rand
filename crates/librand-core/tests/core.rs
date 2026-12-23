@@ -9,13 +9,13 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
 
-use librand_core::layout::{CARD_ASPECTS, Masonry, Placed, feed_columns, fit_grid};
+use librand_core::layout::{CARD_ASPECTS, fit_grid};
 use librand_core::library::FoundFile;
-use librand_core::media::{jpeg_size, scale_filter};
-use librand_core::roll::{filter_items, preset_text, roll};
+use librand_core::media::jpeg_size;
+use librand_core::roll::{make_sampler, preset_text, roll};
 use librand_core::{
-    Batch, Case, FeedOrder, Filters, History, KarmaMode, KarmicSampler, Kind, Library, MediaItem,
-    Query, ScanEvent, ScanOutcome, Scanner, SettingsStore, run_scan,
+    Batch, FeedOrder, Filters, History, KarmaMode, KarmicSampler, Kind, Library, MediaItem, Roll,
+    ScanEvent, ScanOutcome, Scanner, SettingsStore, run_scan,
 };
 use rand::SeedableRng;
 use rand::rngs::StdRng;
@@ -58,16 +58,6 @@ fn scan(library: &Library, roots: &[&Path]) -> ScanOutcome {
 }
 
 #[test]
-fn parse_and_match() {
-    let query = Query::parse("summer 2023 | winter", Case::Match);
-    assert_eq!(query.groups(), [vec!["summer", "2023"], vec!["winter"]]);
-    assert!(Query::parse("summer 2023 | winter", Case::Ignore).matches("Summer 2023", "/x"));
-    assert!(!query.matches("Summer 2023", "/x"));
-    assert!(query.matches("x", "/winter/x"));
-    assert!(Query::parse("", Case::Ignore).matches("anything", "/x"));
-}
-
-#[test]
 fn sampler_never_repeats_within_a_roll() {
     let items: Vec<MediaItem> = (0..20).map(item).collect();
     let sampler = KarmicSampler::new(KarmaMode::Pool, 6.0, 50);
@@ -88,7 +78,7 @@ fn sampler_never_repeats_within_a_roll() {
     );
     assert!(
         sampler
-            .sample(&[], 3, 0.0, &mut StdRng::seed_from_u64(1))
+            .sample(&[] as &[MediaItem], 3, 0.0, &mut StdRng::seed_from_u64(1))
             .is_empty()
     );
 }
@@ -174,7 +164,7 @@ fn rescans_keep_karma_and_update_changed_files() {
     let library = Library::open(folder.path().join("lib.db")).unwrap();
     scan(&library, &[&media]);
     let ids: Vec<i64> = library
-        .pool(&Kind::ALL)
+        .items()
         .unwrap()
         .iter()
         .map(|item| item.id)
@@ -185,9 +175,90 @@ fn rescans_keep_karma_and_update_changed_files() {
     for item in library.items_by_ids(&ids).unwrap() {
         assert_eq!((item.last_picked, item.pick_count), (1234.5, 1));
     }
-    assert_eq!(library.recent_pick_ranks(2).unwrap().len(), 2);
     library.reset_karma().unwrap();
-    assert!(library.recent_pick_ranks(9).unwrap().is_empty());
+    let items = library.items().unwrap();
+    assert!(
+        items
+            .iter()
+            .all(|i| i.last_picked == 0.0 && i.pick_count == 0)
+    );
+}
+
+/// Whatever happens, the items in memory are those in the database.
+#[test]
+fn memory_and_database_agree() {
+    let folder = tempfile::tempdir().unwrap();
+    let library = Library::open(folder.path().join("lib.db")).unwrap();
+    let found = |name: &str, kind| FoundFile {
+        path: format!("/m/{name}"),
+        kind,
+        title: name.to_owned(),
+        size: 1,
+        mtime: 1.0,
+    };
+    let check = |count: usize| {
+        let items = library.items().unwrap();
+        let ids: Vec<i64> = items.iter().map(|item| item.id).collect();
+        assert_eq!(library.items_by_ids(&ids).unwrap(), *items);
+        assert_eq!(items.len(), count);
+        assert_eq!(library.total_count().unwrap(), count as u64);
+    };
+    check(0);
+    let files = ["a", "b", "c"].map(|name| found(name, Kind::Video));
+    library.upsert_many(&files).unwrap();
+    check(3);
+    let before = library.items().unwrap();
+    for (now, ids) in [(10.0, &[1][..]), (20.0, &[2, 3]), (30.0, &[1, 99])] {
+        library.record_picks(ids, now).unwrap();
+        check(3);
+    }
+    assert_eq!(before[0].pick_count, 0, "a list handed out stays as it is");
+    library.reset_karma().unwrap();
+    check(3);
+    library.remove_paths(&["/m/b"]).unwrap();
+    check(2);
+    library.upsert_many(&[found("song", Kind::Audio)]).unwrap();
+
+    assert!(!library.forget_if_idle(Duration::from_secs(60)));
+    assert!(library.forget_if_idle(Duration::ZERO));
+    assert!(!library.forget_if_idle(Duration::ZERO));
+    library.record_picks(&[1], 40.0).unwrap();
+    check(3);
+
+    let select = |query: &str, audio, video| Filters {
+        query: query.to_owned(),
+        audio,
+        video,
+        ..Filters::default()
+    };
+    for (filters, expected) in [
+        (select("", false, true), 2),
+        (select("", true, true), 3),
+        (select("", false, false), 0),
+        (select("SO | a", true, true), 2),
+        (select("SO | a", false, true), 1),
+    ] {
+        assert_eq!(filters.count(&library).unwrap(), expected);
+        assert_eq!(filters.pool(&library).unwrap().len() as u64, expected);
+    }
+}
+
+#[test]
+fn a_file_below_two_roots_counts_twice_but_is_written_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let media = folder.path().join("media");
+    make_tree(&media);
+    let library = Library::open(folder.path().join("lib.db")).unwrap();
+    for changed in [4, 0] {
+        let outcome = scan(&library, &[&media, &media.join("a")]);
+        let expected = ScanOutcome {
+            processed: 6,
+            changed,
+            removed: 0,
+            total: Some(4),
+        };
+        assert_eq!(outcome, expected);
+    }
 }
 
 #[test]
@@ -261,7 +332,7 @@ fn links_are_followed_for_files_only() {
     let library = Library::open(folder.path().join("lib.db")).unwrap();
     let outcome = scan(&library, &[&media]);
     assert_eq!((outcome.processed, outcome.total), (1, Some(1)));
-    let items = library.pool(&Kind::ALL).unwrap();
+    let items = library.items().unwrap();
     assert_eq!((&*items[0].title, items[0].size), ("song link", 10));
 }
 
@@ -301,7 +372,7 @@ fn windows_links_are_followed_for_files_only() {
     let library = Library::open(folder.path().join("lib.db")).unwrap();
     let outcome = scan(&library, &[&media]);
     assert_eq!((outcome.processed, outcome.total), (1, Some(1)));
-    let items = library.pool(&Kind::ALL).unwrap();
+    let items = library.items().unwrap();
     assert_eq!((&*items[0].title, items[0].size), ("song link", 10));
 }
 
@@ -369,14 +440,13 @@ fn roll_records_picks_and_info() {
         query: "2023".to_owned(),
         ..Filters::default()
     };
-    let pool = filters.pool(&library).unwrap();
-    assert_eq!(pool.len(), 2);
     let mut rng = StdRng::seed_from_u64(3);
     let now = 1_734_567_890.75;
-    let rolled = roll(&library, &settings, &pool, (1, 2), &filters, now, &mut rng);
-    let rolled = rolled.unwrap().unwrap();
-    assert_eq!(rolled.picks.len(), 2);
-    let keys: Vec<&String> = rolled.info.keys().collect();
+    let rolled = roll(&library, &settings, &filters, (1, 2), now, &mut rng);
+    let Roll { picks, batch } = rolled.unwrap().unwrap();
+    assert_eq!((picks.len(), batch.rows, batch.cols), (2, 1, 2));
+    let info = &batch.info;
+    let keys: Vec<&String> = info.keys().collect();
     let expected = [
         "query",
         "ignore_case",
@@ -388,34 +458,41 @@ fn roll_records_picks_and_info() {
         "pool_size",
     ];
     assert_eq!(keys, expected);
-    assert_eq!(rolled.info["query"], "2023");
-    assert_eq!(rolled.info["layout"], *preset_text(1, 2));
-    assert_eq!(rolled.info["pool_size"], 2);
-    assert_eq!(
-        rolled.info["rolled"].as_str().unwrap().len(),
-        "2024-12-19 01:24:50".len()
-    );
-    assert!(rolled.info["rolled"].as_str().unwrap().ends_with(":50"));
-    let paths: Vec<&str> = rolled.picks.iter().map(|pick| &*pick.path).collect();
-    for item in library.items_for_paths(&paths).unwrap() {
+    assert_eq!(info["query"], "2023");
+    assert_eq!(info["layout"], *preset_text(1, 2));
+    assert_eq!(info["pool_size"], 2);
+    let time = info["rolled"].as_str().unwrap();
+    assert_eq!(time.len(), "2024-12-19 01:24:50".len());
+    assert!(time.ends_with(":50"));
+    assert!(picks.iter().map(|pick| &*pick.path).eq(&batch.paths));
+    for item in library.items_for_paths(&batch.paths).unwrap() {
         assert_eq!((item.pick_count, item.last_picked), (1, now));
     }
-    let nothing = roll(&library, &settings, &[], (1, 2), &filters, now, &mut rng).unwrap();
+    let filters = Filters {
+        audio: false,
+        video: false,
+        ..Filters::default()
+    };
+    let nothing = roll(&library, &settings, &filters, (1, 2), now, &mut rng).unwrap();
     assert!(nothing.is_none());
 }
 
+/// The latest picks come first; those of one roll in the order of their ids.
 #[test]
-fn filters_choose_kinds_and_text() {
-    let filters = Filters {
-        audio: false,
-        ..Filters::default()
-    };
-    assert_eq!(filters.kinds(), [Kind::Video]);
-    let items = vec![item(1), item(12), item(3)];
-    let found = filter_items(items, &Query::parse("T1", Case::Ignore));
+fn recent_picks_are_ranked() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(folder.path().join("s.json"));
+    settings.set("pool_window_unit", "count");
+    settings.set("pool_window_value", 3);
+    let picked = [(1, 5.0), (2, 0.0), (3, 9.0), (4, 5.0), (5, 1.0)];
+    let items = picked.map(|(id, last_picked)| MediaItem {
+        last_picked,
+        ..item(id)
+    });
+    let sampler = make_sampler(&settings, &items);
     assert_eq!(
-        found.iter().map(|item| item.id).collect::<Vec<_>>(),
-        [1, 12]
+        sampler.recent_ranks,
+        HashMap::from([(3, 0), (1, 1), (4, 2)])
     );
 }
 
@@ -437,22 +514,23 @@ fn settings_roundtrip() {
 }
 
 #[test]
-fn settings_lock_covers_read_modify_write() {
+fn lists_in_the_settings_lose_no_update() {
     let folder = tempfile::tempdir().unwrap();
     let settings = SettingsStore::open(folder.path().join("s.json"));
     thread::scope(|scope| {
         for n in 0..8 {
             let settings = &settings;
             scope.spawn(move || {
-                let _guard = settings.lock();
-                let mut paths = settings.texts("paths");
-                paths.push(format!("/{n}"));
-                assert!(settings.set("paths", paths));
+                let add = |paths: &mut Vec<String>| {
+                    paths.push(format!("/{n}"));
+                    if n == 7 { Err("refused") } else { Ok(()) }
+                };
+                assert_eq!(settings.update_texts("paths", add).is_ok(), n != 7);
             });
         }
     });
-    assert_eq!(settings.texts("paths").len(), 8);
-    assert_eq!(SettingsStore::open(settings.path()).texts("paths").len(), 8);
+    assert_eq!(settings.texts("paths").len(), 7);
+    assert_eq!(SettingsStore::open(settings.path()).texts("paths").len(), 7);
 }
 
 #[test]
@@ -472,20 +550,13 @@ fn history_roundtrip_and_validation() {
     assert!(!history.set_batch_layout(0, 3, 3).unwrap());
     assert!(!history.set_batch_layout(9, 3, 3).unwrap());
     let reloaded = History::open(&path);
-    assert_eq!((reloaded.count(), reloaded.batch(0).unwrap().rows), (1, 3));
+    assert_eq!(reloaded.batches(), history.batches());
+    assert_eq!(reloaded.batches()[0].rows, 3);
     assert!(history.clear().unwrap() && !history.clear().unwrap());
-    assert_eq!(History::open(&path).count(), 0);
+    assert!(History::open(&path).batches().is_empty());
     let bad = r#"{"batches": [{"paths": ["/a"], "rows": 7, "cols": 7, "info": {"x": 1}}]}"#;
     fs::write(&path, bad).unwrap();
-    assert_eq!(History::open(&path).count(), 0);
-}
-
-#[test]
-fn scale_filter_squares_pixels_then_fits_width() {
-    assert_eq!(
-        scale_filter(512),
-        "scale=trunc(iw*sar/2)*2:ih,setsar=1,scale='min(iw,512)':-2"
-    );
+    assert!(History::open(&path).batches().is_empty());
 }
 
 #[test]
@@ -540,34 +611,9 @@ fn a_grid_in_no_space_still_has_a_size() {
 }
 
 #[test]
-fn masonry_fills_the_shortest_column_and_caps_tall_cards() {
-    assert_eq!([390.0, 1280.0, 5000.0].map(feed_columns), [1, 4, 6]);
-    let mut masonry = Masonry::new(2, 300.0, 6.0, 500.0);
-    assert_eq!(
-        masonry.place(16.0 / 9.0),
-        Placed {
-            col: 0,
-            y: 0.0,
-            height: 168.75
-        }
-    );
-    assert_eq!(
-        masonry.place(1.0),
-        Placed {
-            col: 1,
-            y: 0.0,
-            height: 300.0
-        }
-    );
-    let third = masonry.place(16.0 / 9.0);
-    assert_eq!((third.col, third.y), (0, 174.75));
-    assert_eq!(masonry.place(0.2).height, 500.0);
-}
-
-#[test]
 fn feed_pages_by_key_and_survives_pool_changes() {
     let ids = |items: &[(String, MediaItem)]| items.iter().map(|(_, it)| it.id).collect::<Vec<_>>();
-    let mut order = FeedOrder::new((0..10).map(item).collect(), "seed");
+    let mut order = FeedOrder::new((0..10).map(item).collect::<Vec<_>>(), "seed");
     let first = order.page(0, None, 4);
     let cursor = first.items.last().unwrap().0.clone();
     let rest = order.page(0, Some(&cursor), 100);
@@ -579,7 +625,8 @@ fn feed_pages_by_key_and_survives_pool_changes() {
     assert_eq!(all.len(), 10);
     assert_eq!(all.iter().collect::<HashSet<_>>().len(), 10);
     let gone = rest.items[0].1.id;
-    order.set_pool((0..10).filter(|&id| id != gone).map(item).collect());
+    let left: Vec<MediaItem> = (0..10).filter(|&id| id != gone).map(item).collect();
+    order.set_pool(left);
     assert_eq!(
         ids(&order.page(0, Some(&cursor), 100).items),
         ids(&rest.items[1..])

@@ -33,7 +33,7 @@ pub async fn state(State(app): State<Arc<App>>) -> Reply {
             "folders": app.folders().iter().map(folder).collect::<Vec<_>>(),
             "total": app.library.total_count()?,
             "kinds": app.library.kind_counts()?,
-            "rolls": app.history.lock().count(),
+            "rolls": app.history.lock().batches().len(),
             "scan": app.scanner.status(),
             "ffmpeg": app.thumbs.tools().0.is_some(),
             "auth": app.auth_required,
@@ -95,7 +95,7 @@ impl From<FiltersBody> for Filters {
 pub async fn count(State(app): State<Arc<App>>, Body(filters): Body<FiltersBody>) -> Reply {
     let filters = Filters::from(filters);
     reply(move || {
-        let matched = app.pools.count(&filters)?;
+        let matched = filters.count(&app.library)?;
         Ok(json!({ "matched": matched, "total": app.library.total_count()? }))
     })
     .await
@@ -204,9 +204,7 @@ pub async fn add_folder(State(app): State<Arc<App>>, Body(body): Body<FolderBody
         let target = folder(&app, &body.path)?;
         let text = target.to_str().ok_or_else(|| refused(PathError::Invalid))?;
         let id = identity(&target);
-        {
-            let _guard = app.settings.lock();
-            let mut folders = app.folders();
+        app.settings.update_texts("paths", |folders| {
             if folders.iter().any(|known| identity(Path::new(known)) == id) {
                 return Err(ApiError::refused(
                     StatusCode::CONFLICT,
@@ -214,8 +212,8 @@ pub async fn add_folder(State(app): State<Arc<App>>, Body(body): Body<FolderBody
                 ));
             }
             folders.push(text.to_owned());
-            app.settings.set("paths", folders);
-        }
+            Ok(())
+        })?;
         tracing::info!(folder = text, "folder added");
         app.scanner.start();
         Ok(done())
@@ -227,9 +225,7 @@ pub async fn remove_folder(State(app): State<Arc<App>>, Body(body): Body<FolderB
     reply(move || {
         let wanted = app.root.resolve(&body.path).ok();
         let wanted = wanted.map(|target| identity(&target));
-        {
-            let _guard = app.settings.lock();
-            let mut folders = app.folders();
+        app.settings.update_texts("paths", |folders| {
             let before = folders.len();
             folders.retain(|folder| {
                 app.root.relative(folder) != body.path
@@ -238,8 +234,8 @@ pub async fn remove_folder(State(app): State<Arc<App>>, Body(body): Body<FolderB
             if folders.len() == before {
                 return Err(ApiError::missing("Folder is not in the library"));
             }
-            app.settings.set("paths", folders);
-        }
+            Ok(())
+        })?;
         tracing::info!(folder = body.path, "folder removed");
         app.scanner.start();
         Ok(done())
