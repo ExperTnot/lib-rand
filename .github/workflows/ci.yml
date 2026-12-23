@@ -4,8 +4,15 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+    paths-ignore: ["**.md"]
   pull_request:
+    paths-ignore: ["**.md"]
   workflow_dispatch:
+
+# A newer push replaces the run before it.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,7 +38,14 @@ jobs:
           libfontconfig-dev libfreetype-dev libasound2-dev
       # rust-toolchain.toml picks the version; this only installs it.
       - run: rustup show active-toolchain || rustup toolchain install
+      # Optimising the dependencies takes longer than the tests gain from it.
+      - shell: bash
+        run: |
+          mkdir -p ~/.cargo
+          printf '[profile.dev.package."*"]\nopt-level = 0\n' >> ~/.cargo/config.toml
       - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v1-rust
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
