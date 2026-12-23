@@ -1,5 +1,7 @@
 //! The server's requests, without a network where possible.
 
+mod edges;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,11 +53,19 @@ fn write(path: &Path, data: &[u8]) {
     fs::write(path, data).unwrap();
 }
 
-fn rig(password: &str, thumbs: ThumbOptions) -> Rig {
+fn folder() -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     for name in ["shows/ep 01.mp4", "shows/ep 02.mkv", "music/track.mp3"] {
         write(&dir.path().join("media").join(name), &[7; 1000]);
     }
+    dir
+}
+
+fn rig(password: &str, thumbs: ThumbOptions) -> Rig {
+    open(folder(), password, thumbs)
+}
+
+fn open(dir: TempDir, password: &str, thumbs: ThumbOptions) -> Rig {
     let config = Config {
         config_dir: dir.path().join("config"),
         media_root: dir.path().join("media"),
@@ -101,6 +111,8 @@ impl Rig {
             .method(method)
             .uri(path)
             .header("Content-Type", "application/json")
+            // Whatever a proxy says, it must not change the answer.
+            .header("X-Forwarded-Proto", "https")
             .body(body.to_string().into());
         self.send(request.unwrap()).await
     }
@@ -167,6 +179,10 @@ fn fake_ffmpeg() -> (ThumbOptions, Arc<Mutex<Vec<String>>>, Arc<AtomicBool>) {
 #[tokio::test]
 async fn a_session_with_the_page() {
     let rig = rig("", no_thumbs());
+    let open = rig.get("/api/auth").await.json();
+    assert_eq!(open, json!({"required": false, "ok": true}));
+    let login = rig.post("/api/login", json!({"password": "any"})).await;
+    assert!(login.status == StatusCode::OK && !login.headers.contains_key("set-cookie"));
     let dirs = rig.get("/api/browse").await.json()["dirs"].clone();
     assert_eq!(
         dirs[0],
@@ -197,6 +213,18 @@ async fn a_session_with_the_page() {
     let roll = rig.get("/api/history/-1").await.json();
     assert_eq!((&roll["rows"], &roll["cols"]), (&json!(1), &json!(1)));
     assert_eq!(roll["items"].as_array().unwrap().len(), 2);
+    let memory = json!({"layout_memory": "creation"});
+    rig.post("/api/settings", memory).await.json();
+    for batch in [0, 7, -1] {
+        let next = json!({"rows": 3, "cols": 4, "batch": batch});
+        let answer = rig.post("/api/layout", next).await.json();
+        assert_eq!(answer, json!({"ok": true, "memory": "creation"}));
+        assert_eq!(rig.get("/api/history/0").await.json(), roll);
+    }
+    assert_eq!(
+        rig.get("/api/state").await.json()["settings"]["grid_rows"],
+        3
+    );
 
     let item = format!("/api/media/{}", roll["items"][0]["id"]);
     rig.call(Method::DELETE, &item, json!({})).await.json();

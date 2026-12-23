@@ -213,4 +213,39 @@ mod tests {
         let given = Config::load(&options, &env(&[("LIBRAND_SECRET", "short")])).unwrap();
         assert_eq!(given.secret, "short");
     }
+
+    #[test]
+    fn a_stored_key_is_kept_or_replaced_and_options_beat_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        let (key, wrong) = (dir.path().join("secret.key"), dir.path().join("wrong"));
+        let options = Options {
+            config: Some(dir.path().into()),
+            media: Some("/right".into()),
+            ..Options::default()
+        };
+        let wrong_text = wrong.to_str().unwrap();
+        let load = |secret| {
+            let folders = ["LIBRAND_CONFIG", "LIBRAND_MEDIA_ROOT"].map(|name| (name, wrong_text));
+            let vars = [folders[0], folders[1], ("LIBRAND_SECRET", secret)];
+            Config::load(&options, &env(&vars)).unwrap()
+        };
+        assert_eq!(load("given").media_root, Path::new("/right"));
+        assert!(!key.exists() && !wrong.exists());
+        let kept = "k".repeat(40);
+        fs::write(&key, format!("{kept}\r\n")).unwrap();
+        assert_eq!(load("").secret, kept);
+        let garbled = [b"\xef\xbb\xbf\xff".as_slice(), &[b'k'; 64]].concat();
+        for unusable in [b"short".as_slice(), &garbled] {
+            fs::write(&key, unusable).unwrap();
+            let secret = load("").secret;
+            assert!(secret.len() == 64 && secret.bytes().all(|c| c.is_ascii_hexdigit()));
+            assert_eq!(fs::read_to_string(&key).unwrap(), secret);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&key).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
 }
