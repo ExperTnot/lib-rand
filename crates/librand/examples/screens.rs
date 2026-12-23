@@ -2,22 +2,17 @@
 //!
 //! `cargo run -p librand --example screens -- --media FOLDER --out FOLDER [--theme light]`
 
-use std::{path::PathBuf, time::Duration};
+mod hidden;
+
+use std::path::PathBuf;
 
 use anyhow::Context as _;
 use clap::Parser;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, AsyncApp, Bounds, Pixels, Point, Size, Window,
-    WindowBounds, WindowOptions, point, px,
+    AnyWindowHandle, App, AppContext as _, AsyncApp, Pixels, Size, Window, px,
     test::{TestQueryExt as _, TestWindowExt as _},
 };
-use librand::{
-    actions,
-    app::MainWindow,
-    args::{Args, Paths},
-    backend::Backend,
-    icons::AppAssets,
-};
+use hidden::{Step, drive, open_new, pause, set};
 use librand_core::run_scan;
 use serde_json::json;
 
@@ -49,8 +44,6 @@ struct Tour {
     theme: String,
 }
 
-type Step = anyhow::Result<()>;
-
 impl Tour {
     fn act(&mut self, act: impl FnOnce(&mut Window, &mut App)) -> Step {
         self.cx
@@ -58,11 +51,7 @@ impl Tour {
     }
 
     async fn pause(&self, ms: u64) {
-        let timer = self
-            .cx
-            .background_executor()
-            .timer(Duration::from_millis(ms));
-        timer.await;
+        pause(&self.cx, ms).await;
     }
 
     async fn press(&mut self, keys: &str) -> Step {
@@ -106,11 +95,7 @@ impl Tour {
     }
 
     async fn run(&mut self) -> Step {
-        // A window that was never shown gets its surface with the first change of its size.
-        self.resize(NARROW)?;
-        self.pause(300).await;
-        self.resize(NORMAL)?;
-        self.pause(700).await;
+        self.pause(400).await;
         self.shoot("empty").await?;
         self.press("ctrl-r").await?;
         self.pause(6000).await;
@@ -179,64 +164,27 @@ fn main() -> anyhow::Result<()> {
     let options = Options::parse();
     std::fs::create_dir_all(&options.out)?;
     let home = tempfile::tempdir()?;
-    let paths = Paths::resolve(&Args {
-        data_dir: Some(home.path().join("data")),
-        cache_dir: Some(home.path().join("cache")),
-    })
-    .context("no folder for the data")?;
     let media = std::path::absolute(&options.media)?;
-    let data = Backend::open(paths)?;
-    for (name, value) in [
+    let backend = open_new(&home)?;
+    let settings = [
         ("paths", json!([media])),
         ("theme", json!(options.theme)),
         ("rescan_on_start", json!(false)),
         ("grid_rows", json!(3)),
         ("grid_cols", json!(3)),
-    ] {
-        data.settings.set(name, value);
-    }
+    ];
+    set(&backend, settings);
     let folders = [media.to_string_lossy().into_owned()];
-    run_scan(&data.library, &folders, &|_| {}, &|| false)?;
+    run_scan(&backend.library, &folders, &|_| {}, &|| false)?;
     let (out, theme) = (options.out, options.theme);
-    gpui_kit::application()
-        .with_assets(AppAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            actions::bind_keys(cx);
-            let bounds = Bounds::new(
-                Point::<Pixels>::default() + point(px(40.0), px(40.0)),
-                NORMAL,
-            );
-            let window = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(bounds)),
-                focus: false,
-                show: false,
-                ..WindowOptions::default()
-            };
-            let opened = gpui_kit::open_window(window, cx, |window, cx| {
-                cx.new(|cx| MainWindow::new(data, window, cx))
-            });
-            cx.spawn(async move |cx| {
-                let result = match opened.await {
-                    Ok((window, _)) => {
-                        let cx = cx.clone();
-                        let mut tour = Tour {
-                            cx,
-                            window,
-                            out,
-                            theme,
-                        };
-                        tour.run().await
-                    }
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = result {
-                    eprintln!("The tour ended early: {error:#}");
-                }
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        });
-    drop(home);
+    drive(backend, NORMAL, |cx, window| async move {
+        let mut tour = Tour {
+            cx,
+            window,
+            out,
+            theme,
+        };
+        tour.run().await
+    });
     Ok(())
 }

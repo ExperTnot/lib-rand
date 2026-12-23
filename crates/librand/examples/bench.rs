@@ -6,26 +6,20 @@
 //! cargo run -p librand --release --example bench -- search
 //! ```
 
+mod hidden;
+
 use std::{
     fs,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-use anyhow::Context as _;
 use clap::{Parser, Subcommand};
 use gpui_kit::{
-    AnyWindowHandle, AppContext as _, AsyncApp, ScrollDelta, WindowBounds, WindowOptions, point,
-    px, size, test::TestWindowExt as _,
+    AnyWindowHandle, AppContext as _, AsyncApp, ScrollDelta, point, px, test::TestWindowExt as _,
 };
-use librand::{
-    actions,
-    app::MainWindow,
-    args::{Args, Paths},
-    backend::Backend,
-    bounds::USUAL,
-    icons::AppAssets,
-};
+use hidden::{Step, drive, open, open_new, pause, set};
+use librand::{args::Args, backend::Backend, bounds::USUAL};
 use librand_core::{Kind, Priority, ThumbOutcome, library::FoundFile, run_scan};
 use serde_json::json;
 
@@ -60,37 +54,26 @@ enum What {
     },
 }
 
-type Step = anyhow::Result<()>;
-
-fn open(places: &Args) -> anyhow::Result<Backend> {
-    anyhow::ensure!(
-        places.data_dir.is_some() && places.cache_dir.is_some(),
-        "both --data-dir and --cache-dir are needed"
-    );
-    Backend::open(Paths::resolve(places).context("no folder for the data")?)
-}
-
-fn configure(data: &Backend, paths: &[String], view: &str) {
-    for (name, value) in [
-        ("paths", json!(paths)),
+fn configure(backend: &Backend, folders: &[String], view: &str) {
+    let settings = [
+        ("paths", json!(folders)),
         ("rescan_on_start", json!(false)),
         ("view", json!(view)),
         ("theme", json!("dark")),
-    ] {
-        data.settings.set(name, value);
-    }
+    ];
+    set(backend, settings);
 }
 
 fn fill(media: &Path, copies: usize, places: &Args) -> Step {
-    let data = open(places)?;
+    let backend = open(places)?;
     let media = std::path::absolute(media)?;
     let folder = media.to_string_lossy().into_owned();
-    let library = &data.library;
+    let library = &backend.library;
     run_scan(library, std::slice::from_ref(&folder), &|_| {}, &|| false)?;
     let items = library.items()?;
     let mut folders = vec![folder.clone()];
     for item in items.iter() {
-        let ThumbOutcome::Ready(thumb) = data.thumbs.wait_for(item, Priority::Now) else {
+        let ThumbOutcome::Ready(thumb) = backend.thumbs.wait_for(item, Priority::Now) else {
             println!("no thumbnail for {}", item.path);
             continue;
         };
@@ -100,7 +83,7 @@ fn fill(media: &Path, copies: usize, places: &Args) -> Step {
                 .path
                 .replacen(&folder, &format!("{folder} {copy:03}"), 1)
                 .into();
-            fs::copy(&thumb, data.thumbs.path_for(&item))?;
+            fs::copy(&thumb, backend.thumbs.path_for(&item))?;
         }
     }
     for copy in 1..copies {
@@ -115,54 +98,9 @@ fn fill(media: &Path, copies: usize, places: &Args) -> Step {
         library.upsert_many(&files.collect::<Vec<_>>())?;
         folders.push(copied);
     }
-    configure(&data, &folders, "feed");
+    configure(&backend, &folders, "feed");
     println!("{} items", library.total_count()?);
     Ok(())
-}
-
-/// Opens the main window without showing it and runs `act` on it.
-fn drive<F>(data: Backend, act: impl FnOnce(AsyncApp, AnyWindowHandle) -> F + 'static)
-where
-    F: Future<Output = Step> + 'static,
-{
-    gpui_kit::application()
-        .with_assets(AppAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            actions::bind_keys(cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, USUAL, cx)),
-                focus: false,
-                show: false,
-                ..WindowOptions::default()
-            };
-            let opened = gpui_kit::open_window(options, cx, |window, cx| {
-                cx.new(|cx| MainWindow::new(data, window, cx))
-            });
-            cx.spawn(async move |cx| {
-                let result = match opened.await {
-                    Ok((window, _)) => {
-                        // A hidden window gets its surface when its size changes.
-                        for size in [size(px(700.0), px(700.0)), USUAL] {
-                            let _ = cx.update_window(window, |_, window, _| window.resize(size));
-                            pause(cx, 300).await;
-                        }
-                        act(cx.clone(), window).await
-                    }
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = result {
-                    eprintln!("Stopped: {error:#}");
-                }
-                cx.update(|cx| cx.quit());
-            })
-            .detach();
-        });
-}
-
-async fn pause(cx: &AsyncApp, ms: u64) {
-    let timer = cx.background_executor().timer(Duration::from_millis(ms));
-    timer.await;
 }
 
 fn memory() -> f64 {
@@ -264,17 +202,16 @@ fn main() -> Step {
             places,
         } => fill(&media, copies, &places),
         What::Feed { seconds, places } => {
-            let data = open(&places)?;
-            data.forget_feed();
-            drive(data, move |cx, window| scroll_feed(cx, window, seconds));
+            let backend = open(&places)?;
+            backend.forget_feed();
+            drive(backend, USUAL, move |cx, window| {
+                scroll_feed(cx, window, seconds)
+            });
             Ok(())
         }
         What::Search { items } => {
             let home = tempfile::tempdir()?;
-            let data = open(&Args {
-                data_dir: Some(home.path().join("data")),
-                cache_dir: Some(home.path().join("cache")),
-            })?;
+            let backend = open_new(&home)?;
             let folder = home.path().join("media");
             let files: Vec<_> = (0..items)
                 .map(|index| {
@@ -290,9 +227,9 @@ fn main() -> Step {
                     }
                 })
                 .collect();
-            data.library.upsert_many(&files)?;
-            configure(&data, &[folder.to_string_lossy().into_owned()], "grid");
-            drive(data, type_queries);
+            backend.library.upsert_many(&files)?;
+            configure(&backend, &[folder.to_string_lossy().into_owned()], "grid");
+            drive(backend, USUAL, type_queries);
             Ok(())
         }
     }
