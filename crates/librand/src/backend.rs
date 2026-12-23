@@ -47,7 +47,6 @@ impl Backend {
             library,
             settings,
             history: Mutex::new(history),
-
             feed_file,
         }
     }

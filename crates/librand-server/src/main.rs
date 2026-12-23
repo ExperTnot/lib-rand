@@ -15,7 +15,6 @@ mod library;
 mod logging;
 mod media;
 mod paths;
-
 #[cfg(target_os = "linux")]
 mod privileges;
 mod rolls;

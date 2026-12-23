@@ -58,7 +58,6 @@ impl KarmicSampler {
             mode,
             half_life_hours,
             pool_window: pool_window.max(1),
-
             recent_ranks: HashMap::new(),
         }
     }
