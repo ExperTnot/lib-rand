@@ -9,7 +9,7 @@ use librand_core::{
     Batch, Filters, History, Kind, Library, LibraryError, MediaItem, Roll, SettingsStore,
     StoreError, ThumbOptions, Thumbnails,
     compat::{JsonStyle, to_json},
-    media::resolve_tool,
+    media::Tool,
     roll,
     store::atomic_write,
     unix_now,
@@ -148,9 +148,9 @@ fn log_failure<T>(result: Result<T, StoreError>) {
 /// Takes the thumbnail Explorer has for a file. Only without ffmpeg, whose pictures are
 /// better, and unless the user turned it off.
 fn shell_thumbnails(settings: Arc<SettingsStore>) -> Arc<librand_core::thumbs::ThumbMaker> {
+    let ffmpeg = Tool::new("ffmpeg", "ffmpeg_path");
     Arc::new(move |item: &MediaItem, target: &Path, width: u32| {
-        let ffmpeg = resolve_tool(&settings.text_or("ffmpeg_path", ""), "ffmpeg");
-        if ffmpeg.is_some() || !settings.flag("native_video_thumbs") {
+        if ffmpeg.path(&settings).is_some() || !settings.flag("native_video_thumbs") {
             return false;
         }
         let made = librand_shell::explorer_thumbnail(Path::new(&*item.path), width)

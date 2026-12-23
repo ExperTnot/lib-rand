@@ -163,7 +163,7 @@ impl MainWindow {
     /// Looks for ffmpeg and ffprobe; the bar warns when ffmpeg is missing.
     pub(super) fn find_tools(&mut self, cx: &mut Context<Self>) {
         self.tasks.tools = Some(self.ask(
-            |backend| Some(backend.thumbs.tools()),
+            |backend| Some(backend.thumbs.find_tools()),
             |this, tools, cx| {
                 this.tools = Some(tools);
                 cx.notify();

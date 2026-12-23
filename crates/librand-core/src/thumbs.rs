@@ -17,8 +17,8 @@ use crate::compat::round4;
 use crate::lengths::{LengthStore, no_tool, read_length};
 use crate::library::{Kind, MediaItem, forget_old_failures, open_database};
 use crate::media::{
-    PartFile, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame, jpeg_size,
-    ratio_key, resolve_tool,
+    PartFile, Tool, Tools, cache_key, cover_art_bytes, extract_cover, extract_video_frame,
+    jpeg_size, ratio_key,
 };
 use crate::store::{SettingsStore, atomic_write};
 use crate::unix_now;
@@ -264,6 +264,8 @@ struct Shared {
     ratios: RatioStore,
     lengths: LengthStore,
     options: ThumbOptions,
+    ffmpeg: Tool,
+    ffprobe: Tool,
     queue: Mutex<Queue>,
     wake: Condvar,
 }
@@ -321,6 +323,8 @@ impl Thumbnails {
                 ratios,
                 lengths,
                 options,
+                ffmpeg: Tool::new("ffmpeg", "ffmpeg_path"),
+                ffprobe: Tool::new("ffprobe", "ffprobe_path"),
                 queue: Mutex::default(),
                 wake: Condvar::new(),
             }),
@@ -345,6 +349,18 @@ impl Thumbnails {
     #[must_use]
     pub fn tools(&self) -> Tools {
         self.shared.tools()
+    }
+
+    /// Like [`Thumbnails::tools`], but notices better ones that came later.
+    #[must_use]
+    pub fn find_tools(&self) -> Tools {
+        let Shared {
+            ffmpeg,
+            ffprobe,
+            settings,
+            ..
+        } = &*self.shared;
+        (ffmpeg.find(settings), ffprobe.find(settings))
     }
 
     /// Where the item's thumbnail is or will be stored at the current width.
@@ -576,10 +592,8 @@ fn answer(waiters: Vec<Waiter>, outcome: &ThumbOutcome) {
 
 impl Shared {
     fn tools(&self) -> Tools {
-        (
-            resolve_tool(&self.settings.text_or("ffmpeg_path", ""), "ffmpeg"),
-            resolve_tool(&self.settings.text_or("ffprobe_path", ""), "ffprobe"),
-        )
+        let settings = &self.settings;
+        (self.ffmpeg.path(settings), self.ffprobe.path(settings))
     }
 
     /// See [`Thumbnails::length`]. An error says nothing about the file and is not final.

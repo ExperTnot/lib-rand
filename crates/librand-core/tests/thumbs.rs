@@ -10,7 +10,8 @@ use std::time::{Duration, Instant};
 
 use librand_core::library::FoundFile;
 use librand_core::media::{
-    cover_art_bytes, jpeg_size, probe_duration, probe_duration_ffmpeg, ratio_key, resolve_tool,
+    Tool, cover_art_bytes, jpeg_size, probe_duration, probe_duration_ffmpeg, ratio_key,
+    resolve_tool,
 };
 use librand_core::{
     Kind, Library, MediaItem, PrepareState, Preparer, Priority, SettingsStore, ThumbOptions,
@@ -360,6 +361,28 @@ fn preparer_makes_what_is_missing() {
 }
 
 // ------------------------------------------------------------------ real tools
+
+#[test]
+fn a_tool_is_looked_for_again_when_it_is_gone() {
+    let folder = tempfile::tempdir().unwrap();
+    let settings = SettingsStore::open(folder.path().join("settings.json"));
+    let at = |name: &str| folder.path().join(name);
+    let choose = |name: &str| settings.set("ffmpeg_path", at(name).to_string_lossy().as_ref());
+    let tool = Tool::new("cargo", "ffmpeg_path");
+    choose("mine");
+    let usual = tool.path(&settings).expect("cargo is on PATH");
+    fs::write(at("mine"), "").unwrap();
+    assert_eq!(tool.path(&settings), Some(usual.clone()), "not looked for");
+    assert_eq!(tool.find(&settings), Some(at("mine")));
+    fs::remove_file(at("mine")).unwrap();
+    assert_eq!(tool.path(&settings), Some(usual), "it is gone");
+    fs::write(at("other"), "").unwrap();
+    choose("other");
+    assert_eq!(tool.path(&settings), Some(at("other")), "another setting");
+
+    let none = Tool::new("no such tool", "ffprobe_path");
+    assert_eq!(none.path(&settings), None);
+}
 
 struct Tools {
     ffmpeg: PathBuf,

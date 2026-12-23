@@ -15,9 +15,11 @@ use lofty::config::ParseOptions;
 use lofty::file::{AudioFile, TaggedFileExt};
 use lofty::probe::Probe;
 use lofty::tag::TagType;
+use parking_lot::Mutex;
 use sha1::{Digest, Sha1};
 
 use crate::compat::{float_repr, hex, norm_case};
+use crate::store::SettingsStore;
 
 /// One frame; a file that takes longer is broken or unreachable.
 pub const FFMPEG_TIMEOUT: Duration = Duration::from_secs(15);
@@ -86,6 +88,44 @@ pub fn resolve_tool(configured: &str, name: &str) -> Option<PathBuf> {
     beside
         .filter(|path| path.is_file())
         .or_else(|| find_on_path(name))
+}
+
+/// A tool that is looked for again only when it is gone or its setting has changed.
+#[derive(Debug)]
+pub struct Tool {
+    name: &'static str,
+    setting: &'static str,
+    /// The setting it was found with, and where.
+    found: Mutex<Option<(String, PathBuf)>>,
+}
+
+impl Tool {
+    #[must_use]
+    pub const fn new(name: &'static str, setting: &'static str) -> Self {
+        Self {
+            name,
+            setting,
+            found: Mutex::new(None),
+        }
+    }
+
+    #[must_use]
+    pub fn path(&self, settings: &SettingsStore) -> Option<PathBuf> {
+        let configured = settings.text_or(self.setting, "");
+        let known = self.found.lock().clone();
+        match known {
+            Some((with, path)) if with == configured && is_executable(&path) => Some(path),
+            _ => self.find(settings),
+        }
+    }
+
+    /// Looks for it even when it is known.
+    pub fn find(&self, settings: &SettingsStore) -> Option<PathBuf> {
+        let configured = settings.text_or(self.setting, "");
+        let path = resolve_tool(&configured, self.name);
+        *self.found.lock() = path.clone().map(|path| (configured, path));
+        path
+    }
 }
 
 fn find_on_path(name: &str) -> Option<PathBuf> {
