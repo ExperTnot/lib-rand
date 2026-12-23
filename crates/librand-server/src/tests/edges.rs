@@ -607,6 +607,49 @@ async fn a_missing_folder_removes_nothing() {
     assert_eq!(rig.state().await["total"], 2);
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn links_and_names_that_are_not_unicode() {
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+    let rig = rig("", no_thumbs());
+    let media = rig.dir.path().join("media");
+    let odd = |name: &[u8]| media.join(std::ffi::OsStr::from_bytes(name));
+    write(&odd(b"odd\xff/lost.mp4"), b"x");
+    write(&odd(b"shows/odd\xff.mp4"), b"x");
+    symlink("shows", media.join("again")).unwrap();
+    rig.add("shows").await;
+    assert_eq!(rig.state().await["total"], 2);
+
+    let again = rig.post("/api/folders", json!({ "path": "again" })).await;
+    again.is(409, "That folder is already in your library.");
+    let dir = |name, known| json!({"name": name, "path": name, "in_library": known});
+    let dirs = json!([dir("again", true), dir("music", false), dir("shows", true)]);
+    assert_eq!(rig.get("/api/browse").await.json()["dirs"], dirs);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn an_unreadable_folder_removes_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let rig = rig("", no_thumbs());
+    rig.add("shows").await;
+    let shows = rig.dir.path().join("media/shows");
+    let allow = |mode| fs::set_permissions(&shows, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0);
+    if fs::read_dir(&shows).is_ok() {
+        println!("skipped: root may read everything");
+        return;
+    }
+    let refused = rig.get("/api/browse?path=shows").await;
+    rig.post("/api/scan", json!({})).await.json();
+    rig.idle_scanner().await;
+    // Before the checks, so that the folder can be deleted.
+    allow(0o755);
+    refused.is(403, "Cannot read folder: Permission denied");
+    let status = &rig.state().await["scan"];
+    assert_eq!(json!([status["removed"], status["total"]]), json!([0, 2]));
+}
+
 #[tokio::test]
 async fn clearing_and_retrying_thumbnails() {
     let (options, made, gate) = fake_ffmpeg();
