@@ -192,8 +192,8 @@ impl MainWindow {
         self.find_tools(cx);
         self.find_players(cx);
         self.schedule_rescans(cx);
-        if self.prefs.flag("rescan_on_start") && !self.prefs.texts("paths").is_empty() {
-            self.start_scan(cx);
+        if self.prefs.flag("rescan_on_start") {
+            self.rescan(cx);
         }
     }
 

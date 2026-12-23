@@ -20,7 +20,8 @@ const FAILED: &str = "Scan failed — see the log.";
 #[derive(Clone, Copy, Debug)]
 pub enum ScanEvent<'a> {
     Progress(&'a str),
-    /// No more scans are queued. Holds the last pass's result, `None` if it failed.
+    /// No more scans are queued. Holds the last pass's result with the changes of all
+    /// passes, `None` if it failed.
     Finished(Option<ScanOutcome>),
 }
 
@@ -136,7 +137,12 @@ impl Shared {
     fn run(&self) {
         let mut outcome = self.scan_once();
         while self.next_pass() {
-            outcome = self.scan_once();
+            let (changed, removed) = outcome.map_or((0, 0), |done| (done.changed, done.removed));
+            outcome = self.scan_once().map(|last| ScanOutcome {
+                changed: changed + last.changed,
+                removed: removed + last.removed,
+                ..last
+            });
         }
         (self.on_event)(ScanEvent::Finished(outcome));
     }

@@ -49,6 +49,26 @@ fn a_new_folder_is_scanned_and_missing_files_go(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_folder_added_during_a_scan_is_scanned_too(cx: &mut TestAppContext) {
+    let (first, second) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // Enough that the first scan still runs when the second folder comes.
+    for index in 0..1000 {
+        fs::write(first.path().join(format!("{index}.mp4")), "x").unwrap();
+    }
+    fs::write(second.path().join("late.mp4"), "x").unwrap();
+    let home = Home::new();
+    let mut ui = home.open(cx);
+    for folder in [&first, &second] {
+        ui.press("ctrl-o");
+        let folder = folder.path().to_owned();
+        ui.cx.simulate_path_prompt_response(|_| Some(vec![folder]));
+    }
+    wait_until(&mut ui, |ui| {
+        ui.has("count") && ui.label("count") == "1,001 items"
+    });
+}
+
+#[gpui_kit::test]
 fn the_library_is_scanned_at_the_start_when_wanted(cx: &mut TestAppContext) {
     let media = tempfile::tempdir().unwrap();
     fs::write(media.path().join("one.mp4"), "x").unwrap();

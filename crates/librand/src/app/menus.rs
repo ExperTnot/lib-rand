@@ -283,12 +283,6 @@ impl MainWindow {
             }))
     }
 
-    fn rescan(&mut self, cx: &mut Context<Self>) {
-        if !self.prefs.texts("paths").is_empty() {
-            self.start_scan(cx);
-        }
-    }
-
     // ---- what is in the menus
 
     fn library_menu(&self, menu: PopupMenu) -> PopupMenu {

@@ -412,7 +412,7 @@ impl SettingsPage {
         };
         let usable = !scanning && !folders.is_empty();
         let rescan = ui::push("rescan-now", label, usable.into(), cx).on_click(
-            cx.listener(|this, _, _, cx| this.main.update(cx, |main, cx| main.start_scan(cx))),
+            cx.listener(|this, _, _, cx| this.main.update(cx, |main, cx| main.rescan(cx))),
         );
         let mut rows = vec![
             section("Library"),

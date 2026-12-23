@@ -57,13 +57,17 @@ pub(super) fn scanner(backend: &Arc<Backend>, cx: &mut Context<MainWindow>) -> A
 }
 
 impl MainWindow {
-    pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
-        if self.scan.is_some() {
-            tracing::info!("A scan is running already");
-            return;
+    /// Scans, unless a scan is running already.
+    pub(super) fn rescan(&mut self, cx: &mut Context<Self>) {
+        if self.scan.is_none() && !self.prefs.texts("paths").is_empty() {
+            self.start_scan(cx);
         }
+    }
+
+    /// Scans, once more after the running scan if there is one.
+    pub(super) fn start_scan(&mut self, cx: &mut Context<Self>) {
         self.commit_removal(cx);
-        self.scan = Some(STARTING.into());
+        self.scan.get_or_insert(STARTING.into());
         // After the settings are written, because the scanner reads the folders there.
         let scanner = Arc::clone(&self.scanner);
         self.post(move |_| {
@@ -73,10 +77,8 @@ impl MainWindow {
     }
 
     fn on_scan_progress(&mut self, text: SharedString, cx: &mut Context<Self>) {
-        if self.scan.is_some() {
-            self.scan = Some(text);
-            cx.notify();
-        }
+        self.scan = Some(text);
+        cx.notify();
     }
 
     fn on_scan_done(&mut self, outcome: Option<ScanOutcome>, cx: &mut Context<Self>) {
@@ -109,7 +111,7 @@ impl MainWindow {
             cx.spawn(async move |this, cx| {
                 loop {
                     executor.timer(Duration::from_secs(seconds)).await;
-                    if this.update(cx, |this, cx| this.start_scan(cx)).is_err() {
+                    if this.update(cx, |this, cx| this.rescan(cx)).is_err() {
                         break;
                     }
                 }

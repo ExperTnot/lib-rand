@@ -412,7 +412,8 @@ fn scanner_reports_and_queues_one_more_pass() {
         .recv_timeout(Duration::from_secs(10))
         .unwrap()
         .unwrap();
-    assert_eq!((outcome.changed, outcome.total), (0, Some(4)));
+    // Both passes together; the second one had nothing left to do.
+    assert_eq!((outcome.changed, outcome.total), (4, Some(4)));
     assert_eq!(passes.load(Ordering::SeqCst), 2);
     let status = serde_json::to_value(scanner.status()).unwrap();
     assert_eq!(
