@@ -1,5 +1,5 @@
-//! Compares this crate with recorded results of the Python releases (`golden/`), whose
-//! data files it shares.
+//! Compares this crate with results that were recorded once from the older Python version
+//! (`golden/`), whose data files it takes over.
 #![allow(clippy::unwrap_used, reason = "tests may fail loudly")]
 
 use std::collections::VecDeque;

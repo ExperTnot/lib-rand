@@ -1,8 +1,9 @@
-name: Rust
+name: CI
 
 on:
   push:
     branches: [main, rust-port]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -48,28 +49,9 @@ jobs:
       - run: cargo deny check
       - run: cargo machete
 
-  contract:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v6
-      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
-      - run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build -p librand-server --locked
-      - run: >-
-          uv sync --locked --extra web --group dev
-          --no-install-package pyside6 --no-install-package pyside6-essentials
-          --no-install-package pyside6-addons --no-install-package shiboken6
-      - name: The web API behaves like the Python version, on its data
-        env:
-          LIBRAND_CONTRACT_CMD: ${{ github.workspace }}/target/debug/librand-web
-          LIBRAND_CONTRACT_OTHER_CMD: ${{ github.workspace }}/.venv/bin/python -m librand.web
-        run: uv run --no-sync pytest -q tests/contract
-
-  # Published next to the Python image: `latest` stays what it is until the switch.
+  # `main` publishes `latest`, a tag `v1.2.3` its version, and `rust-port` the beta.
   image:
-    needs: [check, audit, contract]
+    needs: [check, audit]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -87,12 +69,14 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
-          tags: type=raw,value=rust-beta
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=raw,value=rust-beta,enable=${{ github.ref == 'refs/heads/rust-port' }}
+            type=semver,pattern={{version}}
           flavor: latest=false
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: docker/rust.Dockerfile
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
