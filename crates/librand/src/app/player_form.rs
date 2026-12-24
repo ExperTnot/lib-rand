@@ -14,9 +14,9 @@ use serde_json::{Value, json};
 
 use super::settings_page::{SettingsPage, long};
 use crate::{
-    dialogs::{error, help},
+    dialogs::{error, help, help_path},
     prefs,
-    theme::TEXT,
+    theme::{TEXT, palette},
     ui::{self, CONTROL, Usable},
 };
 
@@ -218,7 +218,21 @@ impl SettingsPage {
         self.store_players(&players, default, cx);
     }
 
-    /// The players the user added, and the button or the form for another one.
+    /// Opens the form for another player.
+    pub(super) fn add_player(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self
+            .player
+            .as_ref()
+            .is_some_and(|form| form.index.is_none())
+        {
+            return None; // it is open
+        }
+        let add = ui::push("add-player", "Add player", Usable::Yes, cx)
+            .on_click(cx.listener(|this, _, window, cx| this.edit_player(None, window, cx)));
+        Some(add.into_any_element())
+    }
+
+    /// The players the user added, and the form for another one.
     pub(super) fn custom_players(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let edited = self.player.as_ref().map(|form| form.index);
         let mut rows = Vec::new();
@@ -227,18 +241,19 @@ impl SettingsPage {
                 rows.extend(self.player_form(cx));
                 continue;
             }
-            let edit = ui::push(("edit-player", index), "Edit", Usable::Yes, cx)
+            let edit = ui::quiet(("edit-player", index), "Edit", cx)
                 .accessibility_label(format!("Edit {}", player.name))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.edit_player(Some(index), window, cx);
                 }));
+            let id = SharedString::from(format!("remove-player-{index}"));
             let remove = self.ask(
-                (format!("remove-player-{index}"), "Remove"),
+                (id.clone(), ui::quiet(id, "Remove", cx)),
                 ("Remove this player?", "Remove"),
                 move |this, cx| this.remove_player(index, cx),
                 cx,
             );
-            let command = help("", cx).child(long(join_args(&player.cmd)));
+            let command = help_path(join_args(&player.cmd), cx);
             rows.push(
                 h_flex()
                     .gap(px(8.0))
@@ -256,16 +271,13 @@ impl SettingsPage {
         }
         if edited == Some(None) {
             rows.extend(self.player_form(cx));
-        } else {
-            let add = ui::push("add-player", "Add player", Usable::Yes, cx)
-                .on_click(cx.listener(|this, _, window, cx| this.edit_player(None, window, cx)));
-            rows.push(h_flex().child(add).into_any_element());
         }
         rows
     }
 
     fn player_form(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let form = self.player.as_ref()?;
+        let ground = palette(cx).bg;
         let row = |label: &'static str, id: &'static str, state: &Entity<InputState>| {
             h_flex()
                 .gap(px(8.0))
@@ -275,6 +287,7 @@ impl SettingsPage {
                         .id(id)
                         .aria_label(label)
                         .h(px(CONTROL))
+                        .bg(ground)
                         .text_size(px(TEXT))
                         .flex_1(),
                 )

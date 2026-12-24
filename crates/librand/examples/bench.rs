@@ -210,7 +210,9 @@ fn main() -> Step {
             places,
         } => {
             let backend = open(&places)?;
-            backend.forget_feed();
+            while let Some(feed) = backend.saved_feed(|_| true) {
+                backend.forget_feed(&feed.filters);
+            }
             drive(backend, USUAL, move |cx, window| {
                 scroll_feed(cx, window, seconds, step)
             });

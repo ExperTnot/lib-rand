@@ -35,24 +35,24 @@ fn settings_take_effect_at_once(cx: &mut TestAppContext) {
     });
     home.set(kept.clone());
     let mut ui = settings(&home, cx);
-    for (control, choice, name, value) in [
-        ("rescan_on_start", None, "rescan_on_start", json!(true)),
-        (
-            "karma_mode",
-            Some("For some time after a roll"),
-            "karma_mode",
-            json!("time"),
-        ),
-        ("theme", Some("Light"), "theme", json!("light")),
-        ("card_details", Some("Hide"), "card_details", json!("never")),
+    for (control, name, value) in [
+        ("rescan_on_start", "rescan_on_start", json!(true)),
+        ("rescan_on_start-name", "rescan_on_start", json!(false)),
+        ("karma_mode-1", "karma_mode", json!("time")),
+        ("theme-2", "theme", json!("light")),
+        ("card_details-2", "card_details", json!("never")),
+        ("feed_keep_sec-2", "feed_keep_sec", json!(7200)),
     ] {
         ui.click(control);
-        if let Some(choice) = choice {
-            ui.click_label(choice);
-        }
-        assert_eq!(home.setting(name), value, "{name}");
+        assert_eq!(home.setting(name), value, "{control}");
     }
-    assert_eq!(ui.label("theme"), "Theme: Light");
+    ui.click("rescan_interval_sec");
+    ui.click_label("Every hour");
+    assert_eq!(home.setting("rescan_interval_sec"), json!(3600));
+    assert_eq!(
+        ui.label("rescan_interval_sec"),
+        "Rescan automatically: Every hour"
+    );
     ui.press("escape");
     assert!(!ui.has("settings-page"));
 
@@ -89,12 +89,10 @@ fn a_typed_value_counts_when_it_is_confirmed_or_left(cx: &mut TestAppContext) {
     ui.press("enter");
     assert_eq!(home.setting("pool_window_value"), json!(50), "not valid");
     // As a number of items it is.
-    ui.click("pool_window_unit");
     ui.click_label("items");
     assert_eq!(home.setting("pool_window_value"), json!(400));
 
-    ui.click("karma_mode");
-    ui.click_label("For some time after a roll");
+    ui.click_label("For some time");
     retype(&mut ui, "half_life_hours", "1,5");
     ui.click("close");
     assert!(!ui.has("settings-page"));
@@ -205,13 +203,9 @@ fn a_new_quality_reaches_every_picture(cx: &mut TestAppContext) {
     };
     assert!(wait(&mut ui, 256));
     ui.press("ctrl-,");
-    ui.click("thumb_width");
     // The cards are drawn before the setting is stored.
     ui.update(|window, cx| {
-        let choice = window
-            .find_by_label("Extra large (768 px)")
-            .bounds()
-            .center();
+        let choice = window.find_by_label("Extra large").bounds().center();
         window.drag(choice, choice, cx);
         window.render_frame(cx);
     });
@@ -264,13 +258,30 @@ fn the_row_with_the_keyboard_focus_is_in_sight(cx: &mut TestAppContext) {
     ui.resize(560.0, 380.0);
     ui.press("ctrl-,");
     ui.click("add-folder");
-    for _ in 0..12 {
+    for _ in 0..17 {
         ui.press("tab");
         ui.settle();
     }
     let page = ui.find("settings-page").bounds();
     let field = ui.find("ffmpeg_path").bounds();
     assert!(page.contains(&field.center()), "{field:?} in {page:?}");
+}
+
+#[gpui_kit::test]
+fn the_list_goes_to_a_section(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    ui.resize(700.0, 500.0);
+    ui.press("ctrl-,");
+    assert!(!ui.has(("section", 0_usize)), "no room for it");
+    ui.resize(1180.0, 500.0);
+    let page = ui.find("settings-page").bounds();
+    assert!(!page.contains(&ui.center("theme")));
+    ui.click(("section", 4_usize));
+    let page = ui.find("settings-page").bounds();
+    assert!(page.contains(&ui.center("theme")));
+    ui.click(("section", 0_usize));
+    assert!(page.contains(&ui.center("add-folder")));
 }
 
 #[gpui_kit::test]

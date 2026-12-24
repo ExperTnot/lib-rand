@@ -112,7 +112,7 @@ impl MainWindow {
             cx.spawn(async move |this, cx| {
                 loop {
                     executor.timer(Duration::from_secs(seconds)).await;
-                    if this.update(cx, |this, cx| this.rescan(cx)).is_err() {
+                    if this.update(cx, Self::rescan).is_err() {
                         break;
                     }
                 }

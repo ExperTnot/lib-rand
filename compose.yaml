@@ -1,4 +1,4 @@
-# Dockge / docker compose stack for lib·rand.
+# Dockge / docker compose stack for lib-rand.
 services:
   librand:
     image: ghcr.io/expertnot/lib-rand:latest

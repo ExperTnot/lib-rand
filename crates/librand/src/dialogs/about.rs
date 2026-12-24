@@ -26,5 +26,5 @@ pub fn open(paths: &Paths, window: &mut Window, cx: &mut App) {
             .children(folders)
             .into_any_element()
     };
-    show("About lib·rand", px(480.0), content, window, cx);
+    show("About lib-rand", px(480.0), content, window, cx);
 }

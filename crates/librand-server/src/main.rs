@@ -43,7 +43,7 @@ static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 const MAX_WORKERS: usize = 4;
 
 #[derive(Parser)]
-#[command(name = "librand-web", version, about = "lib·rand web app")]
+#[command(name = "librand-web", version, about = "lib-rand web app")]
 struct Cli {
     #[command(flatten)]
     options: Options,
@@ -84,7 +84,7 @@ fn run(options: &Options, env: Env<'_>) -> anyhow::Result<()> {
     let (host, port) = config::address(options, env)?;
     let config = Config::load(options, env)?;
     tracing::info!(
-        "lib·rand web on http://{host}:{port} (media {}, config {}, password {})",
+        "lib-rand web on http://{host}:{port} (media {}, config {}, password {})",
         config.media_root.display(),
         config.config_dir.display(),
         if config.password.is_empty() {

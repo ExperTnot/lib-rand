@@ -115,7 +115,7 @@ impl Deck {
     ) -> Self {
         cx.observe(images, |_, _, cx| cx.notify()).detach();
         cx.subscribe(images, |this, _, measured, cx| {
-            this.on_measured(*measured, cx)
+            this.on_measured(*measured, cx);
         })
         .detach();
         Self {

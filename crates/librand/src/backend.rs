@@ -1,7 +1,7 @@
 //! Everything that touches the database and the files of the data folder. All of it
 //! blocks; the interface calls it through [`crate::jobs::Jobs`].
 
-use std::{fs, io, path::Path, sync::Arc};
+use std::{fs, path::Path, sync::Arc};
 
 use anyhow::Context as _;
 use image::{ExtendedColorType, codecs::jpeg::JpegEncoder};
@@ -10,9 +10,11 @@ use librand_core::{
     StoreError, ThumbOptions, Thumbnails, media::Tool, roll, store::write_json, unix_now,
 };
 use parking_lot::Mutex;
-use serde_json::Value;
 
-use crate::args::Paths;
+use crate::{
+    args::Paths,
+    saved_feeds::{SavedFeed, SavedFeeds},
+};
 
 /// Quality of thumbnails taken from the file manager.
 const JPEG_QUALITY: u8 = 85;
@@ -24,6 +26,7 @@ pub struct Backend {
     pub settings: Arc<SettingsStore>,
     pub thumbs: Arc<Thumbnails>,
     history: Mutex<History>,
+    feeds: Mutex<SavedFeeds>,
 }
 
 /// How many items the library has, how many of them are videos, and how many the filters
@@ -60,6 +63,7 @@ impl Backend {
             settings,
             thumbs: Arc::new(thumbs),
             history: Mutex::new(History::open(paths.history())),
+            feeds: Mutex::new(read_feeds(&paths.feed()).unwrap_or_default()),
             paths,
         })
     }
@@ -111,26 +115,31 @@ impl Backend {
         self.library.reset_karma()
     }
 
-    /// The remembered feed, if there is a readable one.
-    #[must_use]
-    pub fn load_feed(&self) -> Option<Value> {
-        serde_json::from_slice(&fs::read(self.paths.feed()).ok()?).ok()
+    /// The remembered feed that was used last among those that `fits` accepts.
+    pub fn saved_feed(&self, fits: impl Fn(&SavedFeed) -> bool) -> Option<SavedFeed> {
+        self.feeds.lock().find(fits).cloned()
     }
 
-    pub fn save_feed(&self, feed: &Value) {
-        if let Err(error) = write_json(&self.paths.feed(), feed) {
-            tracing::warn!(%error, "Could not save the feed position");
-        }
+    pub fn save_feed(&self, feed: SavedFeed) {
+        self.change_feeds(|feeds| feeds.put(feed));
     }
 
-    pub fn forget_feed(&self) {
-        match fs::remove_file(self.paths.feed()) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                tracing::warn!(%error, "Could not remove the remembered feed");
-            }
-            _ => {}
+    pub fn forget_feed(&self, filters: &Filters) {
+        self.change_feeds(|feeds| feeds.forget(filters));
+    }
+
+    fn change_feeds(&self, change: impl FnOnce(&mut SavedFeeds)) {
+        let mut feeds = self.feeds.lock();
+        change(&mut feeds);
+        if let Err(error) = write_json(&self.paths.feed(), &feeds.to_json()) {
+            tracing::warn!(%error, "Could not save the place in the feed");
         }
     }
+}
+
+fn read_feeds(file: &Path) -> Option<SavedFeeds> {
+    let saved = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
+    Some(SavedFeeds::parse(&saved))
 }
 
 fn log_failure<T>(result: Result<T, StoreError>) {

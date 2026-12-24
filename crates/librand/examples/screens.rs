@@ -10,7 +10,7 @@ use anyhow::Context as _;
 use clap::Parser;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, AsyncApp, Pixels, ScrollDelta, Size, Window, point, px,
-    test::{TestQueryExt as _, TestWindowExt as _},
+    test::{TestQueryExt as _, TestWindowExt},
 };
 use hidden::{Step, drive, open_new, pause, set};
 use librand_core::run_scan;
@@ -32,9 +32,13 @@ const NORMAL: Size<Pixels> = Size {
     width: px(1180.0),
     height: px(760.0),
 };
-const NARROW: Size<Pixels> = Size {
-    width: px(700.0),
+const TALL: Size<Pixels> = Size {
+    width: px(560.0),
     height: px(900.0),
+};
+const SQUARE: Size<Pixels> = Size {
+    width: px(800.0),
+    height: px(800.0),
 };
 const SMALLEST: Size<Pixels> = librand::bounds::SMALLEST;
 
@@ -83,7 +87,7 @@ impl Tour {
     }
 
     async fn shoot(&mut self, name: &str) -> Step {
-        self.act(|window, cx| window.render_frame(cx))?;
+        self.act(TestWindowExt::render_frame)?;
         self.pause(400).await;
         let image = self.cx.update_window(self.window, |_, window, cx| {
             window.render_frame(cx);
@@ -98,7 +102,7 @@ impl Tour {
     /// Shoots in every size of the window.
     async fn shoot_sizes(&mut self, name: &str) -> Step {
         self.shoot(name).await?;
-        for (size, suffix) in [(NARROW, "narrow"), (SMALLEST, "small")] {
+        for (size, suffix) in [(TALL, "tall"), (SQUARE, "square"), (SMALLEST, "small")] {
             self.resize(size)?;
             self.pause(1200).await;
             self.shoot(&format!("{name}-{suffix}")).await?;
@@ -124,7 +128,7 @@ impl Tour {
         self.act(|window, cx| window.input("beach | track", cx))?;
         self.press("enter escape escape r").await?;
         // The cards ask for their thumbnails when they are drawn.
-        self.act(|window, cx| window.render_frame(cx))?;
+        self.act(TestWindowExt::render_frame)?;
         self.pause(6000).await;
         self.press("home right").await?;
         self.shoot_sizes("grid").await?;
@@ -147,7 +151,7 @@ impl Tour {
         self.press("f1").await?;
         self.shoot_open("shortcuts").await?;
         self.click("Help").await?;
-        self.click_label("About lib·rand").await?;
+        self.click_label("About lib-rand").await?;
         self.shoot_open("about").await?;
 
         self.press("ctrl-,").await?;
@@ -155,6 +159,10 @@ impl Tour {
         self.click("add-player").await?;
         self.shoot("settings-player").await?;
         self.click("cancel-player").await?;
+        self.click("reset-chances").await?;
+        self.click("confirm").await?;
+        self.shoot("message").await?;
+        self.pause(4000).await; // it is gone before the next picture
         self.act(|window, cx| {
             let down = ScrollDelta::Pixels(point(px(0.0), px(-5000.0)));
             window.scroll("settings-page", down, cx);

@@ -40,6 +40,25 @@ impl KarmaMode {
     }
 }
 
+/// The chance of the pick of this `rank` (0 is the latest) while the last `window` ones are
+/// held back; 1 is the chance of an item that was not picked lately.
+#[must_use]
+pub fn chance_by_rank(rank: f64, window: f64) -> f64 {
+    if rank >= window {
+        return 1.0;
+    }
+    let t = (rank / (window - 1.0).max(1.0)).min(1.0);
+    let smoothstep = t * t * (3.0 - 2.0 * t);
+    0.001 + 0.999 * smoothstep
+}
+
+/// The chance of an item this many half-lives after it was picked.
+#[must_use]
+pub fn chance_by_age(half_lives: f64) -> f64 {
+    let freshness = 1.0 / (1.0 + (-4.0 * (half_lives - 1.0)).exp());
+    0.002 + 0.998 * freshness
+}
+
 /// Draws items so that recently and often picked ones come up less.
 #[derive(Clone, Debug)]
 pub struct KarmicSampler {
@@ -65,18 +84,11 @@ impl KarmicSampler {
     fn base_weight(&self, item: &MediaItem, now: f64) -> f64 {
         if self.mode == KarmaMode::Time {
             let age_hours = ((now - item.last_picked) / 3600.0).max(0.0);
-            let x = age_hours / self.half_life_hours - 1.0;
-            let freshness = 1.0 / (1.0 + (-4.0 * x).exp());
-            return 0.002 + 0.998 * freshness;
+            return chance_by_age(age_hours / self.half_life_hours);
         }
-        match self.recent_ranks.get(&item.id) {
-            Some(&rank) if rank < self.pool_window => {
-                let t = f64::from(rank) / f64::from((self.pool_window - 1).max(1));
-                let smoothstep = t * t * (3.0 - 2.0 * t);
-                0.001 + 0.999 * smoothstep
-            }
-            _ => 1.0,
-        }
+        self.recent_ranks.get(&item.id).map_or(1.0, |&rank| {
+            chance_by_rank(rank.into(), self.pool_window.into())
+        })
     }
 
     /// The item's share in the draw at time `now` (Unix seconds).

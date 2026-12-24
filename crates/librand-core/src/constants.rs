@@ -46,6 +46,13 @@ pub const RESCAN_INTERVALS: [(&str, u32); 5] = [
     ("Every hour", 3600),
 ];
 
+/// How long a feed is kept while nobody uses it, in seconds; 0 is until the next shuffle.
+pub const FEED_KEEP: [(&str, u32); 3] = [
+    ("Until I shuffle", 0),
+    ("1 day", 86_400),
+    ("2 hours", 7_200),
+];
+
 /// What `half_life_hours` may be.
 pub const HALF_LIFE_HOURS: RangeInclusive<f64> = 0.05..=100_000.0;
 
@@ -71,6 +78,7 @@ pub fn default_settings() -> Map<String, Value> {
         "theme": "system",
         "thumb_width": 512,
         "card_details": "hover",
+        "feed_keep_sec": 0,
         "rescan_on_start": true,
         "rescan_interval_sec": 0,
         "native_video_thumbs": true,

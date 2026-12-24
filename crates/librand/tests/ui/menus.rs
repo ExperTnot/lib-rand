@@ -17,9 +17,9 @@ fn the_menu_bar_opens_moves_and_closes(cx: &mut TestAppContext) {
     assert!(!ui.has_label("Open data folder"));
     assert!(ui.has_label("Rescan"));
     ui.press("left left");
-    assert!(ui.has_label("About lib·rand"));
+    assert!(ui.has_label("About lib-rand"));
     ui.press("escape");
-    assert!(!ui.has_label("About lib·rand"));
+    assert!(!ui.has_label("About lib-rand"));
     ui.press("alt-r");
     assert!(ui.has_label("Previous roll"));
     ui.click("Roll");
@@ -138,7 +138,8 @@ fn a_double_click_plays_only_a_card_that_got_both_clicks(cx: &mut TestAppContext
     assert_eq!(failed_player(&mut ui), None);
 
     // Beside a dialog, on a card that was clicked before.
-    let card = ui.center(("card", 0_usize));
+    let mut card = ui.center(("card", 0_usize));
+    card.x = gpui_kit::px(40.0);
     ui.click_at(card, 1);
     ui.press("ctrl-,");
     ui.double_click_at(card);

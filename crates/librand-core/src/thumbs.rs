@@ -670,8 +670,7 @@ impl Shared {
                 queue
                     .jobs
                     .remove(&task.key)
-                    .map(|job| job.waiters)
-                    .unwrap_or_default()
+                    .map_or_default(|job| job.waiters)
             };
             let outcome = if made {
                 ThumbOutcome::Ready(task.dst)

@@ -7,7 +7,7 @@ use gpui_kit::{
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Role, TestAppContext, Window,
     base::Root,
     px, size,
-    test::{ElementSnapshot, TestQueryExt as _, TestWindowExt as _},
+    test::{ElementSnapshot, TestQueryExt as _, TestWindowExt},
 };
 use librand::{
     actions,
@@ -83,10 +83,10 @@ impl Home {
 
     /// Changes settings while the app is not running.
     pub fn set(&self, new: Value) {
-        let store = SettingsStore::open(self.paths().settings());
-        for (name, value) in new.as_object().unwrap() {
-            store.set(name, value.clone());
-        }
+        let Value::Object(new) = new else {
+            panic!("not an object: {new}");
+        };
+        SettingsStore::open(self.paths().settings()).set_many(new);
     }
 
     /// A setting as it is in the file.
@@ -161,7 +161,7 @@ impl Ui<'_> {
     pub fn settle(&mut self) {
         for _ in 0..3 {
             self.cx.run_until_parked();
-            self.update(|window, cx| window.render_frame(cx));
+            self.update(TestWindowExt::render_frame);
         }
     }
 

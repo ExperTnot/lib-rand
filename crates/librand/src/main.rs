@@ -1,4 +1,4 @@
-//! lib·rand: roll the dice on your media library.
+//! lib-rand: roll the dice on your media library.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::process::ExitCode;

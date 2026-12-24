@@ -22,8 +22,7 @@ pub fn shape(dialog: Dialog, width: Pixels, cx: &App) -> Dialog {
         .p(px(24.0))
         .text_size(px(TEXT))
         .line_height(px(18.0))
-        .bg(palette(cx).bg)
-        .border_color(palette(cx).border_strong)
+        .bg(palette(cx).surface)
 }
 
 /// Small, quiet text that explains something.
@@ -33,6 +32,14 @@ pub fn help(text: impl Into<SharedString>, cx: &App) -> Div {
         .line_height(px(16.0))
         .text_color(palette(cx).muted)
         .child(text.into())
+}
+
+/// A path as [`help`], cut in the middle where there is no room for it.
+pub fn help_path(path: impl Into<SharedString>, cx: &App) -> Div {
+    help(path, cx)
+        .overflow_hidden()
+        .whitespace_nowrap()
+        .text_ellipsis_middle()
 }
 
 /// What is wrong with a value, below its field.

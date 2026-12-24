@@ -3,7 +3,7 @@
 use librand_core::SettingsStore;
 use librand_core::compat::{is_truthy, to_float, to_int};
 use librand_core::constants::{
-    GRID_PRESETS, HALF_LIFE_HOURS, MAX_POOL_WINDOW, RESCAN_INTERVALS, THUMB_QUALITY,
+    FEED_KEEP, GRID_PRESETS, HALF_LIFE_HOURS, MAX_POOL_WINDOW, RESCAN_INTERVALS, THUMB_QUALITY,
     default_settings,
 };
 use serde_json::{Map, Value};
@@ -24,13 +24,14 @@ const CHOICES: [(&str, &[&str]); 5] = [
     ("card_details", &["hover", "always", "never"]),
     ("tap_action", &["browser", "vlc", "infuse", "menu"]),
 ];
-const NUMBERS: [&str; 6] = [
+const NUMBERS: [&str; 7] = [
     "grid_rows",
     "grid_cols",
     "half_life_hours",
     "pool_window_value",
     "thumb_width",
     "rescan_interval_sec",
+    "feed_keep_sec",
 ];
 
 /// The setting, or its default when it is missing or null.
@@ -113,16 +114,16 @@ fn validate_one(key: &str, value: &Value) -> Result<Value, ApiError> {
             .map(|(_, width)| *width)
             .min_by_key(|width| i64::from(*width).abs_diff(number))
             .into(),
-        "rescan_interval_sec" => {
-            let known = |(_, seconds): &(_, u32)| i64::from(*seconds) == number;
-            if RESCAN_INTERVALS.iter().any(known) {
-                number.into()
-            } else {
-                0.into()
-            }
-        }
+        "rescan_interval_sec" => offered(&RESCAN_INTERVALS, number).into(),
+        "feed_keep_sec" => offered(&FEED_KEEP, number).into(),
         _ => number.into(),
     })
+}
+
+/// `seconds` when it is one of the choices, else 0.
+fn offered(choices: &[(&str, u32)], seconds: i64) -> i64 {
+    let mut choices = choices.iter().map(|(_, choice)| i64::from(*choice));
+    choices.find(|choice| *choice == seconds).unwrap_or(0)
 }
 
 /// Like [`to_int`], with numbers beyond 64 bits as the largest there is.

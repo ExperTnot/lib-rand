@@ -10,7 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use librand_core::compat::norm_case;
-use librand_core::constants::{GRID_PRESETS, RESCAN_INTERVALS, THUMB_QUALITY};
+use librand_core::constants::{FEED_KEEP, GRID_PRESETS, RESCAN_INTERVALS, THUMB_QUALITY};
 use librand_core::{Filters, ScanStatus};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -41,6 +41,7 @@ pub async fn state(State(app): State<Arc<App>>) -> Reply {
             "presets": GRID_PRESETS,
             "rescan_intervals": RESCAN_INTERVALS,
             "thumb_quality": THUMB_QUALITY,
+            "feed_keep": FEED_KEEP,
         }))
     })
     .await

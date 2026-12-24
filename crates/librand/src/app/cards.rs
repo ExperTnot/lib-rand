@@ -128,7 +128,7 @@ impl MainWindow {
                 .action_context(focus.clone())
                 .min_w(px(190.0))
                 .label(facts)
-                .when_some(changed, |menu, changed| menu.label(changed))
+                .when_some(changed, PopupMenu::label)
                 .separator()
                 .item(play)
                 .submenu("Open with", window, cx, open_with)
@@ -138,9 +138,12 @@ impl MainWindow {
                 }))
                 .submenu("Copy", window, cx, copy)
                 .separator()
-                .item(entry("Remove from library", &this, move |this, _, cx| {
-                    this.remove(&gone, cx);
-                }))
+                .item(
+                    entry("Remove from library", &this, move |this, _, cx| {
+                        this.remove(&gone, cx);
+                    })
+                    .danger(),
+                )
         });
         self.show_menu(menu, place, window, cx);
     }
@@ -274,7 +277,7 @@ impl MainWindow {
             _timer: cx.spawn(async move |this, cx| {
                 timer.await;
                 // Fails only when the window is gone.
-                let _ = this.update(cx, |this, cx| this.commit_removal(cx));
+                let _ = this.update(cx, Self::commit_removal);
             }),
         });
         self.mark_gone(item.id, Some(Gone::Undoable), cx);

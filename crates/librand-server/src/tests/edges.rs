@@ -71,6 +71,7 @@ async fn settings_are_tidied_or_refused() {
         pool_window_value 2.9=2 "12"=12 -3=1 1e300=100000
         thumb_width "700"=768 640=512 -1e300=256 1e300=768
         rescan_interval_sec 900=900 61=0
+        feed_keep_sec 86400=86400 "7200"=7200 0=0 60=0 -1=0
         ignore_case 0=false "x"=true
         filter_audio ""=false 1=true
         filter_video null=false true=true

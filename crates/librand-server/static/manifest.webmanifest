@@ -1,6 +1,6 @@
 {
-  "name": "lib·rand",
-  "short_name": "lib·rand",
+  "name": "lib-rand",
+  "short_name": "lib-rand",
   "description": "Random media roulette for your library",
   "start_url": "/",
   "scope": "/",

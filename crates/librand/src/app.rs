@@ -42,7 +42,7 @@ use crate::{
 };
 use menus::{OpenMenu, Place};
 
-pub const TITLE: &str = "lib·rand";
+pub const TITLE: &str = "lib-rand";
 /// How long a running scan can hold back the end of the app.
 const SCAN_PATIENCE: Duration = Duration::from_secs(2);
 
@@ -256,14 +256,10 @@ impl MainWindow {
     }
 
     fn on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view != View::Feed {
-            return;
-        }
-        if !window.is_window_active() {
+        if window.is_window_active() {
+            self.resume_feed(window, cx);
+        } else {
             self.save_feed(cx);
-        } else if unix_now() - self.last_active > crate::feed_model::IDLE {
-            tracing::info!("The feed was idle for hours: starting a fresh shuffle");
-            self.start_feed(feed_memory::Start::Fresh, window, cx);
         }
     }
 

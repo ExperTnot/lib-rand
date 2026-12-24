@@ -10,18 +10,20 @@ use std::{
 use gpui_kit::{AppContext as _, Context, Task, Window};
 use librand_core::{FeedOrder, Filters, MediaItem};
 use parking_lot::Mutex;
-use serde_json::Value;
 
 use crate::{
     deck::{Arrangement as _, Content, Deck, DeckEvent},
-    feed_model::{Anchor, FeedModel, PAGE, SavedFeed},
+    feed_model::{Anchor, FeedModel, PAGE},
     images::Measured,
+    saved_feeds::SavedFeed,
     ui::SCROLLBAR,
 };
 
 /// A feed being shown.
 pub struct Feed {
     pub(crate) model: FeedModel,
+    /// What it was made for.
+    filters: Filters,
     order: Arc<Mutex<FeedOrder>>,
     /// Holds the view until the size of the window is known.
     anchor: Option<Anchor>,
@@ -66,6 +68,7 @@ impl Deck {
     /// still there.
     pub fn show_feed(
         &mut self,
+        filters: Filters,
         pool: Arc<[MediaItem]>,
         seed: String,
         restore: Option<(SavedFeed, Vec<MediaItem>)>,
@@ -75,6 +78,7 @@ impl Deck {
         let anchor = restore.and_then(|(saved, items)| model.restore(&saved, items));
         let feed = Feed {
             model,
+            filters,
             order: Arc::new(Mutex::new(FeedOrder::new(pool, seed))),
             anchor,
             last_top: 0.0,
@@ -102,12 +106,12 @@ impl Deck {
 
     /// The feed as it is remembered across restarts.
     #[must_use]
-    pub fn snapshot(&self, filters: &Filters, last_active: f64) -> Option<Value> {
+    pub fn snapshot(&self, last_active: f64) -> Option<SavedFeed> {
         let feed = self.feed()?;
         let top = feed
             .anchor
             .map_or_else(|| self.top(), |anchor| feed.model.top_for(anchor));
-        feed.model.snapshot(top, filters, last_active)
+        feed.model.snapshot(top, &feed.filters, last_active)
     }
 
     /// Fits the feed to the view before it is drawn; the card at the top stays there.
@@ -156,7 +160,7 @@ impl Deck {
             cx.spawn(async move |this, cx| {
                 timer.await;
                 // Fails when the view is gone.
-                let _ = this.update(cx, |this, cx| this.pump(cx));
+                let _ = this.update(cx, Self::pump);
             })
         });
         if placing.placed > 0 {

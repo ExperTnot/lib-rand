@@ -1,0 +1,627 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-24T21:59:35.182Z",
+  "title": "Design System: lib-rand",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "role": "neutral",
+        "displayName": "House Black",
+        "canonical": "#111216",
+        "tonalRamp": [
+          "oklch(15% 0.004 274)",
+          "oklch(27% 0.006 274)",
+          "oklch(38% 0.008 274)",
+          "oklch(50% 0.008 274)",
+          "oklch(61% 0.008 274)",
+          "oklch(73% 0.007 274)",
+          "oklch(84% 0.004 274)",
+          "oklch(95% 0.002 274)"
+        ]
+      },
+      "bar": {
+        "role": "neutral",
+        "displayName": "Console",
+        "canonical": "#17181d",
+        "tonalRamp": [
+          "oklch(15% 0.004 277)",
+          "oklch(27% 0.007 277)",
+          "oklch(38% 0.010 277)",
+          "oklch(50% 0.010 277)",
+          "oklch(61% 0.010 277)",
+          "oklch(73% 0.008 277)",
+          "oklch(84% 0.005 277)",
+          "oklch(95% 0.002 277)"
+        ]
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "canonical": "#1c1e24",
+        "tonalRamp": [
+          "oklch(15% 0.005 271)",
+          "oklch(27% 0.009 271)",
+          "oklch(38% 0.012 271)",
+          "oklch(50% 0.012 271)",
+          "oklch(61% 0.012 271)",
+          "oklch(73% 0.010 271)",
+          "oklch(84% 0.006 271)",
+          "oklch(95% 0.002 271)"
+        ]
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Raised",
+        "canonical": "#2a2d36",
+        "tonalRamp": [
+          "oklch(15% 0.008 271)",
+          "oklch(27% 0.013 271)",
+          "oklch(38% 0.017 271)",
+          "oklch(50% 0.017 271)",
+          "oklch(61% 0.017 271)",
+          "oklch(73% 0.013 271)",
+          "oklch(84% 0.008 271)",
+          "oklch(95% 0.003 271)"
+        ]
+      },
+      "line": {
+        "role": "neutral",
+        "displayName": "Seam",
+        "canonical": "#2a2d35",
+        "tonalRamp": [
+          "oklch(15% 0.007 269)",
+          "oklch(27% 0.011 269)",
+          "oklch(38% 0.015 269)",
+          "oklch(50% 0.015 269)",
+          "oklch(61% 0.015 269)",
+          "oklch(73% 0.012 269)",
+          "oklch(84% 0.008 269)",
+          "oklch(95% 0.003 269)"
+        ]
+      },
+      "edge": {
+        "role": "neutral",
+        "displayName": "Edge",
+        "canonical": "#727988",
+        "tonalRamp": [
+          "oklch(15% 0.011 266)",
+          "oklch(27% 0.018 266)",
+          "oklch(38% 0.025 266)",
+          "oklch(50% 0.025 266)",
+          "oklch(61% 0.025 266)",
+          "oklch(73% 0.020 266)",
+          "oklch(84% 0.012 266)",
+          "oklch(95% 0.005 266)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "canonical": "#e8e9ec",
+        "tonalRamp": [
+          "oklch(15% 0.002 271)",
+          "oklch(27% 0.003 271)",
+          "oklch(38% 0.004 271)",
+          "oklch(50% 0.004 271)",
+          "oklch(61% 0.004 271)",
+          "oklch(73% 0.003 271)",
+          "oklch(84% 0.002 271)",
+          "oklch(95% 0.001 271)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Quiet Text",
+        "canonical": "#a2a7b3",
+        "tonalRamp": [
+          "oklch(15% 0.008 268)",
+          "oklch(27% 0.014 268)",
+          "oklch(38% 0.018 268)",
+          "oklch(50% 0.018 268)",
+          "oklch(61% 0.018 268)",
+          "oklch(73% 0.015 268)",
+          "oklch(84% 0.009 268)",
+          "oklch(95% 0.004 268)"
+        ]
+      },
+      "accent": {
+        "role": "primary",
+        "displayName": "Beam Blue",
+        "canonical": "#7ba8ff",
+        "tonalRamp": [
+          "oklch(15% 0.061 263)",
+          "oklch(27% 0.102 263)",
+          "oklch(38% 0.136 263)",
+          "oklch(50% 0.136 263)",
+          "oklch(61% 0.136 263)",
+          "oklch(73% 0.109 263)",
+          "oklch(84% 0.068 263)",
+          "oklch(95% 0.027 263)"
+        ]
+      },
+      "fill": {
+        "role": "primary",
+        "displayName": "Button Blue",
+        "canonical": "#2f66d6",
+        "tonalRamp": [
+          "oklch(15% 0.082 262)",
+          "oklch(27% 0.137 262)",
+          "oklch(38% 0.182 262)",
+          "oklch(50% 0.182 262)",
+          "oklch(61% 0.182 262)",
+          "oklch(73% 0.146 262)",
+          "oklch(84% 0.091 262)",
+          "oklch(95% 0.036 262)"
+        ]
+      },
+      "fill-hover": {
+        "role": "primary",
+        "displayName": "Button Blue, hover",
+        "canonical": "#336bdc",
+        "tonalRamp": [
+          "oklch(15% 0.082 262)",
+          "oklch(27% 0.137 262)",
+          "oklch(38% 0.183 262)",
+          "oklch(50% 0.183 262)",
+          "oklch(61% 0.183 262)",
+          "oklch(73% 0.147 262)",
+          "oklch(84% 0.092 262)",
+          "oklch(95% 0.037 262)"
+        ]
+      },
+      "on-fill": {
+        "role": "primary",
+        "displayName": "White on Button Blue",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(27% 0.000 90)",
+          "oklch(38% 0.000 90)",
+          "oklch(50% 0.000 90)",
+          "oklch(61% 0.000 90)",
+          "oklch(73% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "danger": {
+        "role": "state",
+        "displayName": "Danger",
+        "canonical": "#ff8a8a",
+        "tonalRamp": [
+          "oklch(15% 0.064 21)",
+          "oklch(27% 0.107 21)",
+          "oklch(38% 0.142 21)",
+          "oklch(50% 0.142 21)",
+          "oklch(61% 0.142 21)",
+          "oklch(73% 0.114 21)",
+          "oklch(84% 0.071 21)",
+          "oklch(95% 0.028 21)"
+        ]
+      },
+      "warning": {
+        "role": "state",
+        "displayName": "Warning",
+        "canonical": "#f0b44c",
+        "tonalRamp": [
+          "oklch(15% 0.062 78)",
+          "oklch(27% 0.103 78)",
+          "oklch(38% 0.137 78)",
+          "oklch(50% 0.137 78)",
+          "oklch(61% 0.137 78)",
+          "oklch(73% 0.110 78)",
+          "oklch(84% 0.069 78)",
+          "oklch(95% 0.027 78)"
+        ]
+      },
+      "bg-light": {
+        "role": "neutral",
+        "displayName": "House Black (light theme)",
+        "canonical": "#f3f4f7",
+        "tonalRamp": [
+          "oklch(15% 0.002 271)",
+          "oklch(27% 0.003 271)",
+          "oklch(38% 0.004 271)",
+          "oklch(50% 0.004 271)",
+          "oklch(61% 0.004 271)",
+          "oklch(73% 0.003 271)",
+          "oklch(84% 0.002 271)",
+          "oklch(95% 0.001 271)"
+        ]
+      },
+      "bar-light": {
+        "role": "neutral",
+        "displayName": "Console (light theme)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(27% 0.000 90)",
+          "oklch(38% 0.000 90)",
+          "oklch(50% 0.000 90)",
+          "oklch(61% 0.000 90)",
+          "oklch(73% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "surface-light": {
+        "role": "neutral",
+        "displayName": "Panel (light theme)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0.000 90)",
+          "oklch(27% 0.000 90)",
+          "oklch(38% 0.000 90)",
+          "oklch(50% 0.000 90)",
+          "oklch(61% 0.000 90)",
+          "oklch(73% 0.000 90)",
+          "oklch(84% 0.000 90)",
+          "oklch(95% 0.000 90)"
+        ]
+      },
+      "hover-light": {
+        "role": "neutral",
+        "displayName": "Raised (light theme)",
+        "canonical": "#eceef3",
+        "tonalRamp": [
+          "oklch(15% 0.003 269)",
+          "oklch(27% 0.005 269)",
+          "oklch(38% 0.007 269)",
+          "oklch(50% 0.007 269)",
+          "oklch(61% 0.007 269)",
+          "oklch(73% 0.006 269)",
+          "oklch(84% 0.004 269)",
+          "oklch(95% 0.001 269)"
+        ]
+      },
+      "line-light": {
+        "role": "neutral",
+        "displayName": "Seam (light theme)",
+        "canonical": "#e0e3e9",
+        "tonalRamp": [
+          "oklch(15% 0.004 265)",
+          "oklch(27% 0.007 265)",
+          "oklch(38% 0.009 265)",
+          "oklch(50% 0.009 265)",
+          "oklch(61% 0.009 265)",
+          "oklch(73% 0.007 265)",
+          "oklch(84% 0.004 265)",
+          "oklch(95% 0.002 265)"
+        ]
+      },
+      "edge-light": {
+        "role": "neutral",
+        "displayName": "Edge (light theme)",
+        "canonical": "#828998",
+        "tonalRamp": [
+          "oklch(15% 0.011 266)",
+          "oklch(27% 0.018 266)",
+          "oklch(38% 0.024 266)",
+          "oklch(50% 0.024 266)",
+          "oklch(61% 0.024 266)",
+          "oklch(73% 0.019 266)",
+          "oklch(84% 0.012 266)",
+          "oklch(95% 0.005 266)"
+        ]
+      },
+      "text-light": {
+        "role": "neutral",
+        "displayName": "Text (light theme)",
+        "canonical": "#1d2129",
+        "tonalRamp": [
+          "oklch(15% 0.007 264)",
+          "oklch(27% 0.012 264)",
+          "oklch(38% 0.016 264)",
+          "oklch(50% 0.016 264)",
+          "oklch(61% 0.016 264)",
+          "oklch(73% 0.013 264)",
+          "oklch(84% 0.008 264)",
+          "oklch(95% 0.003 264)"
+        ]
+      },
+      "muted-light": {
+        "role": "neutral",
+        "displayName": "Quiet Text (light theme)",
+        "canonical": "#555c6b",
+        "tonalRamp": [
+          "oklch(15% 0.012 266)",
+          "oklch(27% 0.019 266)",
+          "oklch(38% 0.026 266)",
+          "oklch(50% 0.026 266)",
+          "oklch(61% 0.026 266)",
+          "oklch(73% 0.021 266)",
+          "oklch(84% 0.013 266)",
+          "oklch(95% 0.005 266)"
+        ]
+      },
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Beam Blue (light theme)",
+        "canonical": "#2459d8",
+        "tonalRamp": [
+          "oklch(15% 0.091 264)",
+          "oklch(27% 0.152 264)",
+          "oklch(38% 0.203 264)",
+          "oklch(50% 0.203 264)",
+          "oklch(61% 0.203 264)",
+          "oklch(73% 0.162 264)",
+          "oklch(84% 0.101 264)",
+          "oklch(95% 0.041 264)"
+        ]
+      },
+      "fill-light": {
+        "role": "primary",
+        "displayName": "Button Blue (light theme)",
+        "canonical": "#2459d8",
+        "tonalRamp": [
+          "oklch(15% 0.091 264)",
+          "oklch(27% 0.152 264)",
+          "oklch(38% 0.203 264)",
+          "oklch(50% 0.203 264)",
+          "oklch(61% 0.203 264)",
+          "oklch(73% 0.162 264)",
+          "oklch(84% 0.101 264)",
+          "oklch(95% 0.041 264)"
+        ]
+      },
+      "fill-hover-light": {
+        "role": "primary",
+        "displayName": "Button Blue, hover (light theme)",
+        "canonical": "#2f66e6",
+        "tonalRamp": [
+          "oklch(15% 0.091 264)",
+          "oklch(27% 0.152 264)",
+          "oklch(38% 0.203 264)",
+          "oklch(50% 0.203 264)",
+          "oklch(61% 0.203 264)",
+          "oklch(73% 0.162 264)",
+          "oklch(84% 0.102 264)",
+          "oklch(95% 0.041 264)"
+        ]
+      },
+      "danger-light": {
+        "role": "state",
+        "displayName": "Danger (light theme)",
+        "canonical": "#b93232",
+        "tonalRamp": [
+          "oklch(15% 0.077 25)",
+          "oklch(27% 0.129 25)",
+          "oklch(38% 0.172 25)",
+          "oklch(50% 0.172 25)",
+          "oklch(61% 0.172 25)",
+          "oklch(73% 0.138 25)",
+          "oklch(84% 0.086 25)",
+          "oklch(95% 0.034 25)"
+        ]
+      },
+      "warning-light": {
+        "role": "state",
+        "displayName": "Warning (light theme)",
+        "canonical": "#8a5c06",
+        "tonalRamp": [
+          "oklch(15% 0.048 74)",
+          "oklch(27% 0.080 74)",
+          "oklch(38% 0.106 74)",
+          "oklch(50% 0.106 74)",
+          "oklch(61% 0.106 74)",
+          "oklch(73% 0.085 74)",
+          "oklch(84% 0.053 74)",
+          "oklch(95% 0.021 74)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Titles of empty views."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Titles on cards."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Everything else."
+      },
+      "body-touch": {
+        "displayName": "Body, touch",
+        "purpose": "Body on touch screens."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Folder, length, badges, notes and keys."
+      }
+    },
+    "shadows": [
+      {
+        "name": "float",
+        "value": "0 10px 36px rgba(0, 0, 0, .5)",
+        "purpose": "Sheets, menus and messages in the dark theme."
+      },
+      {
+        "name": "float-light",
+        "value": "0 10px 36px rgba(20, 24, 33, .18)",
+        "purpose": "The same in the light theme."
+      }
+    ],
+    "motion": [
+      {
+        "name": "press",
+        "value": "transform .1s ease-out",
+        "purpose": "A pressed button shrinks to 97%."
+      },
+      {
+        "name": "rise",
+        "value": "rise .2s ease-out",
+        "purpose": "A sheet comes up from the bottom."
+      },
+      {
+        "name": "scan",
+        "value": "scan 1.6s linear infinite",
+        "purpose": "The line of a running scan."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "ask",
+        "value": "600px"
+      },
+      {
+        "name": "dock-to-bar",
+        "value": "860px"
+      },
+      {
+        "name": "desktop-words",
+        "value": "900px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one filled button of a view: Roll, or Shuffle in the feed.",
+      "html": "<button class=\"ds-btn-primary\">Roll</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--edge, #727988); border-radius: 7px; background: var(--surface, #1c1e24); color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; cursor: pointer; } .ds-btn-primary:hover { background: var(--hover, #2a2d36); } .ds-btn-primary:active { transform: scale(.97); transition: transform .1s ease-out; } .ds-btn-primary:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } .ds-btn-primary { border-color: transparent; background: var(--fill, #2f66d6); color: #fff; font-weight: 600; padding: 0 16px; } .ds-btn-primary:hover { background: var(--fill-hover, #336bdc); }"
+    },
+    {
+      "name": "Button",
+      "kind": "button",
+      "refersTo": "button",
+      "description": "An ordinary action in settings and sheets.",
+      "html": "<button class=\"ds-btn\">Add folder</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--edge, #727988); border-radius: 7px; background: var(--surface, #1c1e24); color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; cursor: pointer; } .ds-btn:hover { background: var(--hover, #2a2d36); } .ds-btn:active { transform: scale(.97); transition: transform .1s ease-out; } .ds-btn:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } "
+    },
+    {
+      "name": "Quiet Button",
+      "kind": "button",
+      "refersTo": "button-quiet",
+      "description": "Everything in the bar and the dock except Roll.",
+      "html": "<button class=\"ds-btn-quiet\">Past rolls</button>",
+      "css": ".ds-btn-quiet { display: inline-flex; align-items: center; justify-content: center; min-height: 32px; padding: 0 12px; border: 1px solid var(--edge, #727988); border-radius: 7px; background: var(--surface, #1c1e24); color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; cursor: pointer; } .ds-btn-quiet:hover { background: var(--hover, #2a2d36); } .ds-btn-quiet:active { transform: scale(.97); transition: transform .1s ease-out; } .ds-btn-quiet:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } .ds-btn-quiet { border-color: transparent; background: none; } .ds-btn-quiet:hover { background: var(--hover, #2a2d36); }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Search with the number of matches inside its outline.",
+      "html": "<div class=\"ds-search\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.5\"/><path d=\"M10.4 10.4 14 14\"/></svg><input aria-label=\"Search titles and folders\" placeholder=\"Search titles and folders\"><span>11 items</span></div>",
+      "css": ".ds-search { display: flex; align-items: center; gap: 6px; width: 340px; height: 32px; padding: 0 9px; box-sizing: border-box; border: 1px solid var(--edge, #727988); border-radius: 7px; background: var(--bg, #111216); color: var(--muted, #a2a7b3); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; } .ds-search:focus-within { border-color: var(--accent, #7ba8ff); outline: 1px solid var(--accent, #7ba8ff); } .ds-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text, #e8e9ec); font: inherit; }"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A thumbnail with its words on a shade. The gradient stands in for a picture.",
+      "html": "<button class=\"ds-card ds-card-picture\"><span class=\"ds-card-words\"><span class=\"ds-card-title\">Harbour at dusk</span><span class=\"ds-card-foot\"><span class=\"ds-card-folder\">Travel</span><span class=\"ds-card-length\">0:04</span></span></span></button>",
+      "css": ".ds-card { position: relative; width: 320px; aspect-ratio: 16 / 9; border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: var(--hover, #2a2d36); color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; text-align: left; cursor: pointer; } .ds-card:hover { box-shadow: 0 0 0 2px var(--edge, #727988); } .ds-card:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } .ds-card:active { opacity: .95; } .ds-card-words { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 8px 6px; } .ds-card-title { display: block; font-weight: 600; line-height: 1.25; } .ds-card-foot { display: flex; gap: 6px; font-size: 12px; } .ds-card-folder { flex: 1; opacity: .85; } .ds-card-length { font-weight: 500; font-variant-numeric: tabular-nums; } .ds-card-picture { background: linear-gradient(150deg, #1b4965, #f4a261 45%); } .ds-card-picture .ds-card-words { color: #fff; background: linear-gradient(to top, rgba(0, 0, 0, .85), rgba(0, 0, 0, .55) 55%, transparent); }"
+    },
+    {
+      "name": "Card without a Picture",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Shown while there is no thumbnail, and for music without a cover.",
+      "html": "<button class=\"ds-card\"><span class=\"ds-card-kind\"><svg viewBox=\"0 0 16 16\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M6.2 11.8V3.6l7-1.4v8.2\"/><circle cx=\"4.4\" cy=\"11.8\" r=\"1.8\"/><circle cx=\"11.4\" cy=\"10.4\" r=\"1.8\"/></svg></span><span class=\"ds-card-words\"><span class=\"ds-card-title\">Slow river</span><span class=\"ds-card-foot\"><span class=\"ds-card-folder\">Music</span><span class=\"ds-card-length\">0:30</span></span></span></button>",
+      "css": ".ds-card { position: relative; width: 320px; aspect-ratio: 16 / 9; border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: var(--hover, #2a2d36); color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; text-align: left; cursor: pointer; } .ds-card:hover { box-shadow: 0 0 0 2px var(--edge, #727988); } .ds-card:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } .ds-card:active { opacity: .95; } .ds-card-words { position: absolute; left: 0; right: 0; bottom: 0; padding: 22px 8px 6px; } .ds-card-title { display: block; font-weight: 600; line-height: 1.25; } .ds-card-foot { display: flex; gap: 6px; font-size: 12px; } .ds-card-folder { flex: 1; opacity: .85; } .ds-card-length { font-weight: 500; font-variant-numeric: tabular-nums; } .ds-card-kind { position: absolute; inset: 0; display: grid; place-items: center; opacity: .5; } .ds-card-kind svg { width: 48px; height: 48px; }"
+    },
+    {
+      "name": "Dock",
+      "kind": "nav",
+      "description": "The bottom bar of narrow web windows.",
+      "html": "<nav class=\"ds-dock\"><button class=\"ds-dock-quiet\">Past rolls</button><button class=\"ds-dock-roll\">Roll</button><button class=\"ds-dock-quiet\">Filters</button></nav>",
+      "css": ".ds-dock { display: grid; grid-template-columns: 1fr 1.2fr 1fr; gap: 8px; width: 390px; padding: 6px 8px; box-sizing: border-box; background: var(--bar, #17181d); border-top: 1px solid var(--line, #2a2d35); } .ds-dock button { min-height: 48px; border: 0; border-radius: 7px; background: none; color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; font-size: 15px; cursor: pointer; } .ds-dock button:hover { background: var(--hover, #2a2d36); } .ds-dock button:active { transform: scale(.97); } .ds-dock button:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: 2px; } .ds-dock .ds-dock-roll { background: var(--fill, #2f66d6); color: #fff; font-weight: 600; } .ds-dock .ds-dock-roll:hover { background: var(--fill-hover, #336bdc); }"
+    },
+    {
+      "name": "Menu",
+      "kind": "custom",
+      "refersTo": "menu-item",
+      "description": "The actions of a card.",
+      "html": "<div class=\"ds-menu\"><button>Play</button><button>Copy</button><button class=\"ds-menu-danger\">Remove from library</button></div>",
+      "css": ".ds-menu { width: 260px; padding: 4px; box-sizing: border-box; background: var(--surface, #1c1e24); border: 1px solid var(--line, #2a2d35); border-radius: 12px; box-shadow: 0 10px 36px rgba(0, 0, 0, .5); } .ds-menu button { display: block; width: 100%; min-height: 36px; padding: 4px 10px; border: 0; border-radius: 6px; background: none; color: var(--text, #e8e9ec); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; text-align: left; cursor: pointer; } .ds-menu button:hover, .ds-menu button:active { background: var(--hover, #2a2d36); } .ds-menu button:focus-visible { outline: 2px solid var(--accent, #7ba8ff); outline-offset: -2px; } .ds-menu .ds-menu-danger { color: var(--danger, #ff8a8a); }"
+    },
+    {
+      "name": "Message",
+      "kind": "custom",
+      "description": "A short sentence at the bottom, with at most one action.",
+      "html": "<div class=\"ds-message\" role=\"status\"><span>Removed from the library</span><button>Undo</button></div>",
+      "css": ".ds-message { display: inline-flex; align-items: center; gap: 12px; padding: 8px 14px; border-radius: 9px; background: var(--text, #e8e9ec); color: var(--bg, #111216); font: 13px/1.4 -apple-system, BlinkMacSystemFont, \"Segoe UI Variable Text\", \"Segoe UI\", system-ui, sans-serif; box-shadow: 0 10px 36px rgba(0, 0, 0, .5); } .ds-message button { min-height: 26px; padding: 0 7px; border: 1px solid currentColor; border-radius: 5px; background: none; color: inherit; font: inherit; cursor: pointer; } .ds-message button:hover { opacity: .8; } .ds-message button:active { transform: scale(.97); } .ds-message button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Projection Room",
+    "overview": "A dark room with bright pictures in it. The thumbnails are the only thing with colour and light; everything else is a control in the dark that can be found when it is needed. The dark theme is the true one. The light theme is a faithful translation for bright surroundings, not a second design.\n\nThe screen belongs to the thumbnails and to the little that has to be known about them: title, folder, length. That is judged first in the **feed**, the mode used most, and then in the roll. A change that costs card area needs a reason that is worth more than the pictures it hides.\n\nIt is one design drawn twice, in CSS for the web app and with GPUI for the desktop app. Both use the values above. The few places where the desktop app differs on purpose are listed under Components.",
+    "keyCharacteristics": [
+      "Cool, nearly black neutrals in close steps; one blue.",
+      "Cards edge to edge, 6px apart, 8px from the edge of the window.",
+      "One bar of controls. Words sit on the pictures, not beside them.",
+      "The font of the system, at 13px. No display type.",
+      "Flat. Shadow only under what floats.",
+      "Works tall, square and wide."
+    ],
+    "rules": [
+      {
+        "name": "The One Blue Rule",
+        "body": "There is one hue for action and state. On a screen at most one thing is filled with it, apart from ticked boxes, and in the main view that thing is Roll, or Shuffle in the feed.",
+        "section": "colors"
+      },
+      {
+        "name": "The Two Blues Rule",
+        "body": "Beam Blue is drawn on dark ground; Button Blue has white text on it. They are never swapped: white on Beam Blue cannot be read.",
+        "section": "colors"
+      },
+      {
+        "name": "The Edge Rule",
+        "body": "A control has an outline in Edge or no outline at all. Seam is too faint to say that something can be pressed.",
+        "section": "colors"
+      },
+      {
+        "name": "The Still Digits Rule",
+        "body": "Lengths, counts and times that change or stand in a column have digits of equal width.",
+        "section": "typography"
+      },
+      {
+        "name": "The Whole Roll Rule",
+        "body": "A roll is seen at once, without scrolling, whenever its cards can be big enough. Whatever covers part of the window, such as the dock, counts as not there when the cards are sized.",
+        "section": "layout"
+      },
+      {
+        "name": "The Nothing Moves Rule",
+        "body": "What comes and goes, such as the progress of a scan, a message or a badge, lies over the layout. It never pushes the cards.",
+        "section": "layout"
+      },
+      {
+        "name": "The Finger Rule",
+        "body": "With a coarse pointer controls are 44px high instead of 32px. That depends on the pointer, not on the width of the window.",
+        "section": "layout"
+      },
+      {
+        "name": "The Only Floating Things Rule",
+        "body": "If it does not lie over something else, it has no shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do design the feed first, then the roll, then everything else.",
+      "Do check tall (390 × 844, desktop 560 × 900), square (800 × 800) and wide (1180 × 760) before a change is done.",
+      "Do put a change into both apps: `app.css` and `theme.rs` hold the same colours.",
+      "Do judge in the dark theme first, then make sure that the light one says the same.",
+      "Do keep 6px between cards and 8px around them.",
+      "Do outline controls in Edge (#727988, light #828998)."
+    ],
+    "donts": [
+      "Don't add a second bar, a sidebar or a heading above the cards.",
+      "Don't crop pictures in the feed, or put words beside or below a card.",
+      "Don't give cards shadows, outlines or grounds that compete with the picture.",
+      "Don't use blue for decoration, or fill a second button in the main view with it.",
+      "Don't put white text on Beam Blue (#7ba8ff).",
+      "Don't move cards to make room for a message, a badge or progress.",
+      "Don't use text smaller than 12px."
+    ]
+  },
+  "designMdFingerprint": {
+    "algorithm": "sha256",
+    "normalization": "lf-v1",
+    "digest": "c8bf25efca3174788ca0126f67251d06c0d101fa9b4d59c81ad59558463cb98a"
+  }
+}

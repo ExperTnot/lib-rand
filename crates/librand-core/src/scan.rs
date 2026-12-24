@@ -224,7 +224,7 @@ impl Scan<'_> {
             }
         };
         let size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
-        let mtime = meta.modified().map(timestamp).unwrap_or_default();
+        let mtime = meta.modified().map_or_default(timestamp);
         let is_current =
             |item: MediaItem| (item.kind, item.size, item.mtime) == (kind, size, mtime);
         if !known.is_some_and(is_current) {

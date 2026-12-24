@@ -1,4 +1,4 @@
-/* lib·rand web: one page in plain JavaScript. */
+/* lib-rand web: one page in plain JavaScript. */
 "use strict";
 
 /* ================================================================== icons */
@@ -11,6 +11,7 @@ const ICONS = {
   video: '<rect x="1.7" y="4" width="9.3" height="8" rx="1.7"/><path d="m11 7.1 3.3-1.9v5.6L11 8.9"/>',
   audio: '<path d="M6.2 11.8V3.6l7-1.4v8.2"/><circle cx="4.4" cy="11.8" r="1.8"/><circle cx="11.4" cy="10.4" r="1.8"/>',
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  folder: '<path d="M1.8 11.7V4.3A.9.9 0 0 1 2.7 3.4H6L7.6 5.2H13.3A.9.9 0 0 1 14.2 6.1V11.7A.9.9 0 0 1 13.3 12.6H2.7A.9.9 0 0 1 1.8 11.7Z"/>',
   more: '<circle class="f" cx="3.6" cy="8" r="1.15"/><circle class="f" cx="8" cy="8" r="1.15"/><circle class="f" cx="12.4" cy="8" r="1.15"/>',
 };
 
@@ -66,9 +67,6 @@ function storeGet(key) {
 }
 function storeSet(key, value) {
   try { localStorage.setItem("librand." + key, value); } catch { /* not stored */ }
-}
-function storeDel(key) {
-  try { localStorage.removeItem("librand." + key); } catch { /* not stored */ }
 }
 
 const isTouch = matchMedia("(hover: none)").matches;
@@ -173,14 +171,13 @@ function setOnline(online) {
     if (S.server) {
       refreshCount();
       if (F && F.failed) retryFeed();
-      if (S.view === "grid" && !S.roll && S.server.rolls) loadRoll(-1);
       if (Object.keys(unsaved).length) saveSettings({});
     }
   } else if (S.server) {
     message("No connection to the server. Trying again…", { ms: 0 });
   }
   schedulePoll();
-  renderChrome();
+  refresh();
 }
 
 /* Every second during a scan, else every 30; without a connection after 2, 4, 8, … seconds.
@@ -211,8 +208,7 @@ async function poll() {
       S.server.asked = true;
     }
     if (S.roll && S.roll.index >= S.server.rolls) S.roll = null; // cleared elsewhere
-    // A roll's cards are never rebuilt from here: only the empty screens and the bars.
-    if (S.roll) renderChrome(); else render();
+    refresh();
     updateLibraryStats();
   } catch (err) {
     if (err.status !== 0) console.error(err);
@@ -333,7 +329,7 @@ function writeHistory() {
   if (moving || !S.server) return;
   if (step > layers.length) { moving = true; history.go(layers.length - step); return; }
   const query = S.filters.query;
-  document.title = query ? `${query} on lib·rand` : "lib·rand";
+  document.title = query ? `${query} on lib-rand` : "lib-rand";
   if (pushNext && !step) history.pushState({ layer: 0 }, "", address());
   else history.replaceState({ layer: step }, "", address());
   pushNext = false;
@@ -356,11 +352,10 @@ async function readAddress() {
   const q = new URLSearchParams(location.search);
   const only = q.get("only");
   setFilters({ query: q.get("q") || "", ignore_case: !q.has("case"), video: only !== "audio", audio: only !== "video" });
-  if (q.get("view") === "feed") { showView("feed"); return; }
-  showView("grid");
+  if (q.get("view") === "feed") { await showView("feed"); return; }
   const id = q.get("roll");
-  if (S.roll && id === rollId(S.roll.index, S.roll.info.rolled)) return;
-  await loadRoll(id ? await findRoll(id) : -1);
+  const shown = S.roll && id === rollId(S.roll.index, S.roll.info.rolled);
+  await showView("grid", { roll: shown ? null : id ? await findRoll(id) : -1 });
 }
 
 /* A roll goes by its time: its number shifts once 500 are stored and the oldest leave. */
@@ -478,10 +473,10 @@ function fillCardChoice() {
 
 /* A new number applies to the next roll. */
 function chooseCards(value) {
-  if (value === "feed") { showView("feed", true); return; }
+  if (value === "feed") { showView("feed", { push: true }); return; }
   const [rows, cols] = S.server.presets.find(([r, c]) => r * c === Number(value));
   saveSettings({ grid_rows: rows, grid_cols: cols });
-  showView("grid", true);
+  showView("grid", { push: true });
 }
 
 /* The space the grid may use, and the smallest card that is still usable in it. */
@@ -586,8 +581,8 @@ function renderRoll() {
 }
 
 /* The cards on the screen: the roll's, or the placed ones of the feed in its order. */
-const shownItems = () => (S.view === "feed" ? (F ? F.placed : []) : S.roll ? S.roll.items : []);
-const cardAt = (i) => (S.view === "feed" ? (F && F.els[i]) : D.grid.children[i]) || null;
+const shownItems = () => (F ? F.placed : S.roll ? S.roll.items : []);
+const cardAt = (i) => (F ? F.els : D.grid.children)[i] || null;
 
 /* One card is in the tab order; the arrow keys move on from it. */
 let marked = null;
@@ -636,11 +631,20 @@ function libraryGap() {
 
 function render() {
   if (!S.server) return;
+  renderChrome(); // first: the cards get the space that the bars leave
   if (S.view === "grid") {
     if (S.roll && S.roll.items.length) renderRoll();
+    else if (!S.roll && S.server.rolls) {
+      D.empty.hidden = true;
+      if (S.online && !loadingRoll) loadRoll(-1);
+    }
     else showEmpty(libraryGap() || (S.roll ? "empty_roll" : "no_rolls"));
   }
-  renderChrome();
+}
+
+/* After news from the server. The cards of a roll are never rebuilt from here. */
+function refresh() {
+  if (S.roll) renderChrome(); else render();
 }
 
 const matches = () => S.matched ?? S.server.total;
@@ -678,10 +682,11 @@ function syncBottomHeight() {
 /* ================================================================== rolls */
 
 /* Shows a stored roll; `index` -1 is the newest. `push`: Back returns to the one before. */
-let wanted = 0, rollSeq = 0;
+let wanted = 0, rollSeq = 0, loadingRoll = false;
 async function loadRoll(index, { push = false } = {}) {
   const seq = ++rollSeq;
   wanted = index;
+  loadingRoll = true;
   try {
     const roll = await api("GET", `/api/history/${index}`);
     if (seq !== rollSeq) return;
@@ -696,6 +701,8 @@ async function loadRoll(index, { push = false } = {}) {
     if (err.status !== 404) { fail(err, () => loadRoll(index, { push })); return; }
     S.roll = null;
     S.server.rolls = 0;
+  } finally {
+    if (seq === rollSeq) loadingRoll = false;
   }
   render();
   syncHistory();
@@ -724,17 +731,20 @@ function changeRoll(delta) {
   if (target >= 0 && target < S.server.rolls) loadRoll(target, { push: true });
 }
 
-function showView(view, push = false) {
+/* The only way into a view. The grid shows the stored roll `roll` (-1 is the newest), or the
+   one it had before. `boot`: see startFeed. */
+async function showView(view, { push = false, roll = null, boot = false } = {}) {
   if (view !== S.view) {
     S.view = view;
     storeSet("view", view);
     S.current = 0;
     pushNext = pushNext || push;
-    if (view === "feed") startFeed();
+    if (view === "feed") startFeed({ boot });
     else { stopFeed(); D.feed.hidden = true; }
     syncHistory();
   }
-  if (view === "feed") renderChrome(); else render();
+  if (roll !== null && !S.roll) renderChrome(); else render();
+  if (view === "grid" && roll !== null) await loadRoll(roll, { push });
 }
 
 /* "Today 16:05" for the server's "2026-12-23 16:05:12". */
@@ -786,8 +796,7 @@ function pastRow(r, s) {
   $("button", row).addEventListener("click", () => {
     s.close();
     if (shown) return;
-    showView("grid", true);
-    loadRoll(r.index, { push: true });
+    showView("grid", { push: true, roll: r.index });
   });
   if (!shown) return row;
   const { info, missing } = S.roll;
@@ -1116,7 +1125,7 @@ function askFirst(button, question, okText, run) {
 
 /* A label with its control. The label is the whole row, so a tap anywhere hits it. */
 function row(label, hint, ...controls) {
-  const tag = controls.length > 1 || controls[0].tagName === "BUTTON" ? "div" : "label";
+  const tag = controls.length > 1 || controls[0].matches("button, div") ? "div" : "label";
   const node = el(`<${tag} class="row"><span>${esc(label)}${hint ? `<small>${esc(hint)}</small>` : ""}</span></${tag}>`);
   node.append(...controls);
   return node;
@@ -1128,17 +1137,44 @@ function checkRow(label, hint, key) {
   return row(label, hint, box);
 }
 
-function select(label, key, options, after) {
-  const node = el(`<select class="field" aria-label="${esc(label)}">${options.map(([v, text]) => `<option value="${esc(v)}">${esc(text)}</option>`).join("")}</select>`);
-  node.value = String(options.some(([v]) => v === S.settings[key]) ? S.settings[key] : options[0][0]);
-  node.addEventListener("change", () => {
-    const [value] = options.find(([v]) => String(v) === node.value);
-    const saved = saveSettings({ [key]: value });
+/* A drop-down list. Here and in choices, what is stored but not offered counts as the first one. */
+function selectRow(label, key, options) {
+  const node = el(`<select class="field" aria-label="${esc(label)}">${options.map(([, text]) => `<option>${esc(text)}</option>`).join("")}</select>`);
+  node.selectedIndex = Math.max(0, options.findIndex(([v]) => v === S.settings[key]));
+  node.addEventListener("change", () => saveSettings({ [key]: options[node.selectedIndex][0] }));
+  return row(label, "", node);
+}
+
+/* A few choices side by side. */
+function choices(label, key, options, after) {
+  const now = Math.max(0, options.findIndex(([v]) => v === S.settings[key]));
+  const node = el(`<div class="choices" role="radiogroup" aria-label="${esc(label)}">${options.map(([, text], i) => `<label><input type="radio" name="${key}" value="${i}" ${i === now ? "checked" : ""}><span>${esc(text)}</span></label>`).join("")}</div>`);
+  node.addEventListener("change", (e) => {
+    const saved = saveSettings({ [key]: options[e.target.value][0] });
     if (after) after(saved);
   });
   return node;
 }
-const selectRow = (label, hint, key, options, after) => row(label, hint, select(label, key, options, after));
+const choiceRow = (label, hint, key, options, after) => row(label, hint, choices(label, key, options, after));
+
+/* What "avoid repeats" does: a row of small cards, the last rolled at the left. The brighter
+   a card, the better its chance. Same rule as karma.rs in librand-core. */
+function drawChances() {
+  const strip = settingsPage && $(".chances", settingsPage);
+  if (!strip) return;
+  const st = S.settings, count = 40, total = Math.max(1, S.server.total), byTime = st.karma_mode === "time";
+  const last = st.pool_window_unit === "count" ? Math.min(st.pool_window_value, total) : total * Math.min(100, st.pool_window_value) / 100;
+  const chance = (place) => {
+    if (byTime) return .002 + .998 / (1 + Math.exp(-4 * (2 * place - 1)));
+    const rank = place * total;
+    if (rank >= last) return 1;
+    const t = Math.min(1, rank / Math.max(1, last - 1));
+    return .001 + .999 * t * t * (3 - 2 * t);
+  };
+  const cards = Array.from({ length: count }, (_, i) => `<i style="opacity:${(.1 + .75 * chance(i / count)).toFixed(3)}"></i>`).join("");
+  const half = byTime ? `<span>Half after ${plural(st.half_life_hours, "hour")}</span>` : "";
+  strip.innerHTML = `<div aria-hidden="true">${cards}</div><p class="note"><span>Just rolled: hardly any chance</span>${half}<span>Full chance</span></p>`;
+}
 
 function number(label, key, min, step) {
   const node = el(`<input class="field" type="number" min="${min}" step="${step}" value="${esc(S.settings[key])}" inputmode="decimal" aria-label="${esc(label)}">`);
@@ -1146,50 +1182,56 @@ function number(label, key, min, step) {
     const value = Number(node.value);
     const ok = value >= min && (step !== 1 || Number.isInteger(value));
     node.setAttribute("aria-invalid", String(!ok));
-    $("small", node.parentElement)?.remove();
-    if (ok) saveSettings({ [key]: value });
-    else $("span", node.parentElement).append(el(`<small class="error" role="alert">Enter ${step === 1 ? "a whole number, 1" : `a number, ${min.toLocaleString()}`} or more.</small>`));
+    const name = $("span", node.closest(".row"));
+    $("small", name)?.remove();
+    if (ok) { saveSettings({ [key]: value }); drawChances(); }
+    else name.append(el(`<small class="error" role="alert">Enter ${step === 1 ? "a whole number, 1" : `a number, ${min.toLocaleString()}`} or more.</small>`));
   });
   return node;
-}
-
-function libraryStats() {
-  const { kinds, scan } = S.server;
-  if (scan.running) return scan.message || "Reading your folders…";
-  return `${plural(kinds.video || 0, "video")}, ${plural(kinds.audio || 0, "audio file")}`;
 }
 
 /* Only these change by themselves, so focus and scroll stay put. */
 function updateLibraryStats() {
   if (!settingsPage) return;
-  const { folders, scan } = S.server;
-  $("[data-stats]", settingsPage).textContent = libraryStats();
+  const { folders, kinds, scan } = S.server;
+  $("[data-stats]", settingsPage).textContent = scan.running ? scan.message || "Reading your folders…"
+    : `${plural(kinds.video || 0, "video")}, ${plural(kinds.audio || 0, "audio file")}`;
   $("[data-scan]", settingsPage).disabled = !folders.length || scan.running;
 }
 
 function openSettings() {
   const s = sheet({ title: "Settings", kind: "page" });
   settingsPage = s.body;
+  s.body.classList.add("settings");
+  jumped = false;
+  s.body.addEventListener("scroll", followSections, { passive: true });
+  for (const type of ["wheel", "touchmove", "keydown", "pointerdown"]) s.body.addEventListener(type, () => { jumped = false; }, { passive: true });
   s.onClose = () => { settingsPage = null; };
   drawSettings();
 }
 
+/* Draws all of them anew. The keyboard and the scroll stay where they are. */
 function drawSettings() {
   const srv = S.server, st = S.settings;
+  const at = document.activeElement, held = settingsPage.contains(at) && at.name;
+  const scrolled = settingsPage.scrollTop;
   const section = (title, ...rows) => {
-    const node = el(`<section><h3>${title}</h3></section>`);
-    node.append(...rows.filter(Boolean));
+    const node = el(`<section><header><h3 tabindex="-1">${title}</h3></header><div class="panel"></div></section>`);
+    $(".panel", node).append(...rows.filter(Boolean));
     return node;
   };
-  const button = (text) => el(`<button class="btn" type="button">${text}</button>`);
+  const button = (text, look = "") => el(`<button class="btn ${look}" type="button">${text}</button>`);
 
   const folders = srv.folders.map((f) => {
-    const name = f.path || "The whole media folder";
-    const node = row(name, f.exists ? "" : "This folder is missing", askFirst(button("Remove"), `Remove ${f.path || "it"} from the library?`, "Remove", async () => {
+    const name = f.path || "The whole media folder", parts = f.path.split("/");
+    const nested = parts.length > 1 ? f.path : "";
+    const node = row(parts.at(-1) || name, f.exists ? nested : "This folder is missing", askFirst(button("Remove", "quiet"), `Remove ${f.path || "it"} from the library?`, "Remove", async () => {
       await api("POST", "/api/folders/remove", { path: f.path });
       await foldersChanged();
     }));
     $("button", node).setAttribute("aria-label", `Remove ${name}`);
+    if (!f.exists) $("small", node).className = "warn";
+    node.prepend(el(icon("folder")));
     return node;
   });
   const add = button("Add folder");
@@ -1198,14 +1240,14 @@ function drawSettings() {
   const scan = button("Rescan now");
   scan.dataset.scan = "";
   scan.addEventListener("click", startScan);
-  const folderActions = el('<div class="stack"></div>');
-  folderActions.append(add, scan, el('<span class="note" role="status" data-stats></span>'));
+  if (!folders.length) folders.push(el('<p class="row note">No folders yet. Add one with videos or music.</p>'));
 
   const byTime = st.karma_mode === "time";
+  const redrawCards = () => { if (S.view === "grid" && S.roll) renderRoll(); };
   const thumbs = row("Stored thumbnails", "…", askFirst(button("Delete"), "Delete all thumbnails?", "Delete", async () => {
     await api("POST", "/api/thumbs/clear");
     drawSettings();
-    if (S.view === "grid" && S.roll) renderRoll();
+    redrawCards();
   }));
   const prepare = checkRow("Make all thumbnails in advance", "Needs disk space, and hours for a large library", "thumb_prepare");
   api("GET", "/api/thumbs/stats").then((cache) => {
@@ -1213,36 +1255,39 @@ function drawSettings() {
     const note = { working: "Working on it…", done: "All are made", "disk full": "Paused: the disk is almost full", error: "Stopped after an error. The server's log has the details." }[cache.prepare];
     if (note && S.settings.thumb_prepare) $("small", prepare).textContent = note;
   }).catch(fail);
-  const redrawCards = async (saved) => {
-    // Before that the server would send the old thumbnails.
-    await saved;
-    if (S.view === "grid" && S.roll) renderRoll();
-  };
 
   const logout = srv.auth && button("Log out");
   if (logout) logout.addEventListener("click", async () => { await api("POST", "/api/logout").catch(() => {}); location.assign(location.pathname); });
 
-  settingsPage.replaceChildren(
-    section("Library", ...folders, folderActions,
-      checkRow("Rescan when lib·rand starts", "", "rescan_on_start"),
-      selectRow("Rescan automatically", "", "rescan_interval_sec", srv.rescan_intervals.map(([text, v]) => [v, text]))),
+  const sections = [
+    section("Library",
+      ...folders,
+      checkRow("Rescan when lib-rand starts", "", "rescan_on_start"),
+      selectRow("Rescan automatically", "rescan_interval_sec", srv.rescan_intervals.map(([text, v]) => [v, text]))),
     section("Avoid repeats",
-      selectRow("Make items less likely", "", "karma_mode", [["pool", "The last ones rolled"], ["time", "For some time after a roll"]], drawSettings),
+      el('<div class="chances"></div>'),
+      choiceRow("Make items less likely", "", "karma_mode", [["pool", "The last ones rolled"], ["time", "For some time"]], drawSettings),
       byTime ? row("Hours until half the chance is back", "", number("Hours until half the chance is back", "half_life_hours", 0.05, "any"))
         : row("How many of the last ones", "", number("How many of the last ones", "pool_window_value", 1, 1),
-          select("Unit", "pool_window_unit", [["percent", "% of the library"], ["count", "items"]])),
+          choices("Unit", "pool_window_unit", [["percent", "% of the library"], ["count", "items"]], drawChances)),
       row("Give every item the same chance again", "", askFirst(button("Reset"), "Forget what was rolled?", "Reset", async () => {
         await api("POST", "/api/karma/reset");
         message("Every item has the same chance again.");
       }))),
-    section("Cards",
-      selectRow(isTouch ? "Tapping a card" : "Clicking a card", "", "tap_action", [["browser", "Plays it"], ["menu", "Opens its menu"], ...APPS.map(([key, name]) => [key, `Opens ${name}`])]),
-      selectRow("File type and size", "", "card_details", isTouch ? [["hover", "Show"], ["never", "Hide"]] : [["hover", "Show on hover"], ["always", "Show always"], ["never", "Hide"]], applyDetails),
-      selectRow("Thumbnail quality", "", "thumb_width", srv.thumb_quality.map(([text, w]) => [w, text]), redrawCards),
-      prepare, thumbs,
-      !srv.ffmpeg && el('<p class="note warn">The server has no ffmpeg, so videos have no thumbnails.</p>')),
+    section("Playing",
+      selectRow(isTouch ? "Tapping a card" : "Clicking a card", "tap_action", [["browser", "Plays it"], ["menu", "Opens its menu"], ...APPS.map(([key, name]) => [key, `Opens ${name}`])])),
+    section("Thumbnails",
+      !srv.ffmpeg && el('<p class="row warn">The server has no ffmpeg, so videos have no thumbnails.</p>'),
+      choiceRow("Quality", `${st.thumb_width} pixels wide`, "thumb_width", srv.thumb_quality.map(([text, w]) => [w, text]), async (saved) => {
+        drawSettings();
+        await saved; // before that the server would send the old thumbnails
+        redrawCards();
+      }),
+      prepare, thumbs),
     section("General",
-      selectRow("Theme", "", "theme", [["system", "Same as the device"], ["dark", "Dark"], ["light", "Light"]], applyTheme),
+      choiceRow("Theme", "", "theme", [["system", "Same as the device"], ["dark", "Dark"], ["light", "Light"]], applyTheme),
+      choiceRow("File type and size", "In the corner of a card", "card_details", isTouch ? [["hover", "Show"], ["never", "Hide"]] : [["hover", "On hover"], ["always", "Always"], ["never", "Never"]], applyDetails),
+      choiceRow("Keep the feed", "Your place in it while you are away", "feed_keep_sec", srv.feed_keep.map(([text, seconds]) => [seconds, text])),
       srv.rolls > 0 && row("Past rolls", `${plural(srv.rolls, "roll")} stored`, askFirst(button("Clear"), "Clear all past rolls?", "Clear", async () => {
         await api("DELETE", "/api/history");
         S.roll = null;
@@ -1250,11 +1295,40 @@ function drawSettings() {
         render();
         drawSettings();
       })),
-      isTouch ? null : el(`<details><summary>Keyboard shortcuts</summary>${shortcutsHTML()}</details>`),
-      logout,
-      el(`<p class="note">Version ${esc(srv.version)}</p>`)),
-  );
+      logout && row("This device", "Logged in with the password", logout),
+      isTouch ? null : el(`<details class="row"><summary>Keyboard shortcuts</summary>${shortcutsHTML()}</details>`)),
+  ];
+  const actions = el('<div class="stack"></div>');
+  actions.append(scan, add);
+  $("header", sections[0]).append(el('<span class="note" role="status" data-stats></span>'), actions);
+  const list = el(`<nav class="sections" aria-label="Sections">${sections.map((node) => `<button class="btn quiet" type="button">${$("h3", node).textContent}</button>`).join("")}</nav>`);
+  $$("button", list).forEach((go, i) => go.addEventListener("click", () => {
+    markSection(i);
+    jumped = true;
+    sections[i].scrollIntoView();
+    $("h3", sections[i]).focus({ preventScroll: true });
+  }));
+  const all = el('<div class="sections-body"></div>');
+  all.append(...sections, el(`<p class="note">Version ${esc(srv.version)}</p>`));
+  settingsPage.replaceChildren(list, all);
+  settingsPage.scrollTop = scrolled;
+  if (held) $(`[name="${held}"]:checked`, settingsPage)?.focus({ preventScroll: true });
+  followSections();
+  drawChances();
   updateLibraryStats();
+}
+
+/* The list beside the sections shows which one is at the top. The last ones never get there,
+   so a chosen one stays marked until the page is scrolled by hand. */
+let jumped = false;
+function markSection(at) {
+  $$(".sections button", settingsPage).forEach((go, i) => go.toggleAttribute("aria-current", i === at));
+}
+function followSections() {
+  if (!settingsPage || jumped) return;
+  const { top } = settingsPage.getBoundingClientRect(), sections = $$("section", settingsPage);
+  const end = settingsPage.scrollTop > 0 && settingsPage.scrollTop + settingsPage.clientHeight >= settingsPage.scrollHeight - 1;
+  markSection(end ? sections.length - 1 : Math.max(0, sections.findLastIndex((node) => node.getBoundingClientRect().top <= top + 40)));
 }
 
 function applyDetails() { D.main.dataset.details = S.settings.card_details || "hover"; }
@@ -1309,12 +1383,12 @@ async function openFolders() {
 /* =================================================================== feed */
 /* Endless shuffle of the matching items, in masonry columns. Cards are the grid's cards,
    only their height follows the thumbnail's own ratio (nothing is cropped). The shuffle
-   and position survive a reload ("like TikTok") until reshuffled, filters change or the
-   feed sat idle for FEED_IDLE_MS. The server side is read-only: no history, no karma. */
+   and position are remembered for each search until a shuffle, or for as long as "Keep the
+   feed" says. The server side is read-only: no history, no karma. */
 
 const FEED_PAGE = 24;
-const FEED_IDLE_MS = 2 * 3600 * 1000; // long enough to watch a film without losing the feed
-const FEED_KEEP = 120;          // cards remembered for a reload
+const FEED_KEEP = 120;          // cards remembered of a feed
+const FEED_SEARCHES = 5;        // searches whose feeds are remembered; those without one always are
 const FEED_DOM_MAX = 600;       // cards in the page before the oldest are let go
 const FEED_TRIM = 200;          // cards let go at once (all far above the view)
 const FEED_AHEAD = 8;           // screens of cards kept ready below the view
@@ -1385,35 +1459,21 @@ function clearCards(root) {
 
 /* --- lifecycle ----------------------------------------------------------------------- */
 
-function feedSaved() {
-  try {
-    const saved = JSON.parse(storeGet(FEED_STORE) || "null");
-    if (!saved || saved.v !== 1 || Date.now() - saved.savedAt > FEED_IDLE_MS) return null;
-    return saved;
-  } catch { return null; }
-}
-
-/* boot: the page just loaded, so a remembered feed may bring its search back. */
+/* Shows the remembered feed for the filters, or a new one. fresh: a shuffle, so always new.
+   boot: the page just loaded, and the feed that was used last brings its search back. */
 function startFeed({ fresh = false, boot = false } = {}) {
   stopFeed();
-  const saved = fresh ? null : feedSaved();
-  if (boot && saved && saved.filters) {
-    const f = saved.filters; // type/case filters come from settings and must still match
-    if (f.video === S.filters.video && f.audio === S.filters.audio && f.ignore_case === S.filters.ignore_case) {
-      S.filters.query = String(f.query || "");
-      D.search.value = S.filters.query;
-      D.clear.hidden = !S.filters.query;
-      refreshCount();
-    }
-  }
-  const restore = saved && saved.key === feedFiltersKey() ? saved : null;
+  if (fresh) storeFeeds(otherFeeds(feedFiltersKey()));
+  const { query } = S.filters;
+  const restore = savedFeeds().find(({ filters }) => feedFiltersKey(boot ? { ...filters, query } : filters) === feedFiltersKey());
+  if (boot && restore) setFilters({ query: restore.filters.query });
   F = {
-    gen: (F && F.gen + 1) || 1,
     filters: { ...S.filters },
     key: feedFiltersKey(),
     seed: restore ? restore.seed : newSeed(),
     fetchCycle: restore ? restore.cycle : 0,
     fetchAfter: restore ? restore.after : null,
+    restore,               // its cards still have to be placed
     pool: null,
     pending: [],
     placed: [],
@@ -1427,7 +1487,6 @@ function startFeed({ fresh = false, boot = false } = {}) {
     lastActive: Date.now(),
     cols: [], h: [], colW: 0, maxH: 0, gap: 0,
   };
-  if (!restore) storeDel(FEED_STORE);
   clearCards(D.grid);
   D.grid.hidden = true;
   D.empty.hidden = true;
@@ -1445,13 +1504,12 @@ function startFeed({ fresh = false, boot = false } = {}) {
   F.ro.observe(D.feed);
   if (!restore) window.scrollTo({ top: 0 });
   renderChrome();
-  if (restore && restore.recent && restore.recent.length) restoreFeed(restore, F.gen);
-  else maybeLoadMore();
+  maybeLoadMore();
 }
 
 function stopFeed() {
   if (!F) return;
-  F.gen = -F.gen; // any late async work sees a stale generation
+  saveFeed();
   if (F.io) F.io.disconnect();
   if (F.ro) F.ro.disconnect();
   clearTimeout(F.waitTimer);
@@ -1462,12 +1520,15 @@ function stopFeed() {
   F = null;
 }
 
-const feedAlive = (gen) => F && F.gen === gen;
-
-async function restoreFeed(saved, gen) {
+/* What waits for the server or a picture compares `feed` with F: another one may be shown by then. */
+async function restoreFeed() {
+  const feed = F, saved = F.restore;
+  F.loading = true;
   try {
     const r = await api("POST", "/api/items", { ids: saved.recent.map((x) => x.id) });
-    if (!feedAlive(gen)) return;
+    if (F !== feed) return;
+    F.loading = false;
+    F.restore = null;
     // /api/items keeps the order and drops removed ids; walk both lists to map positions.
     let k = 0, anchor = null;
     saved.recent.forEach((entry, j) => {
@@ -1482,10 +1543,18 @@ async function restoreFeed(saved, gen) {
       if (j <= saved.anchorPos) anchor = F.els[F.els.length - 1];
     });
     if (anchor) window.scrollTo({ top: window.scrollY + anchor.getBoundingClientRect().top - saved.anchorDelta });
-  } catch (err) {
-    fail(err);
+    maybeLoadMore();
+  } catch {
+    feedFailed(feed);
   }
-  if (feedAlive(gen)) maybeLoadMore();
+}
+
+/* Waits for "Try again": no hammering a server that is down. */
+function feedFailed(feed) {
+  if (F !== feed) return;
+  F.loading = false;
+  F.failed = true;
+  showFeedFoot("error");
 }
 
 function retryFeed() {
@@ -1496,7 +1565,7 @@ function retryFeed() {
 }
 
 const feedFiltersChanged = debounce(() => {
-  if (S.view === "feed" && F && F.key !== feedFiltersKey()) startFeed({ fresh: true });
+  if (S.view === "feed" && F && F.key !== feedFiltersKey()) startFeed();
 }, 400);
 
 /* --- loading --------------------------------------------------------------------------- */
@@ -1514,17 +1583,19 @@ function maybeLoadMore() {
   closeGap();
   if (F.pending.length && F.waiting && feedRunway() < window.innerHeight * FEED_RUNWAY) placeReady();
   if (F.loading || F.failed || F.pending.length >= FEED_PENDING) return;
+  if (F.restore) { restoreFeed(); return; }
   if (F.placed.length && feedRunway() > window.innerHeight * (FEED_AHEAD - 1)) return;
-  loadFeedPage(F.gen);
+  loadFeedPage();
 }
 
-async function loadFeedPage(gen) {
+async function loadFeedPage() {
+  const feed = F;
   F.loading = true;
   if (!F.placed.length) showFeedFoot("loading");
   try {
     const body = { ...F.filters, seed: F.seed, cycle: F.fetchCycle, after: F.fetchAfter, limit: FEED_PAGE };
     const r = await api("POST", "/api/feed", body);
-    if (!feedAlive(gen)) return;
+    if (F !== feed) return;
     F.loading = false;
     F.pool = r.pool;
     if (!r.pool) { feedEmpty(); return; }
@@ -1536,11 +1607,8 @@ async function loadFeedPage(gen) {
     else { F.fetchCycle += 1; F.fetchAfter = null; } // all shown: next shuffle, forever
     placeReady();
     maybeLoadMore();
-  } catch (err) {
-    if (!feedAlive(gen)) return;
-    F.loading = false;
-    F.failed = true; // until "Try again": no hammering a server that is down
-    showFeedFoot("error");
+  } catch {
+    feedFailed(feed);
   }
 }
 
@@ -1610,7 +1678,7 @@ function measureAhead() {
     if (shapeOf(item) !== undefined) continue;
     n++;
     if (F.measuring.has(item.id)) continue;
-    const gen = F.gen;
+    const feed = F;
     const img = new Image();
     const job = {
       fresh: true,
@@ -1620,7 +1688,7 @@ function measureAhead() {
         const end = (ratio) => {
           img.onload = img.onerror = null;
           job.finish();
-          if (!feedAlive(gen)) return;
+          if (F !== feed) return;
           F.measuring.delete(item.id);
           F.measured.set(item.id, ratio);
           placeReady();
@@ -1837,7 +1905,7 @@ function showFeedFoot(kind) {
   const foot = D.feedFoot;
   const text = {
     loading: "Loading…",
-    error: "The next cards did not load.",
+    error: "The cards did not load.",
   }[kind];
   foot.hidden = !text;
   if (!text) return;
@@ -1898,6 +1966,29 @@ function feedEmpty() {
 }
 
 /* --- memory --------------------------------------------------------------------------- */
+/* One feed for each search and filters, the one used last at the front, so that a search does
+   not cost the place in another feed. Same rules as saved_feeds.rs of the desktop app. */
+
+function feedOver(lastActive) {
+  const keep = S.settings.feed_keep_sec;
+  return keep > 0 && Date.now() - lastActive > keep * 1000;
+}
+
+function savedFeeds() {
+  try {
+    const saved = JSON.parse(storeGet(FEED_STORE) || "{}");
+    const feeds = saved.v === 1 ? [saved] : saved.v === 2 ? saved.feeds : []; // 1: a single feed
+    return feeds.filter((feed) => feed.filters && feed.recent && !feedOver(feed.savedAt));
+  } catch { return []; }
+}
+
+function storeFeeds(feeds) {
+  let searches = 0;
+  const kept = feeds.filter(({ filters }) => !filters.query || ++searches <= FEED_SEARCHES);
+  storeSet(FEED_STORE, JSON.stringify({ v: 2, feeds: kept }));
+}
+
+const otherFeeds = (key) => savedFeeds().filter((feed) => feedFiltersKey(feed.filters) !== key);
 
 function saveFeed() {
   if (!F || !F.placed.length) return;
@@ -1909,14 +2000,14 @@ function saveFeed() {
   // Resume after the furthest card kept (held-back cards can come slightly out of order).
   let last = kept[0];
   for (const it of kept) if (it.cycle > last.cycle || (it.cycle === last.cycle && it.key > last.key)) last = it;
-  const data = {
-    v: 1, seed: F.seed, cycle: last.cycle, after: last.key, key: F.key,
+  const feed = {
+    seed: F.seed, cycle: last.cycle, after: last.key,
     filters: { ...F.filters },
     savedAt: F.lastActive,
     recent: kept.map((it) => ({ id: it.id, ar: Number(it.ar.toFixed(4)), k: it.key, c: it.cycle })),
     anchorPos: anchor ? at - start : -1, anchorDelta: anchor ? anchor.delta : 0,
   };
-  storeSet(FEED_STORE, JSON.stringify(data));
+  storeFeeds([feed, ...otherFeeds(F.key)]);
 }
 const saveFeedSoon = debounce(saveFeed, 1000);
 
@@ -1927,9 +2018,9 @@ function feedTouched() {
   saveFeedSoon();
 }
 
-/* Back after a long break (tab or home-screen app kept alive): fresh shuffle. */
+/* Back after a break (tab or home-screen app kept alive). */
 function feedResume() {
-  if (F && Date.now() - F.lastActive > FEED_IDLE_MS) startFeed({ fresh: true });
+  if (F && feedOver(F.lastActive)) startFeed({ fresh: true });
 }
 
 /* --- items and keyboard ------------------------------------------------------------ */
@@ -1963,9 +2054,9 @@ function feedNeighbour(key) {
 async function freshFeedItem(index) {
   const item = F.placed[index];
   if (!item || Date.now() - item.loadedAt < LINK_REFRESH_MS) return item;
-  const gen = F.gen;
+  const feed = F;
   const r = await api("POST", "/api/items", { ids: [item.id] });
-  if (!feedAlive(gen) || !r.items.length) return null;
+  if (F !== feed || !r.items.length) return null;
   Object.assign(item, r.items[0], { loadedAt: Date.now() });
   return item;
 }
@@ -2094,9 +2185,10 @@ function bindDom() {
   document.addEventListener("keydown", onKey);
 
   D.search.addEventListener("input", () => setFilters({ query: D.search.value }));
-  // Phones: the dock would ride on top of the keyboard while typing.
-  D.search.addEventListener("focus", () => { document.body.classList.add("searching"); syncBottomHeight(); });
-  D.search.addEventListener("blur", () => { document.body.classList.remove("searching"); syncBottomHeight(); });
+  // Phones: the dock would ride on top of the keyboard while typing. It keeps its space, so the
+  // cards fit when it is back.
+  D.search.addEventListener("focus", () => document.body.classList.add("searching"));
+  D.search.addEventListener("blur", () => document.body.classList.remove("searching"));
   for (const kind of ["video", "audio"]) D[kind].addEventListener("change", () => setKind(kind, D[kind].checked));
   D.cards.addEventListener("change", () => chooseCards(D.cards.value));
   D.login.addEventListener("submit", submitLogin);
@@ -2195,9 +2287,7 @@ async function boot() {
   } else {
     const st = S.settings;
     setFilters({ ignore_case: st.ignore_case !== false, video: st.filter_video !== false || st.filter_audio === false, audio: st.filter_audio !== false });
-    if (storeGet("view") === "feed") { S.view = "feed"; startFeed({ boot: true }); renderChrome(); }
-    else if (S.server.rolls) await loadRoll(-1);
-    else render();
+    await showView(storeGet("view") === "feed" ? "feed" : "grid", { boot: true });
   }
   if (q.has("settings")) openSettings();
   schedulePoll();

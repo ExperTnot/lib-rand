@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# lib·rand web app: one static Rust binary plus ffmpeg, nothing else.
+# lib-rand web app: one static Rust binary plus ffmpeg, nothing else.
 FROM lukemathwalker/cargo-chef:0.1.79-rust-1.100.1-alpine AS chef
 RUN apk add --no-cache musl-dev
 WORKDIR /src

@@ -3,6 +3,7 @@
 use std::{fs, time::Duration};
 
 use gpui_kit::{ScrollDelta, TestAppContext, point, px, test::TestWindowExt as _};
+use librand_core::unix_now;
 use serde_json::json;
 
 use crate::support::{Home, Ui};
@@ -49,20 +50,81 @@ fn the_feed_comes_back_where_it_was(cx: &mut TestAppContext) {
     let shown = ui.cards();
     ui.close();
     let saved = Home::json(&home.paths().feed());
-    assert!(!saved["recent"].as_array().unwrap().is_empty());
+    assert!(!saved["feeds"][0]["recent"].as_array().unwrap().is_empty());
     assert_eq!(home.setting("view"), json!("feed"));
 
     let mut ui = home.open(cx);
     ui.wait(Duration::from_secs(1));
     assert_eq!(ui.cards(), shown);
-
-    // A shuffle starts from the top with something else.
-    ui.press("ctrl-r");
-    ui.wait(Duration::from_secs(1));
-    assert_ne!(ui.cards(), shown);
 }
 
-/// Version 0.2.0 stored the filters twice, and its keys came from another hash.
+#[gpui_kit::test]
+fn a_feed_lasts_as_long_as_it_is_set(cx: &mut TestAppContext) {
+    const HOUR: f64 = 3600.0;
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    for _ in 0..5 {
+        scroll(&mut ui, 500.0);
+    }
+    let shown = ui.cards();
+    ui.close();
+    let file = Home::json(&home.paths().feed());
+    for (keep, hours, lasts) in [
+        (None, 24.0 * 90.0, true),
+        (Some(7_200), 1.0, true),
+        (Some(7_200), 3.0, false),
+    ] {
+        let mut file = file.clone();
+        file["feeds"][0]["savedAt"] = json!(unix_now() - hours * HOUR);
+        fs::write(home.paths().feed(), file.to_string()).unwrap();
+        if let Some(keep) = keep {
+            home.set(json!({ "feed_keep_sec": keep }));
+        }
+        let mut ui = home.open(cx);
+        ui.wait(Duration::from_secs(1));
+        assert_eq!(ui.cards() == shown, lasts, "{keep:?} after {hours} hours");
+        ui.close();
+    }
+}
+
+#[gpui_kit::test]
+fn only_a_shuffle_ends_a_feed(cx: &mut TestAppContext) {
+    let home = Home::with_library();
+    let mut ui = home.open(cx);
+    to_feed(&mut ui);
+    for _ in 0..5 {
+        scroll(&mut ui, 500.0);
+    }
+    let all = ui.cards();
+    // At once, before the place is written down by itself.
+    ui.press("ctrl-f");
+    ui.type_text("clip");
+    ui.wait(Duration::from_secs(1));
+    scroll(&mut ui, 700.0);
+    let clips = ui.cards();
+    assert_ne!(clips, all);
+    ui.press("ctrl-a backspace");
+    ui.wait(Duration::from_secs(1));
+    assert_eq!(ui.cards(), all, "without the search again");
+
+    ui.click("cards");
+    ui.click_label("9 cards");
+    ui.wait(Duration::from_secs(1));
+    to_feed(&mut ui);
+    assert_eq!(ui.cards(), all, "after the rolls");
+
+    ui.press("ctrl-r");
+    ui.wait(Duration::from_secs(1));
+    assert_ne!(ui.cards(), all);
+    ui.press("ctrl-f");
+    ui.type_text("clip");
+    ui.wait(Duration::from_secs(1));
+    assert_eq!(ui.cards(), clips, "the shuffle was for the other feed");
+}
+
+/// Version 0.2.0 held one feed and stored its filters twice. Its keys came from another
+/// hash.
 #[gpui_kit::test]
 fn a_feed_of_an_older_version_goes_on(cx: &mut TestAppContext) {
     let home = Home::with_library();
@@ -76,7 +138,8 @@ fn a_feed_of_an_older_version_goes_on(cx: &mut TestAppContext) {
     ui.wait(Duration::from_secs(2));
     let shown = ui.cards();
     ui.close();
-    let mut saved = Home::json(&home.paths().feed());
+    let mut saved = Home::json(&home.paths().feed())["feeds"][0].take();
+    saved["v"] = json!(1);
     saved["key"] = json!(r#"["clip", true, true, true]"#);
     saved["after"] = json!("7f3c91d0a55e2b18");
     for card in saved["recent"].as_array_mut().unwrap() {

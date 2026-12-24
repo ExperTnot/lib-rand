@@ -4,6 +4,8 @@ use gpui_kit::{Context, Window};
 use librand_core::{Batch, MediaItem, constants::MAX_HISTORY_BATCHES, roll::valid_preset};
 
 use super::{MainWindow, View, feed_memory::Start, logged};
+use crate::deck::Deck;
+
 /// Backwards or forwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
@@ -78,7 +80,7 @@ impl MainWindow {
         }
         if self.batches.is_empty() {
             self.tasks.show = None;
-            self.deck.update(cx, |deck, cx| deck.clear(cx));
+            self.deck.update(cx, Deck::clear);
             return;
         }
         self.batch = self.batch.min(self.batches.len() - 1);
@@ -148,13 +150,11 @@ impl MainWindow {
             return;
         }
         tracing::info!(view = view.key(), "Switching the view");
-        if self.view == View::Feed {
-            self.save_feed(cx);
-            self.tasks.feed = None;
-        }
+        self.save_feed(cx);
+        self.tasks.feed = None;
         self.view = view;
         self.prefs.set("view", view.key());
-        self.deck.update(cx, |deck, cx| deck.clear(cx));
+        self.deck.update(cx, Deck::clear);
         match view {
             View::Feed => self.start_feed(Start::Remembered, window, cx),
             View::Grid => {

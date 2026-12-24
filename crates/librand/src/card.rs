@@ -27,6 +27,8 @@ const RADIUS: f32 = 8.0;
 const SMALL: f32 = 200.0;
 /// Narrower cards have no badge and a smaller ⋯.
 const TINY: f32 = 130.0;
+/// The icon in the place of a picture is not bigger than this.
+const GLYPH: f32 = 56.0;
 /// Pictures whose shape is this close to the box fill it instead of being letterboxed.
 const COVER_TOLERANCE: f32 = 0.02;
 
@@ -100,7 +102,7 @@ fn removed(gone: Gone, cx: &Context<Deck>) -> impl IntoElement + use<> {
         .absolute()
         .inset_0()
         .rounded(px(RADIUS))
-        .bg(p.card)
+        .bg(p.hover)
         .overflow_hidden()
         .items_center()
         .justify_center()
@@ -142,15 +144,20 @@ impl Card<'_> {
             .w(bounds.size.width)
             .h(bounds.size.height)
             .cursor(CursorStyle::PointingHand)
-            .when(selected, |card| {
+            .map(|card| {
                 let ring = |margin: f32| {
                     div()
                         .absolute()
                         .inset(px(-margin))
                         .rounded(px(RADIUS + margin))
                 };
-                card.child(ring(3.0).bg(p.accent_soft))
-                    .child(ring(2.0).bg(p.accent))
+                if selected {
+                    card.child(ring(3.0).bg(p.accent_soft))
+                        .child(ring(2.0).bg(p.accent))
+                } else {
+                    let ring = ring(2.0).bg(p.edge).invisible();
+                    card.child(ring.group_hover(group.clone(), Styled::visible))
+                }
             })
             .map(|card| match self.gone {
                 Some(gone) => card.child(removed(gone, cx)),
@@ -196,7 +203,7 @@ impl Card<'_> {
         let (background, fit) = if letterbox {
             (black(), ObjectFit::Contain)
         } else {
-            (palette(cx).card, ObjectFit::Cover)
+            (palette(cx).hover, ObjectFit::Cover)
         };
         base.overflow_hidden()
             .bg(background)
@@ -220,11 +227,15 @@ impl Card<'_> {
         div()
             .size_full()
             .rounded(px(RADIUS))
-            .bg(p.card)
+            .bg(p.hover)
             .flex()
             .items_center()
             .justify_center()
-            .child(ui::icon(glyph, height * 0.296, p.border_strong))
+            .child(ui::icon(
+                glyph,
+                (height * 0.296).min(GLYPH),
+                p.text.opacity(0.5),
+            ))
     }
 
     /// Title, folder and length, on a dark shade that rises from the bottom of a picture.
@@ -232,7 +243,7 @@ impl Card<'_> {
         let p = palette(cx);
         let on_picture = self.image.is_some();
         let (title_color, folder_color) = if on_picture {
-            (white(), white().opacity(199.0 / 255.0))
+            (white(), white().opacity(0.85))
         } else {
             (p.text, p.muted)
         };
@@ -245,15 +256,15 @@ impl Card<'_> {
         let shade = |from: f32, to: f32| {
             linear_gradient(
                 180.0,
-                linear_color_stop(black().opacity(from / 255.0), 0.0),
-                linear_color_stop(black().opacity(to / 255.0), 1.0),
+                linear_color_stop(black().opacity(from), 0.0),
+                linear_color_stop(black().opacity(to), 1.0),
             )
         };
         let length = self.length.filter(|_| self.width() >= TINY).map(|seconds| {
             div()
                 .flex_shrink_0()
-                .text_size(px(11.0))
-                .line_height(px(15.0))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(title_color)
                 .child(play_time(seconds))
@@ -280,13 +291,13 @@ impl Card<'_> {
             .px(px(if small { 6.0 } else { 8.0 }))
             .when(on_picture, |text| {
                 let part = || div().absolute().left_0().right_0();
-                text.child(part().top_0().h(relative(0.45)).bg(shade(0.0, 115.0)))
+                text.child(part().top_0().h(relative(0.45)).bg(shade(0.0, 0.55)))
                     .child(
                         part()
                             .bottom_0()
                             .h(relative(0.55))
                             .rounded_b(px(RADIUS))
-                            .bg(shade(115.0, 209.0)),
+                            .bg(shade(0.55, 0.85)),
                     )
             })
             .child(
@@ -317,8 +328,8 @@ impl Card<'_> {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(11.0))
-                                .line_height(px(15.0))
+                                .text_size(px(12.0))
+                                .line_height(px(16.0))
                                 .text_color(folder_color)
                                 .truncate()
                                 .children(folder),
@@ -346,15 +357,13 @@ impl Card<'_> {
                 .gap(px(5.0))
                 .px(px(6.0))
                 .py(px(1.0))
-                .rounded(px(5.0))
-                .bg(rgba(0x0a0b_0e9e))
-                .text_size(px(11.0))
-                .line_height(px(15.0))
+                .rounded(px(4.0))
+                .bg(rgba(0x0a0b_0ebf))
+                .text_size(px(12.0))
+                .line_height(px(16.0))
                 .text_color(white())
                 .when(hidden, |badge| {
-                    badge
-                        .invisible()
-                        .group_hover(group, |badge| badge.visible())
+                    badge.invisible().group_hover(group, Styled::visible)
                 })
                 .child(div().font_weight(FontWeight::BOLD).child(kind))
                 .children(size.map(|size| {
@@ -382,14 +391,14 @@ impl Card<'_> {
             .top(px(4.0))
             .left(self.bounds.size.width - px(4.0 + size))
             .size(px(size))
-            .rounded(px(7.0))
+            .rounded(px(6.0))
             .justify_center()
-            .bg(rgba(0x0a0b_0e8c))
-            .hover(|button| button.bg(rgba(0x0a0b_0ec8)))
+            .bg(rgba(0x0a0b_0ebf))
+            .hover(|button| button.bg(rgba(0x0a0b_0ee6)))
             .when(!self.selected, |button| {
                 button
                     .invisible()
-                    .group_hover(group.clone(), |button| button.visible())
+                    .group_hover(group.clone(), Styled::visible)
             })
             .child(ui::icon(Icon::More, 16.0, white()))
             .on_mouse_down(
@@ -426,7 +435,7 @@ mod native_drag {
                 .px(px(8.0))
                 .py(px(4.0))
                 .rounded(px(6.0))
-                .bg(p.card)
+                .bg(p.hover)
                 .text_color(p.text)
                 .text_size(px(12.0))
                 .truncate()

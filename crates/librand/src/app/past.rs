@@ -108,7 +108,7 @@ impl MainWindow {
                 menu = menu.item(entry(
                     "Use its search and filters",
                     this,
-                    move |this, window, cx| this.use_filters(filters.clone(), window, cx),
+                    move |this, window, cx| this.use_filters(&filters, window, cx),
                 ));
             }
         }
@@ -150,11 +150,14 @@ mod tests {
     use serde_json::json;
 
     fn batch(info: Value) -> Batch {
+        let Value::Object(info) = info else {
+            panic!("not an object: {info}");
+        };
         Batch {
             paths: Vec::new(),
             rows: 1,
             cols: 1,
-            info: info.as_object().unwrap().clone(),
+            info,
         }
     }
 

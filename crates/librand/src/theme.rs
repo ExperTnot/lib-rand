@@ -43,25 +43,23 @@ palette! {
     bg: solid(0x111216), solid(0xf3f4f7);
     bar: solid(0x17181d), solid(0xffffff);
     surface: solid(0x1c1e24), solid(0xffffff);
-    card: solid(0x23262e), solid(0xe9ebf0);
     hover: solid(0x2a2d36), solid(0xeceef3);
     pressed: solid(0x202228), solid(0xe2e5ec);
     border: solid(0x2a2d35), solid(0xe0e3e9);
-    border_strong: solid(0x3b3f4a), solid(0xc7ccd6);
+    edge: solid(0x727988), solid(0x828998);
     text: solid(0xe8e9ec), solid(0x1d2129);
     muted: solid(0xa2a7b3), solid(0x555c6b);
-    faint: solid(0x8a90a0), solid(0x6c7381);
-    accent: solid(0x6a9dff), solid(0x2459d8);
-    accent_hover: solid(0x82adff), solid(0x2f66e6);
-    accent_press: solid(0x5a8cf0), solid(0x1f4fc4);
+    accent: solid(0x7ba8ff), solid(0x2459d8);
     accent_soft: (0x6a9dff, 0.16), (0x2459d8, 0.11);
     on_accent: solid(0xffffff), solid(0xffffff);
     accent_fill: solid(0x2f66d6), solid(0x2459d8);
-    accent_fill_hover: solid(0x3a73e6), solid(0x2f66e6);
+    accent_fill_hover: solid(0x336bdc), solid(0x2f66e6);
     accent_fill_press: solid(0x2858bd), solid(0x1f4fc4);
-    danger: solid(0xff7b7b), solid(0xc03a3a);
-    warning: solid(0xf0b44c), solid(0x9c6a0a);
+    danger: solid(0xff8a8a), solid(0xb93232);
+    warning: solid(0xf0b44c), solid(0x8a5c06);
     success: solid(0x4cc38a), solid(0x1f8755);
+    scrim: (0x050609, 0.62), (0x141821, 0.36);
+    shadow: (0x000000, 0.5), (0x141821, 0.18);
 }
 
 impl Global for Palette {}
@@ -164,8 +162,8 @@ fn apply_mode(mode: ThemeMode, cx: &mut App) {
             theme.font_family = family;
         }
         theme.font_size = px(REM);
-        theme.radius = px(6.0);
-        theme.radius_lg = px(8.0);
+        theme.radius = px(7.0);
+        theme.radius_lg = px(12.0);
         theme.focus_ring = true;
         theme.scrollbar_mode = ScrollbarMode::Always;
         paint(theme, &palette);
@@ -177,16 +175,16 @@ fn paint(theme: &mut Theme, p: &Palette) {
     let c = &mut theme.colors;
     c.background = p.bg;
     c.foreground = p.text;
-    c.muted = p.card;
-    c.muted_foreground = p.faint;
+    c.muted = p.hover;
+    c.muted_foreground = p.muted;
     c.border = p.border;
-    c.input = p.border_strong;
+    c.input = p.edge;
     c.ring = p.accent;
     c.caret = p.text;
     c.selection = p.accent.opacity(0.4);
-    c.primary = p.accent;
-    c.primary_hover = p.accent_hover;
-    c.primary_active = p.accent_press;
+    c.primary = p.accent_fill;
+    c.primary_hover = p.accent_fill_hover;
+    c.primary_active = p.accent_fill_press;
     c.primary_foreground = p.on_accent;
     c.secondary = p.surface;
     c.secondary_hover = p.hover;
@@ -204,11 +202,11 @@ fn paint(theme: &mut Theme, p: &Palette) {
     c.list_active = p.accent_soft;
     c.list_active_border = p.accent;
     c.scrollbar = p.bg.opacity(0.0);
-    c.scrollbar_thumb = p.border_strong;
-    c.scrollbar_thumb_hover = p.faint;
+    c.scrollbar_thumb = p.edge.opacity(0.6);
+    c.scrollbar_thumb_hover = p.muted;
     c.slider_bar = p.accent;
     c.slider_thumb = p.accent;
-    c.overlay = gpui_kit::black().opacity(0.45);
+    c.overlay = p.scrim;
     c.button = p.surface;
     c.button_hover = p.hover;
     c.button_active = p.pressed;

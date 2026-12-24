@@ -23,6 +23,7 @@ pub mod images;
 pub mod jobs;
 pub mod logging;
 pub mod prefs;
+pub mod saved_feeds;
 pub mod theme;
 pub mod toast;
 pub mod ui;

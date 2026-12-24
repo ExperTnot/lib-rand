@@ -3,8 +3,8 @@
 use std::time::Duration;
 
 use gpui_kit::{
-    Animation, AnimationExt as _, Context, IntoElement, Render, Role, SharedString, Task,
-    TestSupportExt as _, Window, div, ease_out_quint, prelude::*, px,
+    Animation, AnimationExt as _, BoxShadow, Context, IntoElement, Render, Role, SharedString,
+    Task, TestSupportExt as _, Window, div, ease_out_quint, point, prelude::*, px,
 };
 
 use crate::theme::palette;
@@ -79,11 +79,17 @@ impl Render for Toast {
             .max_w(px(520.0))
             .px(px(14.0))
             .py(px(8.0))
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(p.border_strong)
-            .bg(p.card)
-            .text_color(p.text)
+            .rounded(px(9.0))
+            // The colours of the theme turned round, to stand out from the pictures.
+            .bg(p.text)
+            .text_color(p.bg)
+            .shadow(vec![BoxShadow {
+                color: p.shadow,
+                offset: point(px(0.0), px(10.0)),
+                blur_radius: px(36.0),
+                spread_radius: px(0.0),
+                inset: false,
+            }])
             .text_center()
             .child(self.text.clone())
             .with_animation(

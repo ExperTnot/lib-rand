@@ -10,6 +10,7 @@ use crate::{
     backend::Backend,
     card::Details,
     format::Roots,
+    images::Images,
     theme::{self, ThemeChoice},
 };
 
@@ -69,7 +70,7 @@ impl MainWindow {
         cx: &Context<Self>,
     ) {
         let reload = |this: &mut Self, (), cx: &mut Context<Self>| {
-            this.images.update(cx, |images, cx| images.clear(cx));
+            this.images.update(cx, Images::clear);
         };
         self.ask(
             |backend| {

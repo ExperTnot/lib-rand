@@ -110,9 +110,9 @@ impl MainWindow {
             .child(spring(1.0))
             .child(
                 div()
-                    .text_size(px(18.0))
+                    .text_size(px(17.0))
                     .line_height(px(24.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::BOLD)
                     .text_center()
                     .child(note.title),
             )

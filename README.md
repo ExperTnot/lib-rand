@@ -1,4 +1,4 @@
-# lib·rand
+# lib-rand
 
 Random media roulette for your own library. Point it at your folders, press **Roll**, and get a
 screen full of videos and music picked at random, with a preference for what you have not seen lately.

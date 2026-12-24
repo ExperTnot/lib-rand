@@ -13,23 +13,20 @@ use std::{
 use gpui_kit::{Bounds, Pixels, point, px};
 use librand_core::{
     FeedPage, Filters, Kind, MediaItem,
-    compat::{round4, to_float, to_int},
+    compat::round4,
     layout::{FEED_MAX_SHARE, GAP, Masonry, feed_columns},
 };
-use serde::Deserialize as _;
-use serde_json::{Value, json};
 
 use crate::{
     actions::Direction,
     deck::{Arrangement, PAD},
+    saved_feeds::{SavedCard, SavedFeed},
 };
 
 /// Items asked for at a time.
 pub const PAGE: usize = 24;
 /// Longest wait for a thumbnail before its card is placed.
 pub const WAIT: Duration = Duration::from_millis(1500);
-/// A feed left alone this long starts fresh, in seconds.
-pub const IDLE: f64 = 2.0 * 3600.0;
 /// Cards remembered for a restart.
 const KEEP: usize = 120;
 /// No new page while this many cards wait to be placed.
@@ -402,9 +399,9 @@ impl FeedModel {
 
     // ---- memory
 
-    /// A window of cards around the top of the view, in the format of `feed.json`.
+    /// What to remember: the shuffle and a window of cards around the top of the view.
     #[must_use]
-    pub fn snapshot(&self, top: f64, filters: &Filters, last_active: f64) -> Option<Value> {
+    pub fn snapshot(&self, top: f64, filters: &Filters, last_active: f64) -> Option<SavedFeed> {
         let last = self.entries.len().checked_sub(1)?;
         let anchor = self.anchor(top);
         let at = anchor.map_or(last, |anchor| anchor.index);
@@ -417,31 +414,26 @@ impl FeedModel {
         let furthest = kept
             .iter()
             .max_by(|a, b| (a.cycle, &a.key).cmp(&(b.cycle, &b.key)))?;
-        let recent: Vec<Value> = kept
-            .iter()
-            .map(|entry| {
-                json!({
-                    "id": entry.item.id,
-                    "ar": round4(entry.ratio),
-                    "k": entry.key,
-                    "c": entry.cycle,
-                })
-            })
-            .collect();
-        Some(json!({
-            "v": 1,
-            "seed": self.seed,
-            "cycle": furthest.cycle,
-            "after": furthest.key,
-            "recent": recent,
-            "anchor_pos": match anchor {
-                Some(anchor) => json!(anchor.index - start),
-                None => json!(-1),
+        let cards = kept.iter().map(|entry| SavedCard {
+            id: entry.item.id,
+            ratio: Some(round4(entry.ratio)),
+            key: entry.key.clone(),
+            cycle: entry.cycle,
+        });
+        Some(SavedFeed {
+            filters: filters.clone(),
+            seed: self.seed.clone(),
+            last_active,
+            cursor: Cursor {
+                cycle: furthest.cycle,
+                after: Some(furthest.key.clone()),
             },
-            "anchor_delta": anchor.map_or(0.0, |anchor| (anchor.delta * 10.0).round() / 10.0),
-            "filters": filters,
-            "savedAt": last_active,
-        }))
+            cards: cards.collect(),
+            anchor: anchor.map(|anchor| {
+                let delta = (anchor.delta * 10.0).round() / 10.0;
+                (anchor.index - start, delta)
+            }),
+        })
     }
 
     /// Continues a remembered feed. `items` are its cards that are still in the library.
@@ -547,72 +539,6 @@ impl Arrangement for FeedModel {
 
     fn select(&mut self, index: Option<usize>) {
         self.selected = index.filter(|index| *index < self.entries.len());
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct SavedCard {
-    id: i64,
-    ratio: Option<f64>,
-    key: String,
-    cycle: u64,
-}
-
-/// A feed read from `feed.json`.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SavedFeed {
-    pub seed: String,
-    pub filters: Filters,
-    cursor: Cursor,
-    cards: Vec<SavedCard>,
-    /// Position of the card at the top of the view in `cards`, and its distance from it.
-    anchor: Option<(usize, f64)>,
-}
-
-impl SavedFeed {
-    /// The feed in the file, unless it is damaged or was left alone for too long.
-    #[must_use]
-    pub fn parse(saved: &Value, now: f64) -> Option<Self> {
-        let saved = saved.as_object()?;
-        let field = |key: &str| saved.get(key).unwrap_or(&Value::Null);
-        let whole = |value: &Value| to_int(value).and_then(|value| u64::try_from(value).ok());
-        if to_int(field("v")) != Some(1) || now - to_float(field("savedAt"))? > IDLE {
-            return None;
-        }
-        let cards = field("recent")
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|card| {
-                Some(SavedCard {
-                    id: to_int(card.get("id")?)?,
-                    ratio: card
-                        .get("ar")
-                        .and_then(to_float)
-                        .filter(|ratio| *ratio > 0.0),
-                    key: card.get("k")?.as_str()?.to_owned(),
-                    cycle: card.get("c").and_then(whole).unwrap_or_default(),
-                })
-            })
-            .collect();
-        let anchor = to_int(field("anchor_pos"))
-            .and_then(|at| usize::try_from(at).ok())
-            .map(|at| (at, to_float(field("anchor_delta")).unwrap_or_default()));
-        Some(Self {
-            seed: field("seed").as_str()?.to_owned(),
-            filters: Filters::deserialize(field("filters")).ok()?,
-            cursor: Cursor {
-                cycle: whole(field("cycle")).unwrap_or_default(),
-                after: field("after").as_str().map(str::to_owned),
-            },
-            cards,
-            anchor,
-        })
-    }
-
-    #[must_use]
-    pub fn ids(&self) -> Vec<i64> {
-        self.cards.iter().map(|card| card.id).collect()
     }
 }
 
@@ -790,10 +716,7 @@ mod tests {
         let anchor = feed.anchor(16000.0).unwrap();
         let top_item = feed.entries[anchor.index].item.id;
         let saved = feed.snapshot(16000.0, &filters, 1000.0).unwrap();
-        assert_eq!(saved["recent"].as_array().unwrap().len(), KEEP);
-
-        assert!(SavedFeed::parse(&saved, 1001.0 + IDLE).is_none(), "too old");
-        let saved = SavedFeed::parse(&saved, 1100.0).unwrap();
+        assert_eq!(saved.cards.len(), KEEP);
         assert_eq!(saved.filters, filters);
         // One of the cards is gone in the meantime.
         let missing = saved.cards[3].id;
@@ -809,13 +732,5 @@ mod tests {
         fill(&mut again, &mut order, top + 3000.0);
         let new = &ids(&again)[before.len()..];
         assert!(!new.is_empty());
-    }
-
-    #[test]
-    fn damaged_memories_are_ignored() {
-        for text in ["[]", "{}", r#"{"v": 2}"#, r#"{"v": 1, "savedAt": null}"#] {
-            let value = serde_json::from_str(text).unwrap();
-            assert_eq!(SavedFeed::parse(&value, 0.0), None, "{text}");
-        }
     }
 }

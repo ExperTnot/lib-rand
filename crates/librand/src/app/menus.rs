@@ -369,7 +369,7 @@ fn file_menu(menu: PopupMenu) -> PopupMenu {
 
 fn help_menu(menu: PopupMenu) -> PopupMenu {
     menu.item(command("Keyboard shortcuts", ShowShortcuts))
-        .item(command("About lib·rand", ShowAbout))
+        .item(command("About lib-rand", ShowAbout))
 }
 
 /// How many cards a roll has, or the feed; `chosen` gets the check mark, `None` is the feed.

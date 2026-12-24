@@ -6,6 +6,7 @@ use gpui_kit::{App, Context, Window};
 use librand_core::{Filters, Kind};
 
 use super::{MainWindow, View, feed_memory::Start, logged};
+use crate::deck::Deck;
 
 /// Typing has to pause this long before the search runs.
 const DEBOUNCE: Duration = Duration::from_millis(250);
@@ -30,19 +31,19 @@ impl MainWindow {
         self.tasks.debounce = Some(cx.spawn_in(window, async move |this, cx| {
             pause.await;
             // Fails only when the window is gone.
-            let _ = this.update_in(cx, |this, window, cx| this.filters_changed(window, cx));
+            let _ = this.update_in(cx, Self::filters_changed);
         }));
     }
 
-    /// Counts again, and starts a new feed when the shown one does not fit any more.
+    /// Counts again, and changes to the feed of the new filters.
     pub(super) fn filters_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.tasks.debounce = None;
         self.recount(cx);
         let filters = self.filters(cx);
         let shown = self.feed_filters.as_ref();
         if self.view == View::Feed && shown.is_some_and(|shown| *shown != filters) {
-            tracing::info!("The filters changed: starting a new feed");
-            self.start_feed(Start::Fresh, window, cx);
+            tracing::info!("The filters changed: showing their feed");
+            self.start_feed(Start::Remembered, window, cx);
         }
     }
 
@@ -107,7 +108,7 @@ impl MainWindow {
 
     pub(super) fn use_filters(
         &mut self,
-        filters: Filters,
+        filters: &Filters,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -123,7 +124,7 @@ impl MainWindow {
     }
 
     pub(super) fn reset_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.use_filters(Filters::default(), window, cx);
+        self.use_filters(&Filters::default(), window, cx);
     }
 
     pub(super) fn focus_search(&self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +142,7 @@ impl MainWindow {
         } else if self.filters_dirty(cx) {
             self.reset_filters(window, cx);
         } else if self.deck.read(cx).has_selection() {
-            self.deck.update(cx, |deck, cx| deck.clear_selection(cx));
+            self.deck.update(cx, Deck::clear_selection);
         } else {
             self.focus_view(window, cx);
         }

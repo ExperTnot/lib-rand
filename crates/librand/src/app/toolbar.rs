@@ -5,13 +5,7 @@ use std::time::Duration;
 use gpui_kit::{
     Animation, AnimationExt as _, App, ClickEvent, Context, IntoElement, TestSupportExt as _,
     Window,
-    component::{
-        Disableable as _,
-        button::{Button, ButtonVariants as _},
-        checkbox::Checkbox,
-        h_flex,
-        input::Input,
-    },
+    component::{button::Button, checkbox::Checkbox, h_flex, input::Input},
     div,
     prelude::*,
     px, relative,
@@ -23,7 +17,7 @@ use crate::{
     format::{count, items, thousands},
     icons::Icon,
     theme::{TEXT, palette},
-    ui::{BAR_CONTROL, Usable, icon, kit_icon, text_tool, tool},
+    ui::{CONTROL, Usable, icon, kit_icon, primary, text_tool, tool},
 };
 
 /// In narrower windows icons take the place of some words.
@@ -125,7 +119,7 @@ impl MainWindow {
         let count = self.counts.filter(|counts| counts.total > 0).map(|counts| {
             let (text, color) = match counts.matched {
                 0 => ("No matches".to_owned(), p.text),
-                matched => (items(matched), p.faint),
+                matched => (items(matched), p.muted),
             };
             let short = thousands(counts.matched);
             div()
@@ -158,12 +152,12 @@ impl MainWindow {
                 Input::new(&self.search)
                     .id("search")
                     .aria_label("Search")
-                    .h(px(BAR_CONTROL))
-                    .rounded(px(8.0))
+                    .h(px(CONTROL))
+                    .rounded(px(7.0))
                     .bg(p.bg)
                     .pr(px(4.0))
                     .text_size(px(TEXT))
-                    .prefix(icon(Icon::Search, 14.0, p.faint))
+                    .prefix(icon(Icon::Search, 14.0, p.muted))
                     .suffix(
                         h_flex()
                             .gap(px(4.0))
@@ -246,24 +240,13 @@ impl MainWindow {
     }
 
     fn roll_button(&self, cx: &mut Context<Self>) -> Button {
-        let p = palette(cx);
-        let usable = self.can_roll();
         let label = match self.view {
             View::Grid => "Roll",
             View::Feed => "Shuffle",
         };
-        Button::new("roll")
-            .primary()
-            .h(px(BAR_CONTROL))
-            .px(px(16.0))
+        primary("roll", label, self.can_roll().into(), cx)
             .flex_shrink_0()
-            .rounded(px(8.0))
-            .text_size(px(TEXT))
-            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-            .label(label)
             .tooltip(format!("{label} (R)"))
-            .disabled(!usable)
-            .when(!usable, |button| button.bg(p.border).text_color(p.faint))
             .on_click(cx.listener(|this, _, window, cx| this.roll(window, cx)))
     }
 

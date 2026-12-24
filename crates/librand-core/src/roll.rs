@@ -159,12 +159,11 @@ pub fn roll(
 fn local_time(now: f64) -> String {
     to_int(&now.floor().into())
         .and_then(|secs| Timestamp::from_second(secs).ok())
-        .map(|time| {
+        .map_or_default(|time| {
             time.to_zoned_datetime(TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M:%S")
                 .to_string()
         })
-        .unwrap_or_default()
 }
 
 /// One page of the feed.

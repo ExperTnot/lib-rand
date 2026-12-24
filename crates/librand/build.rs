@@ -30,12 +30,12 @@ FILETYPE 0x1
   {{
     BLOCK "040904b0"
     {{
-      VALUE "FileDescription", "lib·rand"
+      VALUE "FileDescription", "lib-rand"
       VALUE "FileVersion", "{version}"
       VALUE "InternalName", "librand"
       VALUE "LegalCopyright", "MIT license"
       VALUE "OriginalFilename", "librand.exe"
-      VALUE "ProductName", "lib·rand"
+      VALUE "ProductName", "lib-rand"
       VALUE "ProductVersion", "{version}"
     }}
   }}
